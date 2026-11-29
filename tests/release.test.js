@@ -10,7 +10,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 
 const root = process.cwd();
@@ -79,4 +81,40 @@ test("Python scripts are invoked as python3", async () => {
   }
   const ci = await readFile(path.join(root, ".github", "workflows", "ci.yml"), "utf8");
   assert.ok(!/\bpython\s+-m\s/.test(ci), "CI must call python3, not python");
+});
+
+test("the publish script insists on a GUID and rejects a Store ID", () => {
+  // Partner Center exposes two identifiers that are easy to confuse: the Product ID
+  // (a lowercase GUID, which the API wants) and the Store ID (32 uppercase letters
+  // in the public listing URL, which it does not). Accepting the Store ID would
+  // produce a 404 from Microsoft that says nothing about which value was wrong.
+  //
+  // Checked by running the script, not by re-reading its regex: rebuilding the
+  // pattern in the test would assert the test's own copy of it.
+  const script = path.join(root, "scripts", "publish-edge-addons.mjs");
+  // The guard runs before the package is read, so any readable file will do. Using
+  // dist/*.zip would make this test depend on packaging having run first, and CI
+  // runs the tests before it builds the zip.
+  const probe = path.join(root, "package.json");
+  const args = [script, probe];
+
+  const run = (productId) => {
+    try {
+      execFileSync(process.execPath, args, {
+        env: { ...process.env, EDGE_ADDONS_PRODUCT_ID: productId, EDGE_ADDONS_CLIENT_ID: "x", EDGE_ADDONS_API_KEY: "y" },
+        stdio: "pipe",
+        timeout: 15000,
+      });
+      return "";
+    } catch (error) {
+      return `${error.stderr ?? ""}${error.stdout ?? ""}`;
+    }
+  };
+
+  for (const storeId of ["abcpdefghijklmnopqrstuvwxyz012345", "0RDCK9HT9JJ7"]) {
+    assert.match(run(storeId), /must be a GUID/, `Store ID ${storeId} must be rejected`);
+  }
+  // A GUID passes the guard and fails later, at authentication - which is what
+  // proves the guard let it through rather than rejecting the format.
+  assert.ok(!/must be a GUID/.test(run("c232d32f-19e3-4dee-974b-2e62848595ab")));
 });
