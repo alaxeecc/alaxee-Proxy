@@ -92,11 +92,11 @@ test("the publish script insists on a GUID and rejects a Store ID", () => {
   // Checked by running the script, not by re-reading its regex: rebuilding the
   // pattern in the test would assert the test's own copy of it.
   const script = path.join(root, "scripts", "publish-edge-addons.mjs");
-  const zip = path.join(root, "dist");
-  const args = existsSync(path.join(zip, "Alaxee-Proxy-v0.2.0.zip"))
-    ? [script, path.join(zip, "Alaxee-Proxy-v0.2.0.zip")]
-    : null;
-  assert.ok(args, "run npm run package:extension first");
+  // The guard runs before the package is read, so any readable file will do. Using
+  // dist/*.zip would make this test depend on packaging having run first, and CI
+  // runs the tests before it builds the zip.
+  const probe = path.join(root, "package.json");
+  const args = [script, probe];
 
   const run = (productId) => {
     try {
