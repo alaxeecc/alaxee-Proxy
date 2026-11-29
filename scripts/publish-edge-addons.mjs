@@ -59,7 +59,17 @@ async function waitForOperation(url, label) {
 
     if (status === "succeeded" || status === "success" || status === "completed") return result;
     if (status === "failed" || status === "error" || status === "canceled" || status === "cancelled") {
-      throw new Error(`${label} failed: ${result.message || result.errorCode || JSON.stringify(result.errors || result)}`);
+      // "Extension can't be published as there are submission validation failures"
+      // is all Microsoft puts in `message`; the detail that says *which* validation
+      // failed is in `errors`. Preferring message threw that away and left the
+      // failure undiagnosable from the log.
+      const detail = result.errors ?? result.errorDetails ?? result.details;
+      const lines = [`${label} failed: ${result.message || result.errorCode || "no message"}`];
+      if (detail) {
+        lines.push(`Detail: ${typeof detail === "string" ? detail : JSON.stringify(detail, null, 2)}`);
+      }
+      lines.push(`Full response: ${JSON.stringify(result, null, 2)}`);
+      throw new Error(lines.join("\n"));
     }
     await new Promise((resolve) => setTimeout(resolve, 5000));
   }
