@@ -118,3 +118,15 @@ test("the publish script insists on a GUID and rejects a Store ID", () => {
   // proves the guard let it through rather than rejecting the format.
   assert.ok(!/must be a GUID/.test(run("c232d32f-19e3-4dee-974b-2e62848595ab")));
 });
+
+test("the setup page does not claim a duplicate version proves the credentials", () => {
+  // The page used to say: run the workflow against the version already in the store,
+  // and Microsoft rejecting the duplicate is the success signal. That is wrong twice
+  // over - the rejection arrives as a generic SubmissionValidationError that names
+  // nothing, and it teaches the reader to burn a submission as a test. What actually
+  // proves the credentials is the upload succeeding, before publish is attempted.
+  const page = readFileSync(path.join(root, "docs", "第一次发布配置.md"), "utf8");
+  assert.ok(!/版本已存在/.test(page), "a rejected duplicate is not a verification step");
+  assert.ok(!/最理想的结果/.test(page), "that framing was the wrong lesson");
+  assert.match(page, /Package upload: Succeeded/, "the real signal should be named");
+});
