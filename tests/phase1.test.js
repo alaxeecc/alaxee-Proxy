@@ -10,6 +10,7 @@ import {
   MAX_RULE_ENTRIES,
   RuleLimitError,
   buildChromeProxyConfig,
+  createTabRouteResolver,
   buildPacScript,
   inferActiveMode,
   isHostBlacklisted,
@@ -173,27 +174,22 @@ test("IPv6 rules are stored bracketed but compared unbracketed", () => {
 /* Performance guards                                                  */
 /* ------------------------------------------------------------------ */
 
-test("route resolution does not serialise the PAC and stays fast at the rule cap", () => {
-  const settings = {
-    ...BASE,
-    whitelist: rules(MAX_RULE_ENTRIES),
-    blacklist: rules(MAX_RULE_ENTRIES, "force")
-  };
+test("batch route resolution verifies the full PAC once and stays fast at the rule cap", () => {
+  const settings = { ...BASE, whitelist: rules(MAX_RULE_ENTRIES), blacklist: rules(MAX_RULE_ENTRIES, "force") };
   const state = { levelOfControl: "controlled_by_this_extension", value: buildChromeProxyConfig(settings) };
-
+  let endpointReads = 0;
+  const monitored = { ...settings, get host() { endpointReads++; return settings.host; } };
+  const routeForTab = createTabRouteResolver(state, monitored);
+  assert.ok(endpointReads > 0, "the PAC must actually be verified");
+  const readsAfterValidation = endpointReads;
   const started = performance.now();
   const iterations = 200;
   for (let i = 0; i < iterations; i += 1) {
-    resolveTabRoute(`https://host${i % 50}.test/`, state, settings);
+    routeForTab(`https://host${i % 50}.test/`);
   }
   const perCall = (performance.now() - started) / iterations;
-
-  // Measured at the 1000-rule cap: 3.11 ms before the fix, ~0.5 ms after.
-  // What remains is inherent - canonicalising and serialising 1000 rules - and
-  // is now paid once per refresh burst instead of once per tab.
-  // The ceiling leaves ~2x headroom so slower CI machines do not flake, while
-  // still failing loudly if the PAC re-serialisation ever comes back.
-  assert.ok(perCall < 1, `route resolution took ${perCall.toFixed(3)} ms per call (limit 1 ms, was 3.11 ms in 0.1.3)`);
+  assert.equal(endpointReads, readsAfterValidation, "the PAC must not be rebuilt for each tab");
+  assert.ok(perCall < 1, `batch route resolution took ${perCall.toFixed(3)} ms per call`);
 });
 
 test("host matching at the rule cap stays fast", () => {

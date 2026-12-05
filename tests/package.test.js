@@ -275,3 +275,14 @@ test("the store-facing name and description are in Chinese", () => {
   assert.equal(m.name, "Alaxee Proxy");
   assert.ok(m.name.length <= 45, "extension names cap at 45 characters");
 });
+
+test("unvalidated smart-routing collectors and recovery code are not shipped in the extension", async () => {
+  const { files, manifest: packagedManifest } = await resolveRuntimeFiles(root);
+  const experiments = ["smart-observation-buffer.js", "smart-routing-recovery.js", "smart-write-coordinator.js",
+    "smart-recovery-journal.js", "smart-routing-policy.js", "smart-proxy-identity.js", "smart-controller.js"];
+  for (const file of experiments) assert.ok(!files.includes(`src/${file}`), `${file} must stay in the lab`);
+  assert.ok(!packagedManifest.permissions.includes("webRequest"));
+  assert.deepEqual(packagedManifest.host_permissions ?? [], []);
+  assert.ok(!(packagedManifest.optional_permissions ?? []).includes("webRequest"));
+  assert.deepEqual(packagedManifest.optional_host_permissions ?? [], []);
+});

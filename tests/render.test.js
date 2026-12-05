@@ -339,14 +339,14 @@ test("a proxied page that is not blacklisted keeps the plain proxy state", () =>
 /**
  * A proxy state that this extension owns, in PAC mode.
  *
- * resolveTabRoute only trusts a PAC script whose fingerprint matches settings, so a
+ * resolveTabRoute only trusts the exact mandatory PAC generated for settings, so a
  * bare `{ mode: "pac_script" }` is correctly reported as unknown. Tests that need a
  * real proxy route have to supply the generated script.
  */
 function ownedPacState(settings) {
   return {
     levelOfControl: "controlled_by_this_extension",
-    value: { mode: "pac_script", pacScript: { data: buildPacScript(settings) } }
+    value: { mode: "pac_script", pacScript: { data: buildPacScript(settings), mandatory: true } }
   };
 }
 
@@ -806,4 +806,16 @@ test("the collapsed endpoint tag shows the endpoint, not just 'configured'", () 
   const unset = { endpointTag: { ...element(), parentElement: element() } };
   renderEndpointTag(unset, { ...BASE, host: "", port: "" });
   assert.equal(unset.endpointTag.textContent, "未配置");
+});
+
+test("optional direct fallback cannot be presented as a guaranteed proxy route", () => {
+  const ui = fakeUi();
+  const settings = { ...BASE, failoverDirect: true,
+    blacklist: [{ host: "blocked.example", includeSubdomains: false }] };
+  const route = renderCurrentPage(ui, { currentTabUrl: "https://blocked.example/",
+    currentHostname: "blocked.example", settings, proxyState: ownedPacState(settings) });
+  assert.equal(route, "unknown");
+  assert.equal(ui.brandMark.dataset.route, "unknown");
+  assert.match(ui.currentRoute.textContent, /直连备选/);
+  assert.doesNotMatch(ui.siteHint.textContent, /不由本扩展控制/);
 });

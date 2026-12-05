@@ -25,6 +25,12 @@ jobs:
           python-version: "3.x"
       - name: Run tests
         run: npm test
+      # Full Edge runs only with a disposable profile and copied runtime files.
+      # Failure to load the MV3 worker is a test failure, not a skipped pass.
+      - name: Verify proxy settings with isolated Edge extension
+        env:
+          ALAXEE_LAB_FULL_BROWSER: /usr/bin/microsoft-edge
+        run: node --test tests/extension-proxy-lab.test.js
       - name: Check JavaScript syntax
         run: npm run check
       - name: Validate manifest JSON

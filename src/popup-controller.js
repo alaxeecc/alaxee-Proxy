@@ -14,7 +14,7 @@ import {
   RuleLimitError,
   buildChromeProxyConfig,
   createDomainEntry,
-  proxyConfigEquals,
+  isOwnedProxyConfig,
   describeProxyMode,
   getPageHostname,
   inferActiveMode,
@@ -361,7 +361,7 @@ async function applyMode(mode, overrides = {}) {
   // one already active did the same.
   const current = await chromeCall(chrome.proxy.settings, "get", { incognito: false })
     .catch(() => null);
-  const unchanged = proxyConfigEquals(current?.value, proxyConfig);
+  const unchanged = isOwnedProxyConfig(current, proxyConfig);
   if (!unchanged) {
     await chromeCall(chrome.proxy.settings, "set", {
       value: proxyConfig,

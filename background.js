@@ -1,4 +1,5 @@
 import {
+  createTabRouteResolver,
   getPageHostname,
   iconStateFor,
   migrateStoredSettings,
@@ -104,11 +105,13 @@ async function refreshAllTabs() {
   }
 
   const globalRoute = resolveGlobalRoute(runtime.proxyState, runtime.settings);
+  // Verify the full PAC once per shared snapshot, not once per open tab.
+  const routeForTab = createTabRouteResolver(runtime.proxyState, runtime.settings);
   await setActionState(globalRoute);
   await Promise.all((tabs ?? [])
     .filter((tab) => Number.isInteger(tab.id))
     .map((tab) => {
-      const route = resolveTabRoute(tab.url ?? "", runtime.proxyState, runtime.settings);
+      const route = routeForTab(tab.url ?? "");
       return setActionState(iconStateFor(route, getPageHostname(tab.url ?? ""), runtime.settings), tab.id);
     }));
 }

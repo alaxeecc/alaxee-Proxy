@@ -208,7 +208,7 @@ export function describeRoute(route, { whitelisted, blacklisted, local }) {
         ? "此网站命中直连白名单，浏览器请求会绕过浏览器代理。"
         : "当前浏览器处于全局直连模式，所有网站都会直接连接。";
     default:
-      return "无法确认此网站的浏览器代理路由；可能由其他扩展或管理策略接管。";
+      return "无法确认此网站的浏览器代理路由；代理控制状态或直连备选可能影响路由。";
   }
 }
 
@@ -222,7 +222,7 @@ export function describeRoute(route, { whitelisted, blacklisted, local }) {
  */
 export function describeSiteHint(route, { whitelisted, blacklisted, local }) {
   if (route === "unknown") {
-    return "浏览器代理当前不由本扩展控制，因此这里的规则不会生效。切换上方任一模式即可重新接管。";
+    return "无法确认当前网页的实际路由；请检查代理控制状态和直连备选设置。";
   }
   if (local && route === "direct") {
     return "本机地址始终直连；如需让它走代理，请在代理黑名单里加入它。";

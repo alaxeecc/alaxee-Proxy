@@ -225,10 +225,10 @@ test("keeps backward compatibility with the prior fixed-server config", () => {
   assert.equal(inferActiveMode(legacy, saved), "proxy");
   assert.equal(resolveTabRoute("https://example.com/", {
     levelOfControl: "controlled_by_this_extension", value: legacy
-  }, saved), "direct");
+  }, saved), "unknown");
   assert.equal(resolveTabRoute("https://elsewhere.example/", {
     levelOfControl: "controlled_by_this_extension", value: legacy
-  }, saved), "proxy");
+  }, saved), "unknown");
 });
 
 test("PAC output contains only JSON-serialized validated domain records", () => {
@@ -566,4 +566,66 @@ test("direct fallback is opt-in and applies to forced-proxy rules too", () => {
   const findDirect = new Function(`${buildPacScript(withDirect)}\nreturn FindProxyForURL;`)();
   assert.equal(findDirect("https://forced.example/", "forced.example"), "PROXY 127.0.0.1:7890; SOCKS5 10.0.0.2:1080; DIRECT");
   assert.notEqual(readPacFingerprint(buildPacScript(settings)), readPacFingerprint(buildPacScript(withDirect)));
+});
+
+test("proxy no-op detection requires exact PAC source, mandatory flag and extension ownership", async () => {
+  const { isOwnedProxyConfig } = await import("../src/core.js");
+  const expected = buildChromeProxyConfig({ mode: "proxy", host: "127.0.0.1", port: "7890", scheme: "http", whitelist: [], blacklist: [] });
+  const owned = (value) => ({ levelOfControl: "controlled_by_this_extension", value });
+  assert.equal(isOwnedProxyConfig(owned(structuredClone(expected)), expected), true);
+  const altered = structuredClone(expected);
+  altered.pacScript.data += '\nfunction FindProxyForURL() { return "DIRECT"; }';
+  assert.equal(isOwnedProxyConfig(owned(altered), expected), false, "same fingerprint cannot hide changed PAC");
+  for (const patch of [{ mandatory: false }, { mandatory: undefined }, { url: "http://example.test/pac" }]) {
+    assert.equal(isOwnedProxyConfig(owned({ ...expected, pacScript: { ...expected.pacScript, ...patch } }), expected), false);
+  }
+  for (const levelOfControl of ["controllable_by_this_extension", "controlled_by_other_extensions", "not_controllable", undefined]) {
+    assert.equal(isOwnedProxyConfig({ levelOfControl, value: expected }, expected), false);
+    assert.equal(isOwnedProxyConfig({ levelOfControl, value: { mode: "direct" } }, { mode: "direct" }), false);
+  }
+  assert.equal(isOwnedProxyConfig(owned({ mode: "direct" }), { mode: "direct" }), true);
+  assert.equal(isOwnedProxyConfig(null, expected), false);
+});
+
+test("route status does not trust a copied PAC fingerprint or an altered mandatory flag", async () => {
+  const { createTabRouteResolver } = await import("../src/core.js");
+  const settings = { ...BASE, whitelist: [{ host: "example.com", includeSubdomains: false }] };
+  const value = buildChromeProxyConfig(settings);
+  const state = { levelOfControl: "controlled_by_this_extension", value };
+  assert.equal(createTabRouteResolver(state, settings)("https://example.com/"), "direct");
+  const altered = structuredClone(value);
+  altered.pacScript.data += '\nfunction FindProxyForURL() { return "DIRECT"; }';
+  for (const candidate of [altered, { ...value, pacScript: { ...value.pacScript, mandatory: false } }]) {
+    const other = { ...state, value: candidate };
+    assert.equal(inferActiveMode(candidate, settings), null);
+    assert.equal(resolveGlobalRoute(other, settings), "unknown");
+    assert.equal(resolveTabRoute("https://example.com/", other, settings), "unknown");
+    assert.equal(createTabRouteResolver(other, settings)("https://other.example/"), "unknown");
+  }
+});
+
+test("legacy fixed-server status does not pretend saved PAC rules or bypasses are active", () => {
+  const settings = { ...BASE, whitelist: [{ host: "example.com", includeSubdomains: false }] };
+  for (const bypassList of [undefined, ["example.com"], ["other.example"], ["<local>"]]) {
+    const state = { levelOfControl: "controlled_by_this_extension", value: {
+      mode: "fixed_servers", rules: { singleProxy: { host: "127.0.0.1", port: 7890, scheme: "http" }, bypassList }
+    } };
+    assert.equal(resolveTabRoute("https://example.com/", state, settings), "unknown");
+    assert.equal(resolveTabRoute("https://other.example/", state, settings), "unknown");
+  }
+});
+
+test("proxy routes with opt-in DIRECT failover have an unknown actual path", () => {
+  const settings = { ...BASE, failoverDirect: true,
+    whitelist: [{ host: "allow.example", includeSubdomains: false }],
+    blacklist: [{ host: "forced.example", includeSubdomains: false }] };
+  const state = stateFor(settings);
+  assert.equal(resolveTabRoute("https://allow.example/", state, settings), "direct");
+  assert.equal(resolveTabRoute("http://localhost/", state, settings), "direct");
+  assert.equal(resolveTabRoute("https://forced.example/", state, settings), "unknown");
+  assert.equal(resolveTabRoute("https://other.example/", state, settings), "unknown");
+  assert.equal(resolveGlobalRoute(state, settings), "unknown");
+  const directMode = { ...settings, mode: "direct" };
+  assert.equal(resolveTabRoute("https://other.example/", stateFor(directMode), directMode), "direct");
+  assert.equal(resolveTabRoute("https://forced.example/", stateFor(directMode), directMode), "unknown");
 });
