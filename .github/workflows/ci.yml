@@ -30,6 +30,7 @@ jobs:
       - name: Verify proxy settings with isolated Edge extension
         env:
           ALAXEE_LAB_FULL_BROWSER: /usr/bin/microsoft-edge
+          SMART_LAB_NO_SANDBOX: "1"
         run: |
           set +e
           node --test tests/extension-proxy-lab.test.js > "$RUNNER_TEMP/edge-lab.log" 2>&1

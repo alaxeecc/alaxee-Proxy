@@ -35,7 +35,7 @@ async function devtoolsUrl(child) {
       if (found) resolveUrl(found[1]);
     });
     child.once("error", reject);
-    child.once("exit", () => reject(new Error("浏览器提前退出")));
+    child.once("exit", () => reject(new Error(`浏览器提前退出：${text.slice(-2500)}`)));
   }), 12000, "浏览器启动超时");
 }
 async function createCdp(url) {
