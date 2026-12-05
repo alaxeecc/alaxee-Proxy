@@ -114,7 +114,7 @@ try {
     let result;
     try {
       result = await cdp.send("Runtime.evaluate", {
-        expression: `({ urlMatches: location.href === "chrome-extension://${extensionId}/lab.html", protocol: location.protocol, readyState: document.readyState, core: !!globalThis.labCore, proxy: !!globalThis.chrome?.proxy?.settings })`,
+        expression: `({ urlMatches: location.href === "chrome-extension://${extensionId}/lab.html", protocol: location.protocol, errorText: location.protocol === "chrome-error:" ? document.body?.innerText?.slice(0, 500) : null, readyState: document.readyState, core: !!globalThis.labCore, proxy: !!globalThis.chrome?.proxy?.settings })`,
         returnByValue: true
       }, sessionId);
     } catch (error) {
