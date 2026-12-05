@@ -77,6 +77,7 @@ if (httpsPort && (!observe || !/^\d{1,5}$/.test(httpsPort) || Number(httpsPort) 
 let dir, child, cdp;
 const servers = [];
 let proxiedAssetCount = 0, directAssetCount = 0;
+const aliasHosts = {};
 const pixel = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
 async function startFixture(label) {
   const server = http.createServer((req, res) => {
@@ -94,6 +95,7 @@ async function startFixture(label) {
       res.writeHead(200, { "Content-Type": "image/gif", "Cache-Control": "no-store" });
       res.end(pixel);
     } else if (hostname === "route.alaxee.test" && ["/lab-direct", "/lab-proxy", "/lab-alias"].includes(url.pathname)) {
+      if (url.pathname === "/lab-alias") aliasHosts[label] = req.headers.host ?? "";
       res.writeHead(200, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
       res.end(label);
     } else { res.writeHead(403); res.end(); }
@@ -328,7 +330,7 @@ try {
       }
       const ordinary = await aliasVisit("route.alaxee.test");
       const dotted = await aliasVisit("route.alaxee.test.");
-      console.log(`单一 PAC 本机域名别名对照：普通名称走代理=${ordinary === "PROXY_FIXTURE"}，尾点名称直连=${dotted === "DIRECT_FIXTURE"}。`);
+      console.log(`单一 PAC 本机域名别名对照：普通名称走代理=${ordinary === "PROXY_FIXTURE"}，尾点名称直连=${dotted === "DIRECT_FIXTURE"}，两条请求 Host 相同=${!!aliasHosts[ordinary] && aliasHosts[ordinary] === aliasHosts[dotted]}。`);
       console.log("此合成 HTTP 对照不证明任何 HTTPS、真实域名、用户流量隔离或安全可比较性。");
     }
     // Separate fixture test: one real document loads a cross-domain image.
