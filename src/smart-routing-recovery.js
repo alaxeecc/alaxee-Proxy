@@ -46,10 +46,26 @@ export function captureFailureEvent(event) {
  */
 export function planDirectFailure({ memory, settings, proxyState, event, context }) {
   const unchanged = { changed: false, memory, settings };
+  // Legacy synthetic comparison only; never parse real webRequest error text.
+  if (context?.simulationOnly !== true || !RETRYABLE_DIRECT_FAILURES.has(event?.error) ||
+      !["GET", "HEAD"].includes(event?.method)) return unchanged;
+  return planConservativeDemotion({ memory, settings, proxyState,
+    event: { terminalKind: "error", url: event.url, evidence: event.evidence }, context });
+}
+
+/**
+ * Synthetic alternative: demote on any terminal request error without reading
+ * error strings or request methods. This may conservatively demote on cancel or
+ * a site problem. It does not replay any request, including POST. It is still
+ * simulation-only: source integrity, real timing, authorization, redirects and
+ * atomic application have not been established for browser events.
+ */
+export function planConservativeDemotion({ memory, settings, proxyState, event, context }) {
+  const unchanged = { changed: false, memory, settings };
   if (context?.simulationOnly !== true || context?.enabled !== true || context?.consent !== true || context?.permissionGranted !== true ||
       context?.incognito !== false || settings?.smartRoutingEnabled !== true || settings?.smartRoutingConsent !== true ||
       settings?.mode !== "proxy" || proxyState?.levelOfControl !== "controlled_by_this_extension" ||
-      !RETRYABLE_DIRECT_FAILURES.has(event?.error) || !["GET", "HEAD"].includes(event?.method)) return unchanged;
+      event?.terminalKind !== "error") return unchanged;
   const host = getPageHostname(event?.url);
   const evidence = event?.evidence;
   if (!host || !evidence || evidence.host !== host || evidence.epoch !== context.epoch ||

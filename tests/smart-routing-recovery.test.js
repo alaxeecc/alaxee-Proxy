@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { buildChromeProxyConfig } from "../src/core.js";
 import { buildSmartDirectSnapshot, emptyMemory, recordPair, SAMPLE_INTERVAL_MS } from "../src/smart-routing-policy.js";
-import { planDirectFailure } from "../src/smart-routing-recovery.js";
+import { planConservativeDemotion, planDirectFailure } from "../src/smart-routing-recovery.js";
 
 const start = Date.now() - 3 * SAMPLE_INTERVAL_MS;
 const ctx = (now, extra = {}) => ({ epoch: "test", now, simulationOnly: true, enabled: true, consent: true, permissionGranted: true, incognito: false, ...extra });
@@ -175,4 +175,33 @@ test("the code-string and wall-clock model is explicitly simulation-only", () =>
     assert.equal(planDirectFailure({ ...input, context: { ...input.context, simulationOnly } }).changed, false);
   }
   assert.equal(planDirectFailure(input).changed, true);
+});
+
+
+test("conservative simulation demotes future routes without reading error text or replaying requests", () => {
+  const input = fixture();
+  const event = { terminalKind: "error", url: input.event.url, evidence: input.event.evidence,
+    get error() { throw new Error("must not interpret browser error strings"); },
+    get method() { throw new Error("must not inspect or replay the request"); } };
+  const result = planConservativeDemotion({ ...input, event });
+  assert.equal(result.changed, true);
+  assert.equal(find(result.settings, input.context.now, "img.example.com"), "PROXY 127.0.0.1:7890");
+  assert.equal(find(input.settings, input.context.now, "img.example.com"), "DIRECT");
+  assert.ok(!JSON.stringify(result).includes("token=private"));
+  assert.ok(!("request" in result));
+});
+
+test("conservative demotion remains simulation-only and respects control, consent, redirects, and manual rules", () => {
+  const input = fixture();
+  const event = { terminalKind: "error", url: input.event.url, evidence: input.event.evidence };
+  for (const patch of [{ simulationOnly: false }, { permissionGranted: false }, { consent: false }, { incognito: true }, { epoch: "other" }]) {
+    assert.equal(planConservativeDemotion({ ...input, event, context: { ...input.context, ...patch } }).changed, false);
+  }
+  for (const terminalKind of ["complete", undefined, "redirect"]) {
+    assert.equal(planConservativeDemotion({ ...input, event: { ...event, terminalKind } }).changed, false);
+  }
+  assert.equal(planConservativeDemotion({ ...input, event: { ...event, evidence: { ...event.evidence, redirected: true } } }).changed, false);
+  assert.equal(planConservativeDemotion({ ...input, event, proxyState: { ...input.proxyState, levelOfControl: "controlled_by_other_extensions" } }).changed, false);
+  const settings = { ...input.settings, whitelist: [{ host: "example.com", includeSubdomains: true }] };
+  assert.equal(planConservativeDemotion({ ...input, event, settings }).changed, false);
 });
