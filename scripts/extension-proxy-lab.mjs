@@ -27,8 +27,8 @@ const timeout = (promise, ms, message) => {
     .finally(() => clearTimeout(timer));
 };
 async function devtoolsUrl(child) {
+  let text = "";
   return timeout(new Promise((resolveUrl, reject) => {
-    let text = "";
     child.stderr.on("data", (chunk) => {
       text = (text + chunk.toString()).slice(-8192);
       const found = /DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[^\s]+)/.exec(text);
@@ -36,7 +36,7 @@ async function devtoolsUrl(child) {
     });
     child.once("error", reject);
     child.once("exit", () => reject(new Error(`浏览器提前退出：${text.slice(-2500)}`)));
-  }), 12000, "浏览器启动超时");
+  }), 20000, "浏览器启动超时").catch((error) => { throw new Error(`${error.message}：${text.slice(-2500)}`); });
 }
 async function createCdp(url) {
   const socket = new WebSocket(url);

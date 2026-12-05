@@ -124,6 +124,13 @@ jobs:
             _ "$(id -un)" "$(command -v node)" "$GITHUB_WORKSPACE/scripts/smart-core-lab.mjs" "$RUNNER_TEMP/smart-core" > "$RUNNER_TEMP/smart-lab.log" 2>&1
           status=$?
           cat "$RUNNER_TEMP/smart-lab.log"
+          if [ "$status" -eq 0 ]; then
+            details=$(cat "$RUNNER_TEMP/smart-lab.log")
+            details=${details//'%'/'%25'}
+            details=${details//$'\r'/'%0D'}
+            details=${details//$'\n'/'%0A'}
+            echo "::notice title=Isolated Smart lab::$details"
+          fi
           if [ "$status" -ne 0 ]; then
             while IFS= read -r line; do
               line=${line//'%'/'%25'}
