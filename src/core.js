@@ -660,6 +660,31 @@ export function iconStateFor(route, hostname, settings) {
   return isHostBlacklisted(hostname, settings?.blacklist) ? "forced" : route;
 }
 
+/**
+ * Whether a chrome.proxy.settings value already expresses this configuration.
+ *
+ * Used to skip writes that would change nothing. Writing chrome.proxy tears down
+ * every live connection the browser has, so an identical write costs a visible
+ * stall on whatever page the user is loading - and the popup reapplies the proxy
+ * on every rule edit, import and sync adoption, not only when something changed.
+ *
+ * PAC scripts are compared by fingerprint rather than by text: the generated
+ * script embeds the same rules in the same order, so an equal fingerprint means
+ * an equal script without depending on the template staying byte-stable.
+ */
+export function proxyConfigEquals(current, next) {
+  if (!current || !next) return false;
+  if (current.mode !== next.mode) return false;
+  if (next.mode === "direct") return true;
+  if (next.mode !== "pac_script") return false;
+  const currentSource = current.pacScript?.data ?? "";
+  const nextSource = next.pacScript?.data ?? "";
+  const currentFingerprint = readPacFingerprint(currentSource);
+  const nextFingerprint = readPacFingerprint(nextSource);
+  if (currentFingerprint && nextFingerprint) return currentFingerprint === nextFingerprint;
+  return currentSource === nextSource;
+}
+
 export function resolveGlobalRoute(proxyState, savedSettings) {
   if (!proxyState || typeof proxyState !== "object") return "unknown";
   const level = proxyState.levelOfControl;

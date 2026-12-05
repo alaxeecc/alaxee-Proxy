@@ -8,6 +8,7 @@ import {
   createDomainEntry,
   describeProxyEndpoint,
   buildChromeProxyConfig,
+  proxyConfigEquals,
   buildPacScript,
   getPageHostname,
   inferActiveMode,
@@ -436,4 +437,22 @@ test("icon state falls back to the route when there is no host or no settings", 
   assert.equal(iconStateFor("proxy", null, { blacklist: [] }), "proxy");
   assert.equal(iconStateFor("unknown", "a.example", undefined), "unknown");
   assert.equal(iconStateFor("proxy", "a.example", undefined), "proxy");
+});
+
+test("an unchanged proxy config is recognised, so the write can be skipped", () => {
+  // Writing chrome.proxy.settings tears down every live connection in the browser.
+  // The popup reapplies the proxy on every rule edit, import and sync adoption, so
+  // writing an identical config turns routine edits into visible page stalls.
+  const base = { ...DEFAULT_SETTINGS, host: "127.0.0.1", port: "7890", mode: "proxy" };
+  const config = buildChromeProxyConfig(base);
+
+  assert.equal(proxyConfigEquals(config, config), true, "identical config must be recognised");
+  assert.equal(
+    proxyConfigEquals(config, buildChromeProxyConfig({ ...base, whitelist: [{ host: "example.com", includeSubdomains: true }] })),
+    false,
+    "adding a rule changes the script and must be written"
+  );
+  assert.equal(proxyConfigEquals({ mode: "direct" }, { mode: "direct" }), true);
+  assert.equal(proxyConfigEquals({ mode: "direct" }, config), false, "a mode change must be written");
+  assert.equal(proxyConfigEquals(null, config), false, "an unreadable current value must be overwritten");
 });

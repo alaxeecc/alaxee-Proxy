@@ -13,6 +13,7 @@ import {
   RuleLimitError,
   buildChromeProxyConfig,
   createDomainEntry,
+  proxyConfigEquals,
   describeProxyMode,
   getPageHostname,
   inferActiveMode,
@@ -339,10 +340,27 @@ async function applyMode(mode, overrides = {}) {
   };
 
   const proxyConfig = buildChromeProxyConfig(next);
-  await chromeCall(chrome.proxy.settings, "set", {
-    value: proxyConfig,
-    scope: "regular"
-  });
+
+  // Only touch chrome.proxy when the configuration actually changes.
+  //
+  // Every write tears down every live connection the browser has: open sockets are
+  // re-established through the new proxy value, and re-resolution is forced for
+  // requests already in flight. Writing an identical config therefore costs a
+  // visible stall on whatever page the user is loading, and does nothing.
+  //
+  // This runs on more paths than it looks like. commit() is called for each rule
+  // added, each rule removed, each import, each sync adoption - so editing three
+  // domains in a row meant three connection teardowns. Toggling the mode to the
+  // one already active did the same.
+  const current = await chromeCall(chrome.proxy.settings, "get", { incognito: false })
+    .catch(() => null);
+  const unchanged = proxyConfigEquals(current?.value, proxyConfig);
+  if (!unchanged) {
+    await chromeCall(chrome.proxy.settings, "set", {
+      value: proxyConfig,
+      scope: "regular"
+    });
+  }
   await saveSettings(next);
   activeMode = mode;
   renderModes();
