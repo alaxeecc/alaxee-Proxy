@@ -26,6 +26,7 @@ export async function requireIsolatedNetwork() {
     // still show interfaces from the namespace in which it was mounted.
     const interfaces = Object.keys(networkInterfaces());
     valid = validateIsolation({ ownNamespace, initNamespace, interfaces, routeTable });
-  } catch { /* Cannot prove isolation. */ }
+    if (!valid) console.error(`网络检查：命名空间不同=${ownNamespace !== initNamespace}，接口=${interfaces.join(",")}，路由行数=${routeTable.trim().split("\n").length}`);
+  } catch (error) { console.error(`网络检查失败：${error.code || error.message}`); }
   if (!valid) throw new Error("无法确认网络隔离：需单独网络命名空间且仅有 loopback");
 }
