@@ -82,17 +82,18 @@ async function startFixture(label) {
   const server = http.createServer((req, res) => {
     let url;
     try { url = new URL(req.url, `http://${req.headers.host}`); } catch { res.writeHead(400); res.end(); return; }
-    if (url.hostname === "page.alaxee.test" && url.pathname === "/lab-page" && label === "DIRECT_FIXTURE") {
+    const hostname = url.hostname.replace(/\.$/, "");
+    if (hostname === "page.alaxee.test" && url.pathname === "/lab-page" && label === "DIRECT_FIXTURE") {
       res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
       res.end(`<!doctype html><img id="lab-image" src="http://asset.alaxee.test:${server.address().port}/lab-asset"><img id="lab-redirect-image" src="http://redirect.alaxee.test:${server.address().port}/lab-redirect">`);
-    } else if (url.hostname === "redirect.alaxee.test" && url.pathname === "/lab-redirect" && label === "DIRECT_FIXTURE") {
+    } else if (hostname === "redirect.alaxee.test" && url.pathname === "/lab-redirect" && label === "DIRECT_FIXTURE") {
       res.writeHead(302, { Location: `http://asset.alaxee.test:${server.address().port}/lab-redirected-asset`, "Cache-Control": "no-store" });
       res.end();
-    } else if (url.hostname === "asset.alaxee.test" && ["/lab-asset", "/lab-redirected-asset"].includes(url.pathname)) {
+    } else if (hostname === "asset.alaxee.test" && ["/lab-asset", "/lab-redirected-asset"].includes(url.pathname)) {
       if (label === "PROXY_FIXTURE") proxiedAssetCount++; else directAssetCount++;
       res.writeHead(200, { "Content-Type": "image/gif", "Cache-Control": "no-store" });
       res.end(pixel);
-    } else if (url.hostname === "route.alaxee.test" && ["/lab-direct", "/lab-proxy"].includes(url.pathname)) {
+    } else if (hostname === "route.alaxee.test" && ["/lab-direct", "/lab-proxy", "/lab-alias"].includes(url.pathname)) {
       res.writeHead(200, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
       res.end(label);
     } else { res.writeHead(403); res.end(); }
@@ -136,7 +137,7 @@ try {
   await writeFile(join(extension, "lab.js"), 'import * as core from "./src/core.js"; globalThis.labCore = core;');
   const args = ["--disable-gpu", "--no-first-run", "--disable-background-networking",
     "--disable-component-update", "--disable-sync", "--no-default-browser-check",
-    observe ? "--host-resolver-rules=MAP route.alaxee.test 127.0.0.1, MAP page.alaxee.test 127.0.0.1, MAP asset.alaxee.test 127.0.0.1, MAP redirect.alaxee.test 127.0.0.1, MAP secure.alaxee.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" :
+    observe ? "--host-resolver-rules=MAP route.alaxee.test. 127.0.0.1, MAP route.alaxee.test 127.0.0.1, MAP page.alaxee.test 127.0.0.1, MAP asset.alaxee.test 127.0.0.1, MAP redirect.alaxee.test 127.0.0.1, MAP secure.alaxee.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" :
       "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
     `--user-data-dir=${profile}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
     "--remote-debugging-port=0", "--remote-allow-origins=*", "about:blank"];
@@ -295,6 +296,40 @@ try {
       await cdp.send("Target.closeTarget", { targetId: tlsTarget });
       if (body !== "HTTPS_SMART_FIXTURE" || !seen) throw new Error(`HTTPS 测试未完成：内容匹配=${body === "HTTPS_SMART_FIXTURE"}，完成事件=${seen}`);
       console.log("隔离 HTTPS 请求在 Edge 中完成；仅测试公钥例外的本机证书。");
+    }
+    if (!externalPort) {
+      // Feasibility only: a single PAC tries to distinguish an ordinary test
+      // hostname from its DNS-root-dot spelling. This is not production PAC and
+      // must never classify or route real user traffic using this trick.
+      const pac = `function FindProxyForURL(url, host) { return host === "route.alaxee.test." ? "DIRECT" : "PROXY 127.0.0.1:${proxyPort}"; }`;
+      const set = await cdp.send("Runtime.evaluate", {
+        expression: `(async () => { await chrome.proxy.settings.set({value:{mode:'pac_script',pacScript:{mandatory:true,data:${JSON.stringify(pac)}}},scope:'regular'}); return true; })()`,
+        awaitPromise: true, returnByValue: true
+      }, sessionId);
+      if (set.exceptionDetails || set.result?.value !== true) throw new Error("域名别名实验 PAC 设置失败");
+      async function aliasVisit(host) {
+        const { targetId } = await cdp.send("Target.createTarget", { url: `http://${host}:${originPort}/lab-alias` });
+        const { sessionId: routeSession } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+        let body;
+        const end = Date.now() + 20000;
+        do {
+          try {
+            const page = await cdp.send("Runtime.evaluate", { expression: "document.readyState === 'complete' ? document.body?.innerText : null", returnByValue: true }, routeSession);
+            body = page.result?.value;
+          } catch (error) {
+            if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error;
+          }
+          if (body === "DIRECT_FIXTURE" || body === "PROXY_FIXTURE") break;
+          await new Promise((done) => setTimeout(done, 150));
+        } while (Date.now() < end);
+        await cdp.send("Target.closeTarget", { targetId });
+        if (!["DIRECT_FIXTURE", "PROXY_FIXTURE"].includes(body)) throw new Error("域名别名实验未收到测试标记");
+        return body;
+      }
+      const ordinary = await aliasVisit("route.alaxee.test");
+      const dotted = await aliasVisit("route.alaxee.test.");
+      console.log(`单一 PAC 本机域名别名对照：普通名称走代理=${ordinary === "PROXY_FIXTURE"}，尾点名称直连=${dotted === "DIRECT_FIXTURE"}。`);
+      console.log("此合成 HTTP 对照不证明任何 HTTPS、真实域名、用户流量隔离或安全可比较性。");
     }
     // Separate fixture test: one real document loads a cross-domain image.
     // It is run only against the local proxy fixture, never the Smart harness.
