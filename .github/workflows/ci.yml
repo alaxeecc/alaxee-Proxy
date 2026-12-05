@@ -30,7 +30,19 @@ jobs:
       - name: Verify proxy settings with isolated Edge extension
         env:
           ALAXEE_LAB_FULL_BROWSER: /usr/bin/microsoft-edge
-        run: node --test tests/extension-proxy-lab.test.js
+        run: |
+          set +e
+          node --test tests/extension-proxy-lab.test.js > "$RUNNER_TEMP/edge-lab.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-lab.log"
+          if [ "$status" -ne 0 ]; then
+            while IFS= read -r line; do
+              line=${line//'%'/'%25'}
+              line=${line//$'\r'/'%0D'}
+              echo "::error title=Edge compatibility lab::$line"
+            done < <(tail -45 "$RUNNER_TEMP/edge-lab.log")
+          fi
+          exit "$status"
       - name: Check JavaScript syntax
         run: npm run check
       - name: Validate manifest JSON
@@ -55,3 +67,67 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
           retention-days: 30
+
+  smart-isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Only official release metadata and the named asset are read. This is an
+      # independently started kernel, not the user's installation or credentials.
+      - name: Fetch and verify official Smart test binary
+        shell: bash
+        run: |
+          python3 - <<'PYCODE'
+          import hashlib, json, os, re, urllib.request
+          base = 'https://api.github.com/repos/vernesong/mihomo/releases/tags/Prerelease-Alpha'
+          req = urllib.request.Request(base, headers={'User-Agent': 'Alaxee-Smart-Lab', 'Accept': 'application/vnd.github+json'})
+          with urllib.request.urlopen(req, timeout=30) as response:
+              assets = json.load(response)['assets']
+          matches = [a for a in assets if re.fullmatch(r'mihomo-linux-amd64-v1-alpha-smart-[0-9a-f]+\.gz', a.get('name', ''))]
+          if len(matches) != 1:
+              raise RuntimeError('No unique official Smart asset')
+          asset = matches[0]
+          url = asset.get('browser_download_url', '')
+          expected_url = 'https://github.com/vernesong/mihomo/releases/download/Prerelease-Alpha/' + asset['name']
+          digest = asset.get('digest', '')
+          if url != expected_url or not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
+              raise RuntimeError('Invalid official release metadata')
+          path = os.path.join(os.environ['RUNNER_TEMP'], 'smart.gz')
+          req = urllib.request.Request(url, headers={'User-Agent': 'Alaxee-Smart-Lab'})
+          h = hashlib.sha256()
+          total = 0
+          with urllib.request.urlopen(req, timeout=90) as response, open(path, 'wb') as output:
+              while chunk := response.read(1024 * 1024):
+                  total += len(chunk)
+                  if total > 100_000_000:
+                      raise RuntimeError('Smart archive exceeds limit')
+                  h.update(chunk)
+                  output.write(chunk)
+          if h.hexdigest() != digest[7:] or total != asset['size']:
+              raise RuntimeError('Smart archive checksum or size mismatch')
+          print('Verified official asset:', asset['name'])
+          PYCODE
+          gzip -dc "$RUNNER_TEMP/smart.gz" > "$RUNNER_TEMP/smart-core"
+          chmod 755 "$RUNNER_TEMP/smart-core"
+      # New network namespace: no network interfaces except loopback. The lab
+      # independently checks that condition before starting the test executable.
+      - name: Exercise Smart with loopback-only fixtures
+        shell: bash
+        run: |
+          set +e
+          sudo unshare --net bash -c 'ip link set lo up && exec runuser -u "$1" -- "$2" "$3" "$4"' \
+            _ "$(id -un)" "$(command -v node)" "$GITHUB_WORKSPACE/scripts/smart-core-lab.mjs" "$RUNNER_TEMP/smart-core" > "$RUNNER_TEMP/smart-lab.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/smart-lab.log"
+          if [ "$status" -ne 0 ]; then
+            while IFS= read -r line; do
+              line=${line//'%'/'%25'}
+              line=${line//$'\r'/'%0D'}
+              echo "::error title=Isolated Smart lab::$line"
+            done < <(tail -30 "$RUNNER_TEMP/smart-lab.log")
+          fi
+          exit "$status"
