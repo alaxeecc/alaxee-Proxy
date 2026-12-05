@@ -222,11 +222,14 @@ try {
   if (browserPath) {
     const beforeRemaining = remaining.stats.edgeRequests;
     const beforeClosed = selected.stats.edgeRequests;
+    const beforeRemainingTls = remaining.stats.tlsConnects;
+    const beforeClosedTls = selected.stats.tlsConnects;
     await runEdge();
-    if (remaining.stats.edgeRequests <= beforeRemaining || selected.stats.edgeRequests !== beforeClosed) {
+    if (remaining.stats.edgeRequests <= beforeRemaining || selected.stats.edgeRequests !== beforeClosed ||
+        remaining.stats.tlsConnects <= beforeRemainingTls || selected.stats.tlsConnects !== beforeClosedTls) {
       throw new Error("节点故障后的 Edge 请求未在剩余节点确认");
     }
-    console.log("关闭一个节点后，新的 Edge 合成请求到达剩余节点。");
+    console.log("关闭一个节点后，新的 Edge HTTP 和 HTTPS 合成请求到达剩余节点。");
   }
   // The remaining node can connect but deliberately returns an application
   // error. A 502 from the proxy chain must not be mistaken for a successful
