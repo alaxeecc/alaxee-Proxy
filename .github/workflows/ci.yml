@@ -78,7 +78,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      # Disposable manifest only: webRequest and the one synthetic test host.
+      # Disposable manifest only: webRequest and synthetic test hosts.
       - name: Compare webRequest events for local fixture routes
         env:
           ALAXEE_LAB_OBSERVE: "1"
