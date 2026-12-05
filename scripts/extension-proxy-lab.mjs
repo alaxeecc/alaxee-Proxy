@@ -194,7 +194,12 @@ try {
     // This separate test copy alone gets a narrowly-scoped test host and the
     // webRequest permission. The packaged product does not get either.
     const originPort = await startFixture("DIRECT_FIXTURE");
-    const proxyPort = await startFixture("PROXY_FIXTURE");
+    const localProxyPort = await startFixture("PROXY_FIXTURE");
+    // Only an isolated harness may provide its loopback mixed port. The
+    // production extension never uses this test environment variable.
+    const externalPort = process.env.ALAXEE_LAB_LOCAL_PROXY_PORT;
+    if (externalPort && (!/^\d{1,5}$/.test(externalPort) || Number(externalPort) < 1 || Number(externalPort) > 65535)) throw new Error("测试代理端口无效");
+    const proxyPort = externalPort ? Number(externalPort) : localProxyPort;
     const setup = await cdp.send("Runtime.evaluate", {
       expression: `(() => {
         globalThis.labEvents = [];
@@ -237,6 +242,7 @@ try {
     const direct = await executeRoute("direct", 'function FindProxyForURL(url, host) { return "DIRECT"; }', "DIRECT_FIXTURE");
     const proxy = await executeRoute("proxy", `function FindProxyForURL(url, host) { return "PROXY 127.0.0.1:${proxyPort}"; }`, "PROXY_FIXTURE");
     await cdp.send("Runtime.evaluate", { expression: "chrome.proxy.settings.clear({scope:'regular'})", awaitPromise: true }, sessionId);
+    if (externalPort) console.log("隔离 Edge：合成代理请求通过外部本机测试混合端口到达测试节点。");
     console.log(`隔离 Edge webRequest：两条本地测试路径均完成；IP 字段均存在=${!!direct.ip && !!proxy.ip}，IP 相同=${!!direct.ip && direct.ip === proxy.ip}。`);
     console.log("仅是合成 HTTP 请求；IP 字段不能单独证明真实请求的实际路线。");
   }

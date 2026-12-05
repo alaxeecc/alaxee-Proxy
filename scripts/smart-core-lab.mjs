@@ -17,6 +17,7 @@ const binary = process.argv[2];
 // A public, pinned test model may be supplied explicitly. It is copied only
 // after isolation has been checked; never use a user's model or configuration.
 const modelPath = process.argv[3];
+const browserPath = process.argv[4];
 const modelHash = "23633022a815fb34e510befe1c176ba50af3ced48f08b172454f4cd6b8327788";
 if (!binary) { console.error("用法：node scripts/smart-core-lab.mjs 可信 Smart 内核路径"); process.exit(2); }
 const withTimeout = (promise, ms, message) => {
@@ -85,7 +86,9 @@ try {
     const server = http.createServer((req, res) => {
       try {
         const url = new URL(req.url);
-        if (!["route.alaxee.test", "127.0.0.1"].includes(url.hostname) || Number(url.port) !== targetPort) throw new Error("not lab host");
+        const edgeProbe = url.hostname === "route.alaxee.test" && url.pathname === "/lab-proxy";
+        if (!edgeProbe && (!["route.alaxee.test", "127.0.0.1"].includes(url.hostname) || Number(url.port) !== targetPort)) throw new Error("not lab host");
+        if (edgeProbe) { res.end("PROXY_FIXTURE"); return; }
         if (req.method === "POST" && url.pathname === "/lab-post-drop") {
           deliveredPosts++;
           req.socket.destroy();
@@ -94,7 +97,8 @@ try {
     });
     server.on("connection", (socket) => { sockets.add(socket); socket.once("close", () => sockets.delete(socket)); });
     server.on("connect", (req, socket, head) => {
-      if (![ `route.alaxee.test:${targetPort}`, `127.0.0.1:${targetPort}` ].includes(req.url)) { socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return; }
+      const allowedTarget = req.url === `127.0.0.1:${targetPort}` || /^route\.alaxee\.test:\d{1,5}$/.test(req.url);
+      if (!allowedTarget) { socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return; }
       // Provide a valid origin response for HTTP over the tunnel without
       // opening any outgoing socket, while revealing the fixture node only.
       socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
@@ -104,7 +108,11 @@ try {
         if (!handled && data.includes("\r\n\r\n")) {
           handled = true;
           if (/^POST \/lab-post-drop(?:\s|\?)/.test(data)) { deliveredPosts++; socket.destroy(); }
-          else socket.end(`HTTP/1.1 200 OK\r\nContent-Length: ${name.length}\r\nConnection: close\r\n\r\n${name}`);
+          else {
+            const edgeProbe = /^GET \/lab-proxy(?:\s|\?)/.test(data);
+            const body = edgeProbe ? "PROXY_FIXTURE" : name;
+            socket.end(`HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`);
+          }
         }
         if (data.length > 16384) socket.destroy();
       };
@@ -128,6 +136,29 @@ try {
   const groups = await readSmartGroups({ port: controller, secret });
   if (groups.length !== 1 || groups[0].name !== "LAB_SMART" || groups[0].count !== 2 || groups[0].pinState !== "automatic") {
     throw new Error("测试内核未识别未固定的双节点 Smart 组");
+  }
+  if (browserPath) {
+    // This launches a separate disposable Edge extension, in this same network
+    // namespace. Only local fixtures and the test mixed port are available.
+    const browserScript = new URL("./extension-proxy-lab.mjs", import.meta.url).pathname;
+    const browser = spawn(process.execPath, [browserScript, browserPath], {
+      stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir, LANG: "C",
+        ALAXEE_LAB_OBSERVE: "1", ALAXEE_LAB_HEADED: "1", SMART_LAB_NO_SANDBOX: "1",
+        ALAXEE_LAB_LOCAL_PROXY_PORT: String(mixed),
+        ...(process.env.DISPLAY ? { DISPLAY: process.env.DISPLAY } : {}),
+        ...(process.env.XAUTHORITY ? { XAUTHORITY: process.env.XAUTHORITY } : {}),
+        ...(process.env.DBUS_SESSION_BUS_ADDRESS ? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS } : {}) }
+    });
+    let browserLog = "";
+    const collect = (chunk) => { browserLog = (browserLog + chunk.toString()).slice(-6000); };
+    browser.stdout.on("data", collect); browser.stderr.on("data", collect);
+    const result = await withTimeout(new Promise((resolveExit, reject) => {
+      browser.once("error", reject); browser.once("exit", (code) => resolveExit(code));
+    }), 120000, "隔离 Edge 联合实验超时").catch((error) => { browser.kill("SIGKILL"); throw error; });
+    if (result !== 0 || !browserLog.includes("合成代理请求通过外部本机测试混合端口到达测试节点")) {
+      throw new Error(`Edge 与 Smart 联合实验失败：${browserLog.slice(-2000)}`);
+    }
+    console.log("隔离 Edge 扩展的合成代理请求经过 Smart 混合端口和本机测试节点。");
   }
   const first = await request(mixed, targetPort, "before");
   const selected = [a, b].find((x) => first.status === 200 && first.body === x.name);
