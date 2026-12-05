@@ -36,7 +36,7 @@ async function devtoolsUrl(child) {
     });
     child.once("error", reject);
     child.once("exit", () => reject(new Error(`浏览器提前退出：${text.slice(-2500)}`)));
-  }), 20000, "浏览器启动超时").catch((error) => { throw new Error(`${error.message}：${text.slice(-2500)}`); });
+  }), 60000, "浏览器启动超时").catch((error) => { throw new Error(`${error.message}：${text.slice(-2500)}`); });
 }
 async function createCdp(url) {
   const socket = new WebSocket(url);
@@ -93,6 +93,7 @@ try {
     env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir, LANG: "C",
       ...(process.env.DISPLAY ? { DISPLAY: process.env.DISPLAY } : {}),
       ...(process.env.XAUTHORITY ? { XAUTHORITY: process.env.XAUTHORITY } : {}),
+      ...(process.env.DBUS_SESSION_BUS_ADDRESS ? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS } : {}),
       ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}) } });
   cdp = await createCdp(await devtoolsUrl(child));
   const deadline = Date.now() + 10000;

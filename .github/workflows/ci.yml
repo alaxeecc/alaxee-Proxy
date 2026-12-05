@@ -34,7 +34,7 @@ jobs:
           ALAXEE_LAB_HEADED: "1"
         run: |
           set +e
-          xvfb-run -a node --test tests/extension-proxy-lab.test.js > "$RUNNER_TEMP/edge-lab.log" 2>&1
+          dbus-run-session -- xvfb-run -a node --test tests/extension-proxy-lab.test.js > "$RUNNER_TEMP/edge-lab.log" 2>&1
           status=$?
           cat "$RUNNER_TEMP/edge-lab.log"
           if [ "$status" -ne 0 ]; then
