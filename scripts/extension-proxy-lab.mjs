@@ -76,7 +76,7 @@ if (httpsPort && (!observe || !/^\d{1,5}$/.test(httpsPort) || Number(httpsPort) 
 }
 let dir, child, cdp;
 const servers = [];
-let proxiedAssetCount = 0, directAssetCount = 0;
+let proxiedAssetCount = 0, directAssetCount = 0, postBodies = 0;
 const aliasHosts = {};
 const pixel = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
 async function startFixture(label) {
@@ -94,7 +94,11 @@ async function startFixture(label) {
       if (label === "PROXY_FIXTURE") proxiedAssetCount++; else directAssetCount++;
       res.writeHead(200, { "Content-Type": "image/gif", "Cache-Control": "no-store" });
       res.end(pixel);
-    } else if (hostname === "route.alaxee.test" && ["/lab-direct", "/lab-proxy", "/lab-alias"].includes(url.pathname)) {
+    } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-post-drop" && label === "DIRECT_FIXTURE" && req.method === "POST") {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk.toString(); if (body.length > 4) req.destroy(); });
+      req.on("end", () => { if (body === "TEST") postBodies++; req.socket.destroy(); });
+    } else if (hostname === "route.alaxee.test" && ["/lab-direct", "/lab-proxy", "/lab-alias", "/lab-post-page"].includes(url.pathname)) {
       if (url.pathname === "/lab-alias") aliasHosts[label] = req.headers.host ?? "";
       res.writeHead(200, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
       res.end(label);
@@ -332,6 +336,58 @@ try {
       const dotted = await aliasVisit("route.alaxee.test.");
       console.log(`单一 PAC 本机域名别名对照：普通名称走代理=${ordinary === "PROXY_FIXTURE"}，尾点名称直连=${dotted === "DIRECT_FIXTURE"}，两条请求 Host 相同=${!!aliasHosts[ordinary] && aliasHosts[ordinary] === aliasHosts[dotted]}。`);
       console.log("此合成 HTTP 对照不证明任何 HTTPS、真实域名、用户流量隔离或安全可比较性。");
+    }
+    if (!externalPort) {
+      // Simulate a side-effecting POST that is accepted and then loses its
+      // response. The test emits it exactly once and never inspects error text.
+      const failureSetup = await cdp.send("Runtime.evaluate", { expression: `(() => {
+        globalThis.labFailureEvents = [];
+        const filter = {urls: ['http://route.alaxee.test/*']};
+        chrome.webRequest.onBeforeRequest.addListener(d => {
+          if (d.url.endsWith('/lab-post-drop')) labFailureEvents.push({kind:'start', requestId:d.requestId, tabId:d.tabId, method:d.method});
+        }, filter);
+        chrome.webRequest.onErrorOccurred.addListener(d => {
+          if (d.url.endsWith('/lab-post-drop')) labFailureEvents.push({kind:'error', requestId:d.requestId, tabId:d.tabId, method:d.method});
+        }, filter);
+        return true;
+      })()`, returnByValue: true }, sessionId);
+      if (failureSetup.exceptionDetails || failureSetup.result?.value !== true) throw new Error("失败事件观察器未就绪");
+      const reset = await cdp.send("Runtime.evaluate", {
+        expression: `(async () => { await chrome.proxy.settings.set({value:${JSON.stringify(directConfig)},scope:'regular'}); return true; })()`,
+        awaitPromise: true, returnByValue: true
+      }, sessionId);
+      if (reset.exceptionDetails || reset.result?.value !== true) throw new Error("失败事件 PAC 设置失败");
+      const { targetId: postTarget } = await cdp.send("Target.createTarget", { url: `http://route.alaxee.test:${originPort}/lab-post-page` });
+      const { sessionId: postSession } = await cdp.send("Target.attachToTarget", { targetId: postTarget, flatten: true });
+      let postReady = false;
+      const readyDeadline = Date.now() + 20000;
+      do {
+        try {
+          const page = await cdp.send("Runtime.evaluate", { expression: "document.readyState === 'complete' && document.body?.innerText === 'DIRECT_FIXTURE'", returnByValue: true }, postSession);
+          postReady = page.result?.value === true;
+        } catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+        if (!postReady) await new Promise((done) => setTimeout(done, 150));
+      } while (!postReady && Date.now() < readyDeadline);
+      if (!postReady) throw new Error("POST 合成页面未就绪");
+      const post = await cdp.send("Runtime.evaluate", {
+        expression: `(async () => { try { await fetch('/lab-post-drop', {method:'POST',body:'TEST',cache:'no-store'}); return 'resolved'; } catch { return 'rejected'; } })()`,
+        awaitPromise: true, returnByValue: true
+      }, postSession);
+      let failureEvents;
+      const eventDeadline = Date.now() + 5000;
+      do {
+        const result = await cdp.send("Runtime.evaluate", { expression: "globalThis.labFailureEvents", returnByValue: true }, sessionId);
+        failureEvents = result.result?.value;
+        if (failureEvents?.some((item) => item.kind === "error")) break;
+        await new Promise((done) => setTimeout(done, 100));
+      } while (Date.now() < eventDeadline);
+      await cdp.send("Target.closeTarget", { targetId: postTarget });
+      const start = failureEvents?.find((item) => item.kind === "start");
+      const failed = failureEvents?.find((item) => item.kind === "error");
+      if (post.exceptionDetails || post.result?.value !== "rejected" || postBodies !== 1 || !start || !failed ||
+          start.requestId !== failed.requestId || start.method !== "POST" || failed.method !== "POST" ||
+          start.tabId < 0 || start.tabId !== failed.tabId) throw new Error(`POST 失败事件实验未满足预期：节点完整接收次数=${postBodies}，事件数=${failureEvents?.length ?? 0}`);
+      console.log("隔离 Edge：合成 POST 完整到达一次后断连，扩展观察到对应失败终态；未读取错误文本、未重发。");
     }
     // Separate fixture test: one real document loads a cross-domain image.
     // It is run only against the local proxy fixture, never the Smart harness.
