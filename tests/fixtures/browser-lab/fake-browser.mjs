@@ -53,7 +53,10 @@ const server = net.createServer((socket) => {
       const request = JSON.parse(payload.toString());
       let result = {};
       if (request.method === "Target.getTargets") {
-        result = { targetInfos: [{ type: "service_worker", targetId: "fake-worker", url: `chrome-extension://${extensionId}/background.js` }] };
+        result = { targetInfos: [
+          { type: "service_worker", targetId: "builtin", url: "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/background.js" },
+          { type: "service_worker", targetId: "fake-worker", url: `chrome-extension://${extensionId}/background.js` }
+        ] };
       } else if (request.method === "Target.createTarget") {
         if (request.params?.url !== `chrome-extension://${extensionId}/lab.html`) throw new Error("wrong page");
         result = { targetId: "fake-page" };
