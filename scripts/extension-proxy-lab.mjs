@@ -80,8 +80,11 @@ async function startFixture(label) {
     try { url = new URL(req.url, `http://${req.headers.host}`); } catch { res.writeHead(400); res.end(); return; }
     if (url.hostname === "page.alaxee.test" && url.pathname === "/lab-page" && label === "DIRECT_FIXTURE") {
       res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-      res.end(`<!doctype html><img id="lab-image" src="http://asset.alaxee.test:${server.address().port}/lab-asset">`);
-    } else if (url.hostname === "asset.alaxee.test" && url.pathname === "/lab-asset") {
+      res.end(`<!doctype html><img id="lab-image" src="http://asset.alaxee.test:${server.address().port}/lab-asset"><img id="lab-redirect-image" src="http://redirect.alaxee.test:${server.address().port}/lab-redirect">`);
+    } else if (url.hostname === "redirect.alaxee.test" && url.pathname === "/lab-redirect" && label === "DIRECT_FIXTURE") {
+      res.writeHead(302, { Location: `http://asset.alaxee.test:${server.address().port}/lab-redirected-asset`, "Cache-Control": "no-store" });
+      res.end();
+    } else if (url.hostname === "asset.alaxee.test" && ["/lab-asset", "/lab-redirected-asset"].includes(url.pathname)) {
       if (label === "PROXY_FIXTURE") proxiedAssetCount++; else directAssetCount++;
       res.writeHead(200, { "Content-Type": "image/gif", "Cache-Control": "no-store" });
       res.end(pixel);
@@ -120,7 +123,7 @@ try {
   manifest.key = key.toString("base64");
   if (observe) {
     manifest.permissions = [...manifest.permissions, "webRequest"];
-    manifest.host_permissions = ["http://route.alaxee.test/*", "http://page.alaxee.test/*", "http://asset.alaxee.test/*"];
+    manifest.host_permissions = ["http://route.alaxee.test/*", "http://page.alaxee.test/*", "http://asset.alaxee.test/*", "http://redirect.alaxee.test/*"];
   }
   await writeFile(manifestPath, JSON.stringify(manifest));
   // A temporary extension page uses a static module import; MV3 extension
@@ -129,7 +132,7 @@ try {
   await writeFile(join(extension, "lab.js"), 'import * as core from "./src/core.js"; globalThis.labCore = core;');
   const args = ["--disable-gpu", "--no-first-run", "--disable-background-networking",
     "--disable-component-update", "--disable-sync", "--no-default-browser-check",
-    observe ? "--host-resolver-rules=MAP route.alaxee.test 127.0.0.1, MAP page.alaxee.test 127.0.0.1, MAP asset.alaxee.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" :
+    observe ? "--host-resolver-rules=MAP route.alaxee.test 127.0.0.1, MAP page.alaxee.test 127.0.0.1, MAP asset.alaxee.test 127.0.0.1, MAP redirect.alaxee.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" :
       "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
     `--user-data-dir=${profile}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
     "--remote-debugging-port=0", "--remote-allow-origins=*", "about:blank"];
@@ -260,17 +263,22 @@ try {
       const resourceSetup = await cdp.send("Runtime.evaluate", {
         expression: `(() => {
           globalThis.labResourceEvents = [];
+          globalThis.labRedirectEvents = [];
+          chrome.webRequest.onBeforeRedirect.addListener(d => {
+            if (new URL(d.url).hostname === 'redirect.alaxee.test')
+              labRedirectEvents.push({requestId: d.requestId, tabId: d.tabId, statusCode: d.statusCode});
+          }, {urls: ['http://redirect.alaxee.test/*']});
           chrome.webRequest.onCompleted.addListener(d => {
             const host = new URL(d.url).hostname;
             if ((host === 'page.alaxee.test' && d.type === 'main_frame') ||
                 (host === 'asset.alaxee.test' && d.type === 'image'))
-              labResourceEvents.push({host, type: d.type, tabId: d.tabId, fromCache: d.fromCache, statusCode: d.statusCode});
+              labResourceEvents.push({host, type: d.type, requestId: d.requestId, tabId: d.tabId, fromCache: d.fromCache, statusCode: d.statusCode});
           }, {urls: ['http://page.alaxee.test/*', 'http://asset.alaxee.test/*']});
           return true;
         })()`, returnByValue: true
       }, sessionId);
       if (resourceSetup.exceptionDetails || resourceSetup.result?.value !== true) throw new Error("资源观察器未就绪");
-      const resourceConfig = buildChromeProxyConfig({ ...routeSettings, whitelist: [{ host: "page.alaxee.test", includeSubdomains: false }] });
+      const resourceConfig = buildChromeProxyConfig({ ...routeSettings, whitelist: [{ host: "page.alaxee.test", includeSubdomains: false }, { host: "redirect.alaxee.test", includeSubdomains: false }] });
       const set = await cdp.send("Runtime.evaluate", {
         expression: `(async () => { await chrome.proxy.settings.set({value:${JSON.stringify(resourceConfig)},scope:'regular'}); return true; })()`,
         awaitPromise: true, returnByValue: true
@@ -278,29 +286,34 @@ try {
       if (set.exceptionDetails || set.result?.value !== true) throw new Error("资源测试 PAC 设置失败");
       const { targetId: pageTarget } = await cdp.send("Target.createTarget", { url: `http://page.alaxee.test:${originPort}/lab-page` });
       const { sessionId: pageSession } = await cdp.send("Target.attachToTarget", { targetId: pageTarget, flatten: true });
-      let pageReady = false, resourceEvents;
+      let pageReady = false, resourceEvents, redirectEvents;
       const end = Date.now() + 25000;
       do {
         try {
-          const page = await cdp.send("Runtime.evaluate", { expression: "document.readyState === 'complete' && document.querySelector('#lab-image')?.naturalWidth === 1", returnByValue: true }, pageSession);
+          const page = await cdp.send("Runtime.evaluate", { expression: "document.readyState === 'complete' && document.querySelector('#lab-image')?.naturalWidth === 1 && document.querySelector('#lab-redirect-image')?.naturalWidth === 1", returnByValue: true }, pageSession);
           pageReady = page.result?.value === true;
         } catch (error) {
           if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error;
         }
         const events = await cdp.send("Runtime.evaluate", { expression: "globalThis.labResourceEvents", returnByValue: true }, sessionId);
         resourceEvents = events.result?.value;
-        if (pageReady && resourceEvents?.length >= 2) break;
+        const redirects = await cdp.send("Runtime.evaluate", { expression: "globalThis.labRedirectEvents", returnByValue: true }, sessionId);
+        redirectEvents = redirects.result?.value;
+        if (pageReady && resourceEvents?.length >= 3 && redirectEvents?.length >= 1) break;
         await new Promise((done) => setTimeout(done, 150));
       } while (Date.now() < end);
       await cdp.send("Target.closeTarget", { targetId: pageTarget });
       const main = resourceEvents?.find((event) => event.host === "page.alaxee.test" && event.type === "main_frame");
       const image = resourceEvents?.find((event) => event.host === "asset.alaxee.test" && event.type === "image");
-      if (!pageReady || !main || !image || main.tabId < 0 || main.tabId !== image.tabId ||
+      const redirect = redirectEvents?.[0];
+      const redirectedImage = resourceEvents?.find((event) => event.host === "asset.alaxee.test" && event.type === "image" && event.requestId === redirect?.requestId);
+      if (!pageReady || !main || !image || !redirect || !redirectedImage || redirect.statusCode !== 302 ||
+          redirect.tabId !== main.tabId || redirectedImage.tabId !== main.tabId || main.tabId < 0 || main.tabId !== image.tabId ||
           main.statusCode !== 200 || image.statusCode !== 200 || main.fromCache || image.fromCache ||
-          proxiedAssetCount < 1 || directAssetCount !== 0) {
+          proxiedAssetCount < 2 || directAssetCount !== 0) {
         throw new Error(`跨域资源实验未满足预期：页面=${pageReady}，事件数=${resourceEvents?.length ?? 0}，代理图片=${proxiedAssetCount}，直连图片=${directAssetCount}`);
       }
-      console.log("隔离 Edge：直连测试页面与代理测试图片分别报告完整资源域名，属于同一标签页。");
+      console.log("隔离 Edge：直连测试页面与代理测试图片分别报告完整资源域名，属于同一标签页；一条跨域图片重定向的请求 ID 前后一致。");
     }
     await cdp.send("Runtime.evaluate", { expression: "chrome.proxy.settings.clear({scope:'regular'})", awaitPromise: true }, sessionId);
     if (externalPort) console.log("隔离 Edge：产品 PAC 的合成代理请求通过外部本机测试混合端口到达测试节点。");
