@@ -8,6 +8,7 @@ import {
   createDomainEntry,
   describeProxyEndpoint,
   buildChromeProxyConfig,
+  proxyConfigEquals,
   buildPacScript,
   getPageHostname,
   inferActiveMode,
@@ -26,6 +27,8 @@ import {
   resolveDomainRoute,
   resolveGlobalRoute,
   resolveTabRoute,
+  normalizeFailoverEndpoints,
+  validateEndpoint,
   validateProxySettings
 } from "../src/core.js";
 
@@ -238,6 +241,101 @@ test("PAC output contains only JSON-serialized validated domain records", () => 
   assert.doesNotMatch(source, /alert\(/);
 });
 
+/* -------------------------------------------------------------------------- */
+/* Failover endpoints                                                           */
+/* -------------------------------------------------------------------------- */
+
+test("validateEndpoint normalises one endpoint", () => {
+  assert.deepEqual(
+    validateEndpoint({ scheme: "SOCKS5", host: " 127.0.0.1 ", port: "7890" }),
+    { scheme: "socks5", host: "127.0.0.1", port: 7890 }
+  );
+  assert.throws(() => validateEndpoint({ scheme: "socks5", host: "", port: "7890" }), /地址/);
+  assert.throws(() => validateEndpoint({ scheme: "socks5", host: "127.0.0.1", port: "0" }), /端口/);
+});
+
+test("normalizeFailoverEndpoints drops malformed entries instead of throwing", () => {
+  const settings = {
+    ...BASE,
+    failoverEndpoints: [
+      { scheme: "socks5", host: "10.0.0.2", port: "1080" },
+      { scheme: "socks5", host: "", port: "1080" },
+      { scheme: "bogus", host: "10.0.0.3", port: "1080" },
+      null,
+      "not-an-object"
+    ]
+  };
+  const endpoints = normalizeFailoverEndpoints(settings);
+  assert.equal(endpoints.length, 1);
+  assert.deepEqual(endpoints[0], { scheme: "socks5", host: "10.0.0.2", port: 1080 });
+});
+
+test("normalizeFailoverEndpoints de-duplicates and skips the primary", () => {
+  const settings = {
+    ...BASE,
+    failoverEndpoints: [
+      { scheme: "http", host: "127.0.0.1", port: "7890" },
+      { scheme: "socks5", host: "10.0.0.2", port: "1080" },
+      { scheme: "socks5", host: "10.0.0.2", port: "1080" }
+    ]
+  };
+  const endpoints = normalizeFailoverEndpoints(settings);
+  assert.equal(endpoints.length, 1);
+  assert.equal(endpoints[0].host, "10.0.0.2");
+});
+
+test("PAC emits a failover chain in priority order", () => {
+  const settings = {
+    ...BASE,
+    failoverEndpoints: [
+      { scheme: "socks5", host: "10.0.0.2", port: "1080" },
+      { scheme: "http", host: "10.0.0.3", port: "8080" }
+    ]
+  };
+  const source = buildPacScript(settings);
+  assert.match(source, /var ALAXEE_PROXY = "PROXY 127\.0\.0\.1:7890; SOCKS5 10\.0\.0\.2:1080; PROXY 10\.0\.0\.3:8080";/);
+});
+
+test("PAC without failover endpoints stays a single directive", () => {
+  const source = buildPacScript(BASE);
+  assert.match(source, /var ALAXEE_PROXY = "PROXY 127\.0\.0\.1:7890";/);
+  assert.doesNotMatch(source, /PROXY 127\.0\.0\.1:7890;/);
+});
+
+test("adding a failover endpoint changes the PAC fingerprint", () => {
+  const withFailover = {
+    ...BASE,
+    failoverEndpoints: [{ scheme: "socks5", host: "10.0.0.2", port: "1080" }]
+  };
+  assert.notEqual(
+    readPacFingerprint(buildPacScript(BASE)),
+    readPacFingerprint(buildPacScript(withFailover))
+  );
+});
+
+test("describeProxyEndpoint shows the whole chain", () => {
+  const settings = {
+    ...BASE,
+    failoverEndpoints: [{ scheme: "socks5", host: "10.0.0.2", port: "1080" }]
+  };
+  assert.equal(
+    describeProxyEndpoint(settings),
+    "浏览器代理 → http://127.0.0.1:7890 → socks5://10.0.0.2:1080"
+  );
+});
+
+test("migrateStoredSettings normalises failover endpoints on load", () => {
+  const { settings } = migrateStoredSettings({
+    ...BASE,
+    failoverEndpoints: [
+      { scheme: "socks5", host: "10.0.0.2", port: "1080" },
+      { scheme: "socks5", host: "", port: "1080" }
+    ]
+  });
+  assert.equal(settings.failoverEndpoints.length, 1);
+  assert.equal(settings.failoverEndpoints[0].host, "10.0.0.2");
+});
+
 test("reads only HTTP and HTTPS page hostnames", () => {
   assert.equal(getPageHostname("https://www.example.com/a?b=1"), "www.example.com");
   assert.equal(getPageHostname("edge://extensions"), null);
@@ -436,4 +534,36 @@ test("icon state falls back to the route when there is no host or no settings", 
   assert.equal(iconStateFor("proxy", null, { blacklist: [] }), "proxy");
   assert.equal(iconStateFor("unknown", "a.example", undefined), "unknown");
   assert.equal(iconStateFor("proxy", "a.example", undefined), "proxy");
+});
+
+test("an unchanged proxy config is recognised, so the write can be skipped", () => {
+  // Writing chrome.proxy.settings tears down every live connection in the browser.
+  // The popup reapplies the proxy on every rule edit, import and sync adoption, so
+  // writing an identical config turns routine edits into visible page stalls.
+  const base = { ...DEFAULT_SETTINGS, host: "127.0.0.1", port: "7890", mode: "proxy" };
+  const config = buildChromeProxyConfig(base);
+
+  assert.equal(proxyConfigEquals(config, config), true, "identical config must be recognised");
+  assert.equal(
+    proxyConfigEquals(config, buildChromeProxyConfig({ ...base, whitelist: [{ host: "example.com", includeSubdomains: true }] })),
+    false,
+    "adding a rule changes the script and must be written"
+  );
+  assert.equal(proxyConfigEquals({ mode: "direct" }, { mode: "direct" }), true);
+  assert.equal(proxyConfigEquals({ mode: "direct" }, config), false, "a mode change must be written");
+  assert.equal(proxyConfigEquals(null, config), false, "an unreadable current value must be overwritten");
+});
+
+test("existing single-endpoint PAC remains recognised after upgrading", () => {
+  assert.equal(readPacFingerprint(buildPacScript(BASE)), "4ec2fe0d");
+});
+
+test("direct fallback is opt-in and applies to forced-proxy rules too", () => {
+  const settings = { ...BASE, mode: "direct", blacklist: [{ host: "forced.example", includeSubdomains: false }], failoverEndpoints: [{ scheme: "socks5", host: "10.0.0.2", port: 1080 }] };
+  const find = new Function(`${buildPacScript(settings)}\nreturn FindProxyForURL;`)();
+  assert.equal(find("https://forced.example/", "forced.example"), "PROXY 127.0.0.1:7890; SOCKS5 10.0.0.2:1080");
+  const withDirect = { ...settings, failoverDirect: true };
+  const findDirect = new Function(`${buildPacScript(withDirect)}\nreturn FindProxyForURL;`)();
+  assert.equal(findDirect("https://forced.example/", "forced.example"), "PROXY 127.0.0.1:7890; SOCKS5 10.0.0.2:1080; DIRECT");
+  assert.notEqual(readPacFingerprint(buildPacScript(settings)), readPacFingerprint(buildPacScript(withDirect)));
 });

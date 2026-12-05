@@ -11,7 +11,7 @@
  * silently - see planImport for why.
  */
 
-import { reconcileRuleLists } from "./core.js";
+import { normalizeFailoverEndpoints, reconcileRuleLists } from "./core.js";
 
 export const BACKUP_FORMAT = "alaxee-proxy-settings";
 export const BACKUP_VERSION = 1;
@@ -34,6 +34,10 @@ export function exportSettings(settings, { exportedAt = new Date().toISOString()
       scheme: settings.scheme,
       host: settings.host,
       port: settings.port,
+      failoverEndpoints: Array.isArray(settings.failoverEndpoints)
+        ? settings.failoverEndpoints.map(({ scheme, host, port }) => ({ scheme, host, port }))
+        : [],
+      failoverDirect: settings.failoverDirect === true,
       includeSubdomains: settings.includeSubdomains !== false,
       localBypass: settings.localBypass !== false,
       whitelist: settings.whitelist.map(({ host, includeSubdomains }) => ({ host, includeSubdomains })),
@@ -101,6 +105,8 @@ export function planImport(text, { normalize } = {}) {
       scheme: validScheme,
       host: String(raw.host ?? "").trim(),
       port: String(raw.port ?? "").trim(),
+      failoverEndpoints: normalizeFailoverEndpoints(raw),
+      failoverDirect: raw.failoverDirect === true,
       includeSubdomains: raw.includeSubdomains !== false,
       localBypass: raw.localBypass !== false,
       whitelist,

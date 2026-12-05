@@ -10,17 +10,21 @@
  */
 import {
   DEFAULT_SETTINGS,
+  MAX_FAILOVER_ENDPOINTS,
   RuleLimitError,
   buildChromeProxyConfig,
   createDomainEntry,
+  proxyConfigEquals,
   describeProxyMode,
   getPageHostname,
   inferActiveMode,
   isConfigured,
   migrateStoredSettings,
   normalizeDomainEntriesStrict,
+  normalizeFailoverEndpoints,
   reconcileRuleLists,
   requiresProxyEndpoint,
+  validateEndpoint,
   validateProxySettings
 } from "./core.js";
 import {
@@ -50,6 +54,7 @@ import {
   renderCollapsedPanels as renderCollapsedPanelsView,
   renderEndpointLine,
   renderEndpointTag,
+  renderFailoverList,
   renderLocalBypass,
   renderModes as renderModesView,
   renderProxyState,
@@ -116,6 +121,7 @@ function renderModes() {
   renderModesView(ui, activeMode, settings);
   renderEndpointLine(ui, settings);
   renderEndpointTag(ui, settings);
+  renderFailoverList(ui, settings);
 }
 
 function renderCollapsedPanels() {
@@ -319,6 +325,7 @@ async function commit(nextSettings, message) {
     await saveSettings(nextSettings);
     renderRules();
     renderCurrentPage();
+    renderModes();
     sendNotice(`${message} 已保存；浏览器代理由其他程序控制，因此没有覆盖它。`, "warning");
     return;
   }
@@ -338,11 +345,29 @@ async function applyMode(mode, overrides = {}) {
     blacklist: normalizeDomainEntriesStrict(overrides.blacklist ?? settings.blacklist)
   };
 
+  next.failoverEndpoints = normalizeFailoverEndpoints(next);
   const proxyConfig = buildChromeProxyConfig(next);
-  await chromeCall(chrome.proxy.settings, "set", {
-    value: proxyConfig,
-    scope: "regular"
-  });
+
+  // Only touch chrome.proxy when the configuration actually changes.
+  //
+  // Every write tears down every live connection the browser has: open sockets are
+  // re-established through the new proxy value, and re-resolution is forced for
+  // requests already in flight. Writing an identical config therefore costs a
+  // visible stall on whatever page the user is loading, and does nothing.
+  //
+  // This runs on more paths than it looks like. commit() is called for each rule
+  // added, each rule removed, each import, each sync adoption - so editing three
+  // domains in a row meant three connection teardowns. Toggling the mode to the
+  // one already active did the same.
+  const current = await chromeCall(chrome.proxy.settings, "get", { incognito: false })
+    .catch(() => null);
+  const unchanged = proxyConfigEquals(current?.value, proxyConfig);
+  if (!unchanged) {
+    await chromeCall(chrome.proxy.settings, "set", {
+      value: proxyConfig,
+      scope: "regular"
+    });
+  }
   await saveSettings(next);
   activeMode = mode;
   renderModes();
@@ -376,6 +401,10 @@ function contentShape(value) {
     scheme: value.scheme,
     host: value.host,
     port: value.port,
+    failoverDirect: value.failoverDirect === true,
+    failoverEndpoints: Array.isArray(value.failoverEndpoints)
+      ? value.failoverEndpoints.map(({ scheme, host, port }) => ({ scheme, host, port }))
+      : [],
     localBypass: value.localBypass !== false,
     whitelist: value.whitelist.map(({ host, includeSubdomains }) => ({ host, includeSubdomains })),
     blacklist: value.blacklist.map(({ host, includeSubdomains }) => ({ host, includeSubdomains })),
@@ -510,6 +539,50 @@ async function connectProxy() {
     sendNotice(`已保存并启用 ${server.scheme}://${server.host}:${server.port}，Edge 的浏览器代理已切换为走这个地址。`, "success");
   } catch (error) {
     sendNotice(`连接设置未能应用：${error.message}`, "error");
+  }
+}
+
+async function addFailoverEndpoint() {
+  const candidate = {
+    scheme: ui.failoverScheme.value,
+    host: ui.failoverHost.value.trim(),
+    port: ui.failoverPort.value.trim()
+  };
+  let endpoint;
+  try {
+    endpoint = validateEndpoint(candidate);
+  } catch (error) {
+    sendNotice(`备用端点无效：${error.message}`, "error");
+    return;
+  }
+  const current = Array.isArray(settings.failoverEndpoints) ? settings.failoverEndpoints : [];
+  if (current.length >= MAX_FAILOVER_ENDPOINTS) {
+    sendNotice(`备用端点最多 ${MAX_FAILOVER_ENDPOINTS} 个，请先删除一个再添加。`, "error");
+    return;
+  }
+  const key = `${endpoint.scheme}://${endpoint.host}:${endpoint.port}`;
+  if (normalizeFailoverEndpoints({ ...settings, failoverEndpoints: [...current, endpoint] }).length <= current.length) {
+    sendNotice(`这个备用端点已经在列表里了。`, "warning");
+    return;
+  }
+  try {
+    await commit({ failoverEndpoints: [...current, endpoint] }, `已添加备用端点 ${key}`);
+    ui.failoverHost.value = "";
+    ui.failoverPort.value = "";
+  } catch (error) {
+    sendNotice(`保存备用端点失败：${error.message}`, "error");
+  }
+}
+
+async function removeFailoverEndpoint(target) {
+  const current = Array.isArray(settings.failoverEndpoints) ? settings.failoverEndpoints : [];
+  const key = `${target.scheme}://${target.host}:${target.port}`;
+  const next = current.filter((e) => `${e.scheme}://${e.host}:${e.port}` !== key);
+  if (next.length === current.length) return;
+  try {
+    await commit({ failoverEndpoints: next }, `已移除备用端点 ${key}`);
+  } catch (error) {
+    sendNotice(`移除备用端点失败：${error.message}`, "error");
   }
 }
 
@@ -914,6 +987,22 @@ async function initialize() {
 
   ui.saveConnect.addEventListener("click", () => {
     void connectProxy();
+  });
+  ui.failoverDirect.addEventListener("change", () => {
+    void commit({ failoverDirect: ui.failoverDirect.checked }, "直连设置已更新")
+      .catch((error) => { renderModes(); sendNotice(`保存失败：${error.message}`, "error"); });
+  });
+  ui.addFailover.addEventListener("click", () => {
+    void addFailoverEndpoint();
+  });
+  ui.failoverList.addEventListener("click", (event) => {
+    const button = event.target.closest(".failover-remove");
+    if (!button) return;
+    void removeFailoverEndpoint({
+      scheme: button.dataset.scheme,
+      host: button.dataset.host,
+      port: button.dataset.port
+    });
   });
   ui.pasteAddressButton.addEventListener("click", () => {
     applyPastedAddress(ui, ui.pasteAddress.value);
