@@ -98,6 +98,24 @@
             <summary>填了端口但不生效？</summary>
             <ol id="troubleshootList"></ol>
           </details>
+          <div class="failover-block">
+            <p class="failover-title">备用端点 <span class="failover-count" id="failoverCount"></span></p>
+            <p class="microcopy">主端点连不上时，浏览器会自动试用下面的备用端点。你有多个 VPS 或多个代理软件时可以填在这里。</p>
+            <ul class="failover-list" id="failoverList"></ul>
+            <div class="field-grid failover-add">
+              <label class="field field-scheme"><span>协议</span>
+                <select id="failoverSchemeInput">
+                  <option value="socks5">SOCKS5</option>
+                  <option value="http">HTTP</option>
+                </select>
+              </label>
+              <label class="field field-host"><span>地址</span><input id="failoverHostInput" type="text" value="" autocomplete="off" spellcheck="false" placeholder="127.0.0.1"></label>
+              <label class="field field-port"><span>端口</span><input id="failoverPortInput" type="number" min="1" max="65535" step="1" value="" inputmode="numeric" placeholder="7891"></label>
+            </div>
+            <button id="addFailoverButton" class="secondary-button" type="button">添加备用端点</button>
+            <label class="failover-direct"><input id="failoverDirectInput" type="checkbox"> 所有代理连不上时直接连接</label>
+            <p class="microcopy">默认关闭。开启后，强制走代理的网站也可能直接连接，真实地址可能被看到；请确认后再开启。备用端点只在连接失败时切换，不能自动选最快的代理。</p>
+          </div>
         </div>
       </details>
 

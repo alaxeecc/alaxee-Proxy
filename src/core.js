@@ -28,6 +28,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
   host: "",
   port: "",
   scheme: "socks5",
+  // Additional endpoints tried in order when the primary fails to connect.
+  // Chromium walks a PAC proxy list left to right and only advances on a
+  // connection failure (DNS, TCP refused, timeout), so a dead primary no
+  // longer means a dead browser. Each entry is { scheme, host, port }.
+  failoverEndpoints: [],
+  failoverDirect: false,
   includeSubdomains: true,
   // Loopback and local-link addresses always connect directly. See
   // isLocalHost() for why, and for the ranges this deliberately excludes.
@@ -84,17 +90,18 @@ export function normalizeHostname(value) {
   return normalized;
 }
 
-export function validateProxySettings(settings) {
-  if (!settings || typeof settings !== "object") throw new Error("代理设置无效。");
+/** Validates one { scheme, host, port } endpoint and returns it normalised. */
+export function validateEndpoint(endpoint) {
+  if (!endpoint || typeof endpoint !== "object") throw new Error("代理设置无效。");
 
-  const scheme = String(settings.scheme ?? "http").toLowerCase();
+  const scheme = String(endpoint.scheme ?? "http").toLowerCase();
   if (!VALID_SCHEMES.has(scheme)) throw new Error("目前只支持 HTTP 和 SOCKS5 代理。");
 
-  const rawHost = String(settings.host ?? "").trim();
+  const rawHost = String(endpoint.host ?? "").trim();
   if (!rawHost) throw new Error("请先填写代理服务器地址，例如 127.0.0.1。");
 
   const host = normalizeHostname(rawHost);
-  const portText = String(settings.port ?? "").trim();
+  const portText = String(endpoint.port ?? "").trim();
   if (!portText) throw new Error("请先填写代理服务器端口。");
   if (!/^\d{1,5}$/.test(portText)) throw new Error("端口必须是 1 到 65535 之间的数字。");
   const port = Number(portText);
@@ -104,6 +111,51 @@ export function validateProxySettings(settings) {
 
   return { host, port, scheme };
 }
+
+export function validateProxySettings(settings) {
+  if (!settings || typeof settings !== "object") throw new Error("代理设置无效。");
+  return validateEndpoint(settings);
+}
+
+/**
+ * Validates the failover endpoint list. Malformed entries are dropped rather
+ * than throwing: a backup that cannot be parsed must not stop the primary
+ * endpoint from working. Returns normalised { scheme, host, port } records,
+ * de-duplicated against the primary and each other.
+ */
+export function normalizeFailoverEndpoints(settings) {
+  const primary = settings && typeof settings === "object"
+    ? { scheme: settings.scheme, host: settings.host, port: settings.port }
+    : null;
+  const raw = Array.isArray(settings?.failoverEndpoints) ? settings.failoverEndpoints : [];
+  const seen = new Set();
+  const endpoints = [];
+  for (const entry of raw.slice(0, MAX_FAILOVER_ENDPOINTS)) {
+    let endpoint;
+    try {
+      endpoint = validateEndpoint(entry);
+    } catch {
+      continue;
+    }
+    const key = `${endpoint.scheme}://${endpoint.host}:${endpoint.port}`;
+    if (seen.has(key)) continue;
+    // The primary is tried first anyway; listing it again would only make the
+    // PAC longer without changing behaviour.
+    if (primary) {
+      try {
+        const p = validateEndpoint(primary);
+        if (`${p.scheme}://${p.host}:${p.port}` === key) continue;
+      } catch {
+        // Primary not yet configured; nothing to de-duplicate against.
+      }
+    }
+    seen.add(key);
+    endpoints.push(endpoint);
+  }
+  return endpoints;
+}
+
+export const MAX_FAILOVER_ENDPOINTS = 8;
 
 /** True once both an address and a port have been supplied. */
 export function isConfigured(settings) {
@@ -150,6 +202,8 @@ export function migrateStoredSettings(raw) {
     host: String(input.host ?? "").trim(),
     port: String(input.port ?? "").trim(),
     scheme: VALID_SCHEMES.has(String(input.scheme ?? "")) ? String(input.scheme) : DEFAULT_SETTINGS.scheme,
+    failoverEndpoints: Array.isArray(input.failoverEndpoints) ? input.failoverEndpoints : [],
+    failoverDirect: input.failoverDirect === true,
     localBypass: input.localBypass !== false,
     syncEnabled: input.syncEnabled === true,
     updatedAt: Number(input.updatedAt) || 0,
@@ -158,6 +212,7 @@ export function migrateStoredSettings(raw) {
     whitelist: normalizeDomainEntries(input.whitelist),
     blacklist: normalizeDomainEntries(input.blacklist)
   };
+  settings.failoverEndpoints = normalizeFailoverEndpoints(settings);
 
   // Any raw value that normalisation actually rewrote is worth persisting once.
   const changed = mode !== storedMode ||
@@ -429,9 +484,14 @@ function sortRules(rules) {
  */
 export function pacFingerprint(settings) {
   const server = validateProxySettings(settings);
+  const failover = normalizeFailoverEndpoints(settings);
+  const extra = failover.length || settings.failoverDirect === true
+    ? { failover, failoverDirect: settings.failoverDirect === true }
+    : {};
   return fingerprint({
-    v: 2,
+    v: failover.length || settings.failoverDirect === true ? 3 : 2,
     server,
+    ...extra,
     mode: settings.mode,
     localBypass: settings.localBypass !== false,
     whitelist: sortRules(normalizeDomainEntries(settings.whitelist).map(toPacRule)),
@@ -455,12 +515,19 @@ export function buildPacScript(settings) {
   }
 
   const server = validateProxySettings(settings);
-  const proxyDirective = server.scheme === "socks5"
-    ? `SOCKS5 ${server.host}:${server.port}`
-    : `PROXY ${server.host}:${server.port}`;
+  const toDirective = (endpoint) => endpoint.scheme === "socks5"
+    ? `SOCKS5 ${endpoint.host}:${endpoint.port}`
+    : `PROXY ${endpoint.host}:${endpoint.port}`;
+  // Chromium walks a PAC proxy list left to right, advancing only when a
+  // connection fails (DNS error, refused, timeout). A proxy that answers -
+  // even with an HTTP error - is not retried, so this is availability
+  // failover, not load balancing or latency selection.
+  const directives = [server, ...normalizeFailoverEndpoints(settings)].map(toDirective);
+  if (settings.failoverDirect === true) directives.push("DIRECT");
+  const proxyChain = directives.join("; ");
   const whitelist = normalizeDomainEntries(settings.whitelist).map(toPacRule);
   const blacklist = normalizeDomainEntries(settings.blacklist).map(toPacRule);
-  const defaultDirective = settings.mode === "proxy" ? proxyDirective : "DIRECT";
+  const defaultDirective = settings.mode === "proxy" ? proxyChain : "DIRECT";
   const localBypass = settings.localBypass !== false;
   const fp = pacFingerprint(settings);
 
@@ -473,7 +540,7 @@ export function buildPacScript(settings) {
   return `/* ${PAC_MARKER} fp:${fp} */
 var ALAXEE_ALLOW = ${JSON.stringify(whitelist)};
 var ALAXEE_FORCE_PROXY = ${JSON.stringify(blacklist)};
-var ALAXEE_PROXY = ${JSON.stringify(proxyDirective)};
+var ALAXEE_PROXY = ${JSON.stringify(proxyChain)};
 var ALAXEE_DEFAULT = ${JSON.stringify(defaultDirective)};
 var ALAXEE_LOCAL_BYPASS = ${localBypass ? "true" : "false"};
 
@@ -613,7 +680,11 @@ export function describeProxyMode(value, savedSettings) {
 export function describeProxyEndpoint(settings) {
   try {
     const server = validateProxySettings(settings);
-    return `浏览器代理 → ${server.scheme}://${server.host}:${server.port}`;
+    const failovers = normalizeFailoverEndpoints(settings);
+    const primary = `${server.scheme}://${server.host}:${server.port}`;
+    if (failovers.length === 0) return `浏览器代理 → ${primary}`;
+    const rest = failovers.map((e) => `${e.scheme}://${e.host}:${e.port}`).join(" → ");
+    return `浏览器代理 → ${primary} → ${rest}`;
   } catch {
     return "尚未填写代理服务器地址";
   }

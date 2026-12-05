@@ -133,3 +133,12 @@ test("importing a file whose host sits on both lists keeps only the stronger rul
   assert.equal(plan.dropped.whitelist, 1);
   assert.match(describeImportPlan(plan), /1 条无效或重复/);
 });
+
+test("backup preserves failover settings and ignores invalid entries", () => {
+  const original = { ...SETTINGS, failoverEndpoints: [{ scheme: "http", host: "backup.example", port: 8080 }, { scheme: "invalid", host: "bad.example", port: 80 }], failoverDirect: true };
+  const { ok, plan } = planImport(JSON.stringify(exportSettings(original)));
+  assert.equal(ok, true);
+  assert.deepEqual(plan.settings.failoverEndpoints, [{ scheme: "http", host: "backup.example", port: 8080 }]);
+  assert.equal(plan.settings.failoverDirect, true);
+  assert.equal(planImport(JSON.stringify(exportSettings(SETTINGS))).plan.settings.failoverDirect, false);
+});
