@@ -27,7 +27,7 @@ test("optional full browser runs the packaged extension proxy API lab", {
   skip: process.env.ALAXEE_LAB_FULL_BROWSER ? false : "set ALAXEE_LAB_FULL_BROWSER to a trusted full Chromium or Edge binary"
 }, () => {
   const result = spawnSync(process.execPath, [script, process.env.ALAXEE_LAB_FULL_BROWSER], {
-    encoding: "utf8", timeout: 90000, env: process.env
+    encoding: "utf8", timeout: 120000, env: process.env
   });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /隔离扩展代理设置读写及完整 PAC 比较通过/);

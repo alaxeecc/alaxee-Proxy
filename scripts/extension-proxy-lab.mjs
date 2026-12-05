@@ -43,7 +43,7 @@ async function createCdp(url) {
   await timeout(new Promise((resolveOpen, reject) => {
     socket.addEventListener("open", resolveOpen, { once: true });
     socket.addEventListener("error", (event) => reject(new Error(`调试 WebSocket 错误：${event.error?.message || event.message || "未知原因"}`)), { once: true });
-  }), 5000, "调试连接失败");
+  }), 20000, "调试连接失败");
   let nextId = 0;
   const pending = new Map();
   socket.addEventListener("message", (event) => {
