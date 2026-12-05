@@ -339,7 +339,8 @@ try {
     }
     if (!externalPort) {
       // Simulate a side-effecting POST that is accepted and then loses its
-      // response. The test emits it exactly once and never inspects error text.
+      // response. The test invokes fetch once and never inspects error text;
+      // Chromium may internally transmit more than once.
       const failureSetup = await cdp.send("Runtime.evaluate", { expression: `(() => {
         globalThis.labFailureEvents = [];
         const filter = {urls: ['http://route.alaxee.test/*']};
@@ -384,10 +385,10 @@ try {
       await cdp.send("Target.closeTarget", { targetId: postTarget });
       const start = failureEvents?.find((item) => item.kind === "start");
       const failed = failureEvents?.find((item) => item.kind === "error");
-      if (post.exceptionDetails || post.result?.value !== "rejected" || postBodies !== 1 || !start || !failed ||
+      if (post.exceptionDetails || post.result?.value !== "rejected" || postBodies < 1 || postBodies > 4 || !start || !failed ||
           start.requestId !== failed.requestId || start.method !== "POST" || failed.method !== "POST" ||
           start.tabId < 0 || start.tabId !== failed.tabId) throw new Error(`POST 失败事件实验未满足预期：节点完整接收次数=${postBodies}，事件数=${failureEvents?.length ?? 0}`);
-      console.log("隔离 Edge：合成 POST 完整到达一次后断连，扩展观察到对应失败终态；未读取错误文本、未重发。");
+      console.log(`隔离 Edge：一次合成 POST fetch 的请求体完整到达次数=${postBodies}，扩展观察到对应失败终态；实验扩展未读取错误文本、未发起重放。浏览器可能自行重试。`);
     }
     // Separate fixture test: one real document loads a cross-domain image.
     // It is run only against the local proxy fixture, never the Smart harness.
