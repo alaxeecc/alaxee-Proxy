@@ -70,6 +70,36 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  edge-observation-lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Disposable manifest only: webRequest and the one synthetic test host.
+      - name: Compare webRequest events for local fixture routes
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-observation.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-observation.log"
+          details=$(tail -20 "$RUNNER_TEMP/edge-observation.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge observation lab::$details"
+          else
+            echo "::error title=Edge observation lab::$details"
+          fi
+          exit "$status"
+
   smart-isolated:
     runs-on: ubuntu-latest
     timeout-minutes: 8

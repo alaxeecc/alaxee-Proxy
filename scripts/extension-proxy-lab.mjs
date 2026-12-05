@@ -9,6 +9,7 @@
  * the proxy settings API representation, not routing or Smart functionality.
  */
 import { spawn } from "node:child_process";
+import http from "node:http";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -67,7 +68,24 @@ async function createCdp(url) {
   };
 }
 
+const observe = process.env.ALAXEE_LAB_OBSERVE === "1";
 let dir, child, cdp;
+const servers = [];
+async function startFixture(label) {
+  const server = http.createServer((req, res) => {
+    if (!req.headers.host?.startsWith("route.alaxee.test:") || !req.url.includes("/lab-")) {
+      res.writeHead(403); res.end(); return;
+    }
+    res.writeHead(200, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
+    res.end(label);
+  });
+  servers.push(server);
+  return await new Promise((resolvePort, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolvePort(server.address().port));
+  });
+}
+
 try {
   dir = await mkdtemp(join(tmpdir(), "alaxee-extension-lab-"));
   const extension = join(dir, "extension");
@@ -89,6 +107,10 @@ try {
   const manifestPath = join(extension, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   manifest.key = key.toString("base64");
+  if (observe) {
+    manifest.permissions = [...manifest.permissions, "webRequest"];
+    manifest.host_permissions = ["http://route.alaxee.test/*"];
+  }
   await writeFile(manifestPath, JSON.stringify(manifest));
   // A temporary extension page uses a static module import; MV3 extension
   // service workers cannot use dynamic import(). It is not part of the package.
@@ -96,7 +118,8 @@ try {
   await writeFile(join(extension, "lab.js"), 'import * as core from "./src/core.js"; globalThis.labCore = core;');
   const args = ["--disable-gpu", "--no-first-run", "--disable-background-networking",
     "--disable-component-update", "--disable-sync", "--no-default-browser-check",
-    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+    observe ? "--host-resolver-rules=MAP route.alaxee.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" :
+      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
     `--user-data-dir=${profile}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
     "--remote-debugging-port=0", "--remote-allow-origins=*", "about:blank"];
   if (process.env.ALAXEE_LAB_HEADED !== "1") args.push("--headless=new");
@@ -166,6 +189,56 @@ try {
       result.result?.value?.detectsAlteration !== true) {
     throw new Error("浏览器代理设置读写或 PAC 完整校验不符合预期");
   }
+  if (observe) {
+    // This separate test copy alone gets a narrowly-scoped test host and the
+    // webRequest permission. The packaged product does not get either.
+    const originPort = await startFixture("DIRECT_FIXTURE");
+    const proxyPort = await startFixture("PROXY_FIXTURE");
+    const setup = await cdp.send("Runtime.evaluate", {
+      expression: `(() => {
+        globalThis.labEvents = [];
+        chrome.webRequest.onCompleted.addListener(d => {
+          if (d.url.includes('/lab-direct') || d.url.includes('/lab-proxy'))
+            labEvents.push({ ip: d.ip || null, fromCache: d.fromCache, statusCode: d.statusCode });
+        }, {urls: ['http://route.alaxee.test/*']});
+        return true;
+      })()`, returnByValue: true
+    }, sessionId);
+    if (setup.exceptionDetails || setup.result?.value !== true) throw new Error("测试观察器未就绪");
+    async function executeRoute(name, pac, expected) {
+      const set = await cdp.send("Runtime.evaluate", {
+        expression: `(async () => { await chrome.proxy.settings.set({value: {mode:'pac_script', pacScript:{mandatory:true,data:${JSON.stringify(pac)}}},scope:'regular'}); return true; })()`,
+        awaitPromise: true, returnByValue: true
+      }, sessionId);
+      if (set.exceptionDetails || set.result?.value !== true) throw new Error("测试 PAC 设置失败");
+      const { targetId: routeTarget } = await cdp.send("Target.createTarget", { url: `http://route.alaxee.test:${originPort}/lab-${name}` });
+      const { sessionId: routeSession } = await cdp.send("Target.attachToTarget", { targetId: routeTarget, flatten: true });
+      let body, events;
+      const end = Date.now() + 25000;
+      do {
+        try {
+          const page = await cdp.send("Runtime.evaluate", { expression: "document.readyState === 'complete' ? document.body?.innerText : null", returnByValue: true }, routeSession);
+          body = page.result?.value;
+        } catch (error) {
+          if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error;
+        }
+        const result = await cdp.send("Runtime.evaluate", { expression: "globalThis.labEvents", returnByValue: true }, sessionId);
+        events = result.result?.value;
+        if (body === expected && events?.length >= (name === "direct" ? 1 : 2)) break;
+        await new Promise((done) => setTimeout(done, 150));
+      } while (Date.now() < end);
+      await cdp.send("Target.closeTarget", { targetId: routeTarget });
+      if (body !== expected || events?.length !== (name === "direct" ? 1 : 2)) throw new Error(`观察实验 ${name} 未收到预期结果：正文匹配=${body === expected}，事件数=${events?.length ?? 0}`);
+      const event = events.at(-1);
+      if (event.statusCode !== 200 || event.fromCache !== false) throw new Error("观察实验响应事件不符合预期");
+      return event;
+    }
+    const direct = await executeRoute("direct", 'function FindProxyForURL(url, host) { return "DIRECT"; }', "DIRECT_FIXTURE");
+    const proxy = await executeRoute("proxy", `function FindProxyForURL(url, host) { return "PROXY 127.0.0.1:${proxyPort}"; }`, "PROXY_FIXTURE");
+    await cdp.send("Runtime.evaluate", { expression: "chrome.proxy.settings.clear({scope:'regular'})", awaitPromise: true }, sessionId);
+    console.log(`隔离 Edge webRequest：两条本地测试路径均完成；IP 字段均存在=${!!direct.ip && !!proxy.ip}，IP 相同=${!!direct.ip && direct.ip === proxy.ip}。`);
+    console.log("仅是合成 HTTP 请求；IP 字段不能单独证明真实请求的实际路线。");
+  }
   console.log("隔离扩展代理设置读写及完整 PAC 比较通过。");
   console.log("此实验不测试实际路由、Smart 内核或用户浏览器配置。");
 } catch (error) {
@@ -177,6 +250,10 @@ try {
     const exited = new Promise((resolveExit) => child.once("exit", resolveExit));
     child.kill("SIGTERM");
     await timeout(exited, 2000, "退出超时").catch(() => child.kill("SIGKILL"));
+  }
+  for (const server of servers) {
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
   }
   if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
 }
