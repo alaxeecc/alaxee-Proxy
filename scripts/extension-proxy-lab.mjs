@@ -108,13 +108,22 @@ try {
   const extensionId = new URL(worker.url).hostname;
   const { targetId } = await cdp.send("Target.createTarget", { url: `chrome-extension://${extensionId}/lab.html` });
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
-  const pageDeadline = Date.now() + 20000;
+  const pageDeadline = Date.now() + 35000;
   let ready = false, diagnostics;
   do {
-    const result = await cdp.send("Runtime.evaluate", {
-      expression: `({ urlMatches: location.href === "chrome-extension://${extensionId}/lab.html", protocol: location.protocol, readyState: document.readyState, core: !!globalThis.labCore, proxy: !!globalThis.chrome?.proxy?.settings })`,
-      returnByValue: true
-    }, sessionId);
+    let result;
+    try {
+      result = await cdp.send("Runtime.evaluate", {
+        expression: `({ urlMatches: location.href === "chrome-extension://${extensionId}/lab.html", protocol: location.protocol, readyState: document.readyState, core: !!globalThis.labCore, proxy: !!globalThis.chrome?.proxy?.settings })`,
+        returnByValue: true
+      }, sessionId);
+    } catch (error) {
+      // The newly created tab may not yet have a context, or navigation may
+      // replace it between attach and evaluation. Nothing has been written.
+      if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error;
+      await new Promise((done) => setTimeout(done, 150));
+      continue;
+    }
     diagnostics = result.result?.value;
     ready = diagnostics?.urlMatches === true && diagnostics.core === true && diagnostics.proxy === true;
     if (!ready) await new Promise((done) => setTimeout(done, 100));
