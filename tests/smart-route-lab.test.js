@@ -105,3 +105,51 @@ test("redirects and server errors do not count as success or get followed", asyn
   await assert.rejects(probeLabRoute({ targetPort, ca: cert }), /unexpected/);
   assert.equal(requests, 1);
 });
+
+
+test("TLS-only lab sends no HTTP request through either isolated path", async (t) => {
+  let requests = 0, tunnelCount = 0, completed = 0;
+  const target = https.createServer({ key, cert }, (_request, response) => {
+    requests++; response.writeHead(500).end();
+  });
+  let resolveClosed;
+  const closed = new Promise((resolve) => { resolveClosed = resolve; });
+  target.on("secureConnection", (socket) => socket.once("close", () => {
+    if (++completed === 2) resolveClosed();
+  }));
+  const targetPort = await listen(t, target);
+  const proxyPort = await listen(t, net.createServer((client) => {
+    let header = "";
+    client.on("error", () => {});
+    client.on("data", function initial(chunk) {
+      header += chunk.toString();
+      if (!header.includes("\r\n\r\n")) return;
+      client.removeListener("data", initial);
+      if (!header.startsWith(`CONNECT 127.0.0.1:${targetPort} HTTP/1.1\r\n`)) { client.destroy(); return; }
+      tunnelCount++;
+      const upstream = net.connect(targetPort, "127.0.0.1", () => {
+        client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        client.pipe(upstream).pipe(client);
+      });
+      upstream.on("error", () => client.destroy());
+      client.on("close", () => upstream.destroy());
+    });
+  }));
+  const direct = await probeLabRoute({ targetPort, ca: cert, handshakeOnly: true });
+  const proxy = await probeLabRoute({ targetPort, proxyPort, ca: cert, handshakeOnly: true });
+  let timeout;
+  try { await Promise.race([closed, new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error("fixture sockets did not close")), 2000); })]); }
+  finally { clearTimeout(timeout); }
+  assert.equal(direct.evidence, "tls-handshake");
+  assert.equal(proxy.evidence, "tls-handshake");
+  assert.equal("status" in direct, false);
+  assert.equal(requests, 0);
+  assert.equal(tunnelCount, 1);
+  assert.equal(completed, 2);
+  // Successful TLS does not mean an HTTP resource would work: this same
+  // fixture deliberately answers the ordinary HEAD probe with an error.
+  await assert.rejects(probeLabRoute({ targetPort, ca: cert }), /unexpected/);
+  assert.equal(requests, 1);
+  await assert.rejects(probeLabRoute({ targetPort, ca: "untrusted", handshakeOnly: true }));
+  assert.throws(() => probeLabRoute({ targetPort, ca: cert, handshakeOnly: "yes" }), /mode/);
+});

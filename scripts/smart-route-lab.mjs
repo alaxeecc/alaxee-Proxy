@@ -15,13 +15,16 @@ function validPort(value) {
 /**
  * Probe the same local HTTPS fixture directly or over a local HTTP CONNECT
  * proxy. The provided test CA must validate the fixture certificate.
- * Measurements from this lab say nothing about a real site's reachability,
+ * In handshakeOnly mode no HTTP request is sent, but a real target could still
+ * observe a TLS connection, client IP, DNS and possibly SNI. Measurements from
+ * this lab say nothing about a real site's reachability,
  * actual Clash upstream route, or whether user requests are safe to repeat.
  */
-export function probeLabRoute({ targetPort, proxyPort = null, ca, timeoutMs = 3000 }) {
+export function probeLabRoute({ targetPort, proxyPort = null, ca, timeoutMs = 3000, handshakeOnly = false }) {
   validPort(targetPort);
   if (proxyPort !== null) validPort(proxyPort);
   if (!ca) throw new Error("lab certificate required");
+  if (typeof handshakeOnly !== "boolean") throw new Error("invalid lab mode");
   if (!Number.isFinite(timeoutMs) || timeoutMs < 1 || timeoutMs > 10000) throw new Error("invalid timeout");
 
   return new Promise((resolve, reject) => {
@@ -29,6 +32,7 @@ export function probeLabRoute({ targetPort, proxyPort = null, ca, timeoutMs = 30
     let tcp;
     let secure;
     let finished = false;
+    let handshakeElapsed = null;
     let proxyHeader = Buffer.alloc(0);
     let responseHeader = Buffer.alloc(0);
     const timer = setTimeout(() => finish(new Error("lab probe timed out")), timeoutMs);
@@ -50,8 +54,19 @@ export function probeLabRoute({ targetPort, proxyPort = null, ca, timeoutMs = 30
         checkServerIdentity: (_hostname, certificate) => tls.checkServerIdentity("127.0.0.1", certificate)
       });
       secure.on("error", (error) => finish(error));
-      secure.on("close", () => { if (!finished) finish(new Error("lab TLS connection closed")); });
+      secure.on("close", () => {
+        if (finished) return;
+        if (handshakeOnly && secure.authorized && handshakeElapsed !== null) finish(null, { route: proxyPort === null ? "direct" : "proxy", evidence: "tls-handshake", elapsedMs: handshakeElapsed });
+        else finish(new Error("lab TLS connection closed"));
+      });
       secure.once("secureConnect", () => {
+        if (handshakeOnly) {
+          // Establish authenticated TLS and close without application data. This
+          // only tests connectivity, never a website response or suitability.
+          handshakeElapsed = performance.now() - start;
+          secure.end();
+          return;
+        }
         secure.write("HEAD /probe HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
       });
       secure.on("data", (chunk) => {
