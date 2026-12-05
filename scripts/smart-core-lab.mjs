@@ -6,14 +6,18 @@
 import http from "node:http";
 import net from "node:net";
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requireIsolatedNetwork } from "./lib/isolated-network.mjs";
 import { readSmartGroups } from "../src/smart-controller.js";
 
 const binary = process.argv[2];
+// A public, pinned test model may be supplied explicitly. It is copied only
+// after isolation has been checked; never use a user's model or configuration.
+const modelPath = process.argv[3];
+const modelHash = "23633022a815fb34e510befe1c176ba50af3ced48f08b172454f4cd6b8327788";
 if (!binary) { console.error("用法：node scripts/smart-core-lab.mjs 可信 Smart 内核路径"); process.exit(2); }
 const withTimeout = (promise, ms, message) => {
   let timer;
@@ -30,14 +34,15 @@ async function close(server) {
   await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 }
 async function unusedPort() { const server = net.createServer(); const port = await listen(server); await close(server); return port; }
-function waitReady(child, mixedPort, controllerPort) {
+function waitReady(child, mixedPort, controllerPort, requireModel) {
   return withTimeout(new Promise((resolve, reject) => {
-    let mixed = false, controller = false, tail = "";
+    let mixed = false, controller = false, loadedModel = !requireModel, tail = "";
     const output = (chunk) => {
       tail = (tail + chunk.toString()).slice(-12000);
       mixed ||= tail.includes(`Mixed(http+socks) proxy listening at: 127.0.0.1:${mixedPort}`);
       controller ||= tail.includes(`RESTful API listening at: 127.0.0.1:${controllerPort}`);
-      if (mixed && controller) resolve();
+      loadedModel ||= tail.includes("[Smart] Model file loaded successfully");
+      if (mixed && controller && loadedModel) resolve();
     };
     child.stdout.on("data", output); child.stderr.on("data", output);
     child.once("error", reject); child.once("exit", () => reject(new Error("测试内核提前退出")));
@@ -64,6 +69,13 @@ const servers = [], sockets = new Set();
 try {
   await requireIsolatedNetwork();
   dir = await mkdtemp(join(tmpdir(), "alaxee-smart-isolated-"));
+  if (modelPath) {
+    const info = await stat(modelPath);
+    if (!info.isFile() || info.size !== 9345218) throw new Error("测试模型大小无效");
+    const model = await readFile(modelPath);
+    if (createHash("sha256").update(model).digest("hex") !== modelHash) throw new Error("测试模型校验失败");
+    await writeFile(join(dir, "Model.bin"), model, { mode: 0o600 });
+  }
   let directVisits = 0;
   let deliveredPosts = 0;
   const target = http.createServer((_req, res) => { directVisits++; res.end("LOCAL_ORIGIN"); });
@@ -107,10 +119,10 @@ try {
   if (mixed === controller) throw new Error("测试端口冲突");
   const secret = randomBytes(24).toString("hex");
   const config = join(dir, "config.yaml");
-  await writeFile(config, `mode: rule\nmixed-port: ${mixed}\nbind-address: 127.0.0.1\nallow-lan: false\nipv6: false\nexternal-controller: 127.0.0.1:${controller}\nsecret: "${secret}"\ndns:\n  enable: false\ntun:\n  enable: false\ngeo-auto-update: false\nproxies:\n  - { name: LAB_A, type: http, server: 127.0.0.1, port: ${a.port} }\n  - { name: LAB_B, type: http, server: 127.0.0.1, port: ${b.port} }\nproxy-groups:\n  - name: LAB_SMART\n    type: smart\n    proxies: [LAB_A, LAB_B]\n    url: http://127.0.0.1:${targetPort}/health\n    interval: 0\n    lazy: true\n    uselightgbm: false\n    collectdata: false\n    prefer-asn: false\n    empty-fallback: REJECT\nrules:\n  - MATCH,LAB_SMART\n`, { mode: 0o600 });
+  await writeFile(config, `mode: rule\nmixed-port: ${mixed}\nbind-address: 127.0.0.1\nallow-lan: false\nipv6: false\nexternal-controller: 127.0.0.1:${controller}\nsecret: "${secret}"\ndns:\n  enable: false\ntun:\n  enable: false\ngeo-auto-update: false\nproxies:\n  - { name: LAB_A, type: http, server: 127.0.0.1, port: ${a.port} }\n  - { name: LAB_B, type: http, server: 127.0.0.1, port: ${b.port} }\nproxy-groups:\n  - name: LAB_SMART\n    type: smart\n    proxies: [LAB_A, LAB_B]\n    url: http://127.0.0.1:${targetPort}/health\n    interval: 0\n    lazy: true\n    uselightgbm: ${Boolean(modelPath)}\n    collectdata: ${Boolean(modelPath)}\n    prefer-asn: false\n    empty-fallback: REJECT\nrules:\n  - MATCH,LAB_SMART\n`, { mode: 0o600 });
   child = spawn(binary, ["-d", dir, "-f", config], { stdio: ["ignore", "pipe", "pipe"],
     env: { HOME: dir, LANG: "C", PATH: process.env.PATH ?? "/usr/bin:/bin" } });
-  await waitReady(child, mixed, controller);
+  await waitReady(child, mixed, controller, Boolean(modelPath));
   // Drain logs without outputting paths, URLs, the random secret, or names.
   child.stdout.resume(); child.stderr.resume();
   const groups = await readSmartGroups({ port: controller, secret });
@@ -142,6 +154,7 @@ try {
   await close(remaining.server);
   const noNodes = await request(mixed, targetPort, "all-down", { host: "127.0.0.1" }).catch(() => null);
   if (noNodes?.status === 200 || noNodes?.body === "LOCAL_ORIGIN" || directVisits !== 0) throw new Error("所有节点关闭时不应访问本机来源");
+  if (modelPath) console.log("已载入固定校验的公开测试模型；测试组启用了 LightGBM 和数据收集，数据仅为临时合成样本。");
   console.log(`隔离 Smart 组：节点关闭后第 ${attempts} 个新实验请求使用另一节点；两个节点关闭后未访问直连来源。`);
   console.log("合成 POST 在上游接收后断连：测试节点收到一次，不代表所有请求都不会被重试。");
   console.log("不代表真实 Clash Party、所有故障或原请求能够透明恢复。");

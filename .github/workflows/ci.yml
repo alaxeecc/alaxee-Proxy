@@ -220,3 +220,29 @@ jobs:
             echo "::error title=Pinned Smart lab::$details"
           fi
           exit "$status"
+      - name: Fetch pinned public test model
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --max-time 90 --max-filesize 10000000 \
+            https://github.com/vernesong/mihomo/releases/download/LightGBM-Model/Model.bin \
+            -o "$RUNNER_TEMP/smart-test-model.bin"
+          echo '23633022a815fb34e510befe1c176ba50af3ced48f08b172454f4cd6b8327788  '"$RUNNER_TEMP"'/smart-test-model.bin' | sha256sum --check
+      - name: Exercise pinned Smart with test model and local data collection
+        shell: bash
+        run: |
+          set +e
+          sudo unshare --net bash -c 'ip link set lo up && exec runuser -u "$1" -- "$2" "$3" "$4" "$5"' \
+            _ "$(id -un)" "$(command -v node)" "$GITHUB_WORKSPACE/scripts/smart-core-lab.mjs" "$RUNNER_TEMP/smart-pinned" "$RUNNER_TEMP/smart-test-model.bin" > "$RUNNER_TEMP/smart-model-lab.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/smart-model-lab.log"
+          details=$(tail -30 "$RUNNER_TEMP/smart-model-lab.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Pinned Smart model lab::$details"
+          else
+            echo "::error title=Pinned Smart model lab::$details"
+          fi
+          exit "$status"
