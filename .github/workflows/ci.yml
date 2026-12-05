@@ -142,6 +142,7 @@ jobs:
           if h.hexdigest() != digest[7:] or total != asset['size']:
               raise RuntimeError('Smart archive checksum or size mismatch')
           print('Verified official asset:', asset['name'])
+          print('::notice title=Smart test binary::' + asset['name'] + ' ' + digest)
           PYCODE
           gzip -dc "$RUNNER_TEMP/smart.gz" > "$RUNNER_TEMP/smart-core"
           chmod 755 "$RUNNER_TEMP/smart-core"
