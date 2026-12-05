@@ -42,3 +42,5 @@
 CI 在仅含 loopback 的 Linux 网络命名空间内，下载并核验官方 Smart 发布资产的 SHA-256，使用临时配置和两个本机测试代理；不读取用户的 Clash Party 配置、订阅或密钥，也不接触真实网站。实验运行记录 [47574871081](https://github.com/alaxeecc/alaxee-Proxy/actions/runs/47574871081)：关闭首次使用的测试节点后，第一个新的合成 GET 请求通过另一测试节点返回。该实验只验证一个简化场景，不证明用户的流量实际经过 Smart 组、所有故障都能恢复、原请求能重试，也不代表扩展已实现 Smart 自动切换。
 
 进一步的 [离线运行记录](https://github.com/alaxeecc/alaxee-Proxy/actions/runs/47577843517) 使用同一个临时 Smart 组、两个本机模拟节点和临时混合端口：关闭最初选中的节点后，新的 GET 使用了另一个节点；随后两个节点都关闭时，请求没有访问本机直连来源。另一次合成 POST 在测试节点接收后立即断开，节点记录到一次 POST。该例不证明任意 POST 在浏览器、Clash 或代理链中都不会重试；扩展本身仍未接线，不重放用户请求。实验网络仅含 loopback，节点和来源都是临时数据。
+
+**版本边界：**上述 CI 使用的是该次运行时官方预发布资产，而不是用户截图中的 `alpha-smart-6a80483`。[运行 47578352296](https://github.com/alaxeecc/alaxee-Proxy/actions/runs/47578352296) 记录的资产为 `mihomo-linux-amd64-v1-alpha-smart-1348c4d.gz`，SHA-256 为 `990332e9e1b16e6c682b9ac1d169149f4663cb7a72c682e5b352e7dc1d94d3e0`。预发布资产会变化，每次 CI 都记录其文件名和校验值。不能把其他版本的测试结果直接当作 `6a80483` 的验证，也不能据此证明 Clash Party 对用户实际流量的配置。
