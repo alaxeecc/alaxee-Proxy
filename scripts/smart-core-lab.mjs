@@ -83,12 +83,13 @@ try {
   servers.push(target);
   const targetPort = await listen(target);
   async function upstream(name) {
+    const stats = { edgeRequests: 0 };
     const server = http.createServer((req, res) => {
       try {
         const url = new URL(req.url);
         const edgeProbe = url.hostname === "route.alaxee.test" && url.pathname === "/lab-proxy";
         if (!edgeProbe && (!["route.alaxee.test", "127.0.0.1"].includes(url.hostname) || Number(url.port) !== targetPort)) throw new Error("not lab host");
-        if (edgeProbe) { res.end("PROXY_FIXTURE"); return; }
+        if (edgeProbe) { stats.edgeRequests++; res.end("PROXY_FIXTURE"); return; }
         if (req.method === "POST" && url.pathname === "/lab-post-drop") {
           deliveredPosts++;
           req.socket.destroy();
@@ -110,6 +111,7 @@ try {
           if (/^POST \/lab-post-drop(?:\s|\?)/.test(data)) { deliveredPosts++; socket.destroy(); }
           else {
             const edgeProbe = /^GET \/lab-proxy(?:\s|\?)/.test(data);
+            if (edgeProbe) stats.edgeRequests++;
             const body = edgeProbe ? "PROXY_FIXTURE" : name;
             socket.end(`HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`);
           }
@@ -120,7 +122,7 @@ try {
       if (data) handle(Buffer.alloc(0));
     });
     servers.push(server);
-    return { name, server, port: await listen(server) };
+    return { name, server, stats, port: await listen(server) };
   }
   const a = await upstream("LAB_A"), b = await upstream("LAB_B");
   const mixed = await unusedPort(), controller = await unusedPort();
@@ -137,7 +139,8 @@ try {
   if (groups.length !== 1 || groups[0].name !== "LAB_SMART" || groups[0].count !== 2 || groups[0].pinState !== "automatic") {
     throw new Error("测试内核未识别未固定的双节点 Smart 组");
   }
-  if (browserPath) {
+  async function runEdge() {
+    if (!browserPath) return;
     // This launches a separate disposable Edge extension, in this same network
     // namespace. Only local fixtures and the test mixed port are available.
     const browserScript = new URL("./extension-proxy-lab.mjs", import.meta.url).pathname;
@@ -160,6 +163,7 @@ try {
     }
     console.log("隔离 Edge 扩展的产品 PAC 将合成代理请求交给 Smart 混合端口及本机测试节点。");
   }
+  await runEdge();
   const first = await request(mixed, targetPort, "before");
   const selected = [a, b].find((x) => first.status === 200 && first.body === x.name);
   if (!selected) throw new Error("Smart 组未通过实验节点返回预期响应");
@@ -176,6 +180,15 @@ try {
     switched = result?.status === 200 && result.body === remaining.name;
   }
   if (!switched) throw new Error("后续实验请求未能使用另一节点");
+  if (browserPath) {
+    const beforeRemaining = remaining.stats.edgeRequests;
+    const beforeClosed = selected.stats.edgeRequests;
+    await runEdge();
+    if (remaining.stats.edgeRequests <= beforeRemaining || selected.stats.edgeRequests !== beforeClosed) {
+      throw new Error("节点故障后的 Edge 请求未在剩余节点确认");
+    }
+    console.log("关闭一个节点后，新的 Edge 合成请求到达剩余节点。");
+  }
   // Synthetic non-idempotent request: upstream accepts it and then drops the
   // connection. The lab sends it once, and checks fixture delivery counts;
   // this is not a claim about every kernel/network failure.
