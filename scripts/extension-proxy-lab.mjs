@@ -42,7 +42,7 @@ async function createCdp(url) {
   const socket = new WebSocket(url);
   await timeout(new Promise((resolveOpen, reject) => {
     socket.addEventListener("open", resolveOpen, { once: true });
-    socket.addEventListener("error", reject, { once: true });
+    socket.addEventListener("error", (event) => reject(new Error(`调试 WebSocket 错误：${event.error?.message || event.message || "未知原因"}`)), { once: true });
   }), 5000, "调试连接失败");
   let nextId = 0;
   const pending = new Map();
@@ -86,7 +86,7 @@ try {
     "--disable-component-update", "--disable-sync", "--no-default-browser-check",
     "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
     `--user-data-dir=${profile}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
-    "--remote-debugging-port=0", "about:blank"];
+    "--remote-debugging-port=0", "--remote-allow-origins=*", "about:blank"];
   if (process.env.ALAXEE_LAB_HEADED !== "1") args.push("--headless=new");
   if (process.env.SMART_LAB_NO_SANDBOX === "1") args.push("--no-sandbox");
   child = spawn(binary, args, { stdio: ["ignore", "ignore", "pipe"],
