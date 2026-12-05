@@ -91,8 +91,11 @@ try {
         if (!edgeProbe && (!["route.alaxee.test", "127.0.0.1"].includes(url.hostname) || Number(url.port) !== targetPort)) throw new Error("not lab host");
         if (edgeProbe) { stats.edgeRequests++; res.end("PROXY_FIXTURE"); return; }
         if (req.method === "POST" && url.pathname === "/lab-post-drop") {
-          deliveredPosts++;
-          req.socket.destroy();
+          let body = "";
+          req.on("data", (chunk) => { body += chunk.toString(); if (body.length > 4) req.destroy(); });
+          req.on("end", () => { if (body === "test") deliveredPosts++; req.socket.destroy(); });
+        } else if (url.pathname === "/lab-http-error") {
+          res.writeHead(502); res.end("LAB_UPSTREAM_ERROR");
         } else res.end(name);
       } catch { res.writeHead(403); res.end(); }
     });
@@ -106,14 +109,23 @@ try {
       let data = head.toString(), handled = false;
       const handle = (chunk) => {
         data += chunk.toString();
-        if (!handled && data.includes("\r\n\r\n")) {
-          handled = true;
-          if (/^POST \/lab-post-drop(?:\s|\?)/.test(data)) { deliveredPosts++; socket.destroy(); }
-          else {
+        const headerEnd = data.indexOf("\r\n\r\n");
+        if (!handled && headerEnd !== -1) {
+          if (/^POST \/lab-post-drop(?:\s|\?)/.test(data)) {
+            // Count only after the entire synthetic body has reached the node;
+            // seeing the method line alone does not prove delivery.
+            const body = data.slice(headerEnd + 4);
+            if (body.length < 4) return;
+            handled = true;
+            if (body === "test") deliveredPosts++;
+            socket.destroy();
+          } else {
+            handled = true;
             const edgeProbe = /^GET \/lab-proxy(?:\s|\?)/.test(data);
+            const httpError = /^GET \/lab-http-error(?:\s|\?)/.test(data);
             if (edgeProbe) stats.edgeRequests++;
-            const body = edgeProbe ? "PROXY_FIXTURE" : name;
-            socket.end(`HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`);
+            const body = edgeProbe ? "PROXY_FIXTURE" : httpError ? "LAB_UPSTREAM_ERROR" : name;
+            socket.end(`HTTP/1.1 ${httpError ? "502 Bad Gateway" : "200 OK"}\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`);
           }
         }
         if (data.length > 16384) socket.destroy();
@@ -189,6 +201,13 @@ try {
     }
     console.log("关闭一个节点后，新的 Edge 合成请求到达剩余节点。");
   }
+  // The remaining node can connect but deliberately returns an application
+  // error. A 502 from the proxy chain must not be mistaken for a successful
+  // switch or assumed to have triggered a browser-side direct fallback.
+  const httpError = await request(mixed, targetPort, "lab-http-error");
+  if (httpError.status !== 502 || httpError.body !== "LAB_UPSTREAM_ERROR" || directVisits !== 0) {
+    throw new Error("合成上游 HTTP 错误对照未符合预期");
+  }
   // Synthetic non-idempotent request: upstream accepts it and then drops the
   // connection. The lab sends it once, and checks fixture delivery counts;
   // this is not a claim about every kernel/network failure.
@@ -200,7 +219,8 @@ try {
   if (noNodes?.status === 200 || noNodes?.body === "LOCAL_ORIGIN" || directVisits !== 0) throw new Error("所有节点关闭时不应访问本机来源");
   if (modelPath) console.log("已载入固定校验的公开测试模型；测试组启用了 LightGBM 和数据收集，数据仅为临时合成样本。");
   console.log(`隔离 Smart 组：节点关闭后第 ${attempts} 个新实验请求使用另一节点；两个节点关闭后未访问直连来源。`);
-  console.log("合成 POST 在上游接收后断连：测试节点收到一次，不代表所有请求都不会被重试。");
+  console.log("节点返回合成 HTTP 502 原样到达请求方，未访问测试直连来源。");
+  console.log("合成 POST 的完整请求体在测试节点收到一次后断连，不代表所有请求都不会被重试。");
   console.log("不代表真实 Clash Party、所有故障或原请求能够透明恢复。");
 } catch (error) {
   console.error(`隔离 Smart 实验未通过：${error.message}`);
