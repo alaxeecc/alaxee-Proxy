@@ -211,9 +211,9 @@ try {
       })()`, returnByValue: true
     }, sessionId);
     if (setup.exceptionDetails || setup.result?.value !== true) throw new Error("测试观察器未就绪");
-    async function executeRoute(name, pac, expected) {
+    async function executeRoute(name, config, expected) {
       const set = await cdp.send("Runtime.evaluate", {
-        expression: `(async () => { await chrome.proxy.settings.set({value: {mode:'pac_script', pacScript:{mandatory:true,data:${JSON.stringify(pac)}}},scope:'regular'}); return true; })()`,
+        expression: `(async () => { await chrome.proxy.settings.set({value: ${JSON.stringify(config)},scope:'regular'}); return true; })()`,
         awaitPromise: true, returnByValue: true
       }, sessionId);
       if (set.exceptionDetails || set.result?.value !== true) throw new Error("测试 PAC 设置失败");
@@ -239,10 +239,13 @@ try {
       if (event.statusCode !== 200 || event.fromCache !== false) throw new Error("观察实验响应事件不符合预期");
       return event;
     }
-    const direct = await executeRoute("direct", 'function FindProxyForURL(url, host) { return "DIRECT"; }', "DIRECT_FIXTURE");
-    const proxy = await executeRoute("proxy", `function FindProxyForURL(url, host) { return "PROXY 127.0.0.1:${proxyPort}"; }`, "PROXY_FIXTURE");
+    const routeSettings = { mode: "proxy", scheme: "http", host: "127.0.0.1", port: String(proxyPort), whitelist: [], blacklist: [] };
+    const directConfig = buildChromeProxyConfig({ ...routeSettings, whitelist: [{ host: "route.alaxee.test", includeSubdomains: false }] });
+    const proxyConfig = buildChromeProxyConfig(routeSettings);
+    const direct = await executeRoute("direct", directConfig, "DIRECT_FIXTURE");
+    const proxy = await executeRoute("proxy", proxyConfig, "PROXY_FIXTURE");
     await cdp.send("Runtime.evaluate", { expression: "chrome.proxy.settings.clear({scope:'regular'})", awaitPromise: true }, sessionId);
-    if (externalPort) console.log("隔离 Edge：合成代理请求通过外部本机测试混合端口到达测试节点。");
+    if (externalPort) console.log("隔离 Edge：产品 PAC 的合成代理请求通过外部本机测试混合端口到达测试节点。");
     console.log(`隔离 Edge webRequest：两条本地测试路径均完成；IP 字段均存在=${!!direct.ip && !!proxy.ip}，IP 相同=${!!direct.ip && direct.ip === proxy.ip}。`);
     console.log("仅是合成 HTTP 请求；IP 字段不能单独证明真实请求的实际路线。");
   }

@@ -155,10 +155,10 @@ try {
     const result = await withTimeout(new Promise((resolveExit, reject) => {
       browser.once("error", reject); browser.once("exit", (code) => resolveExit(code));
     }), 120000, "隔离 Edge 联合实验超时").catch((error) => { browser.kill("SIGKILL"); throw error; });
-    if (result !== 0 || !browserLog.includes("合成代理请求通过外部本机测试混合端口到达测试节点")) {
+    if (result !== 0 || !browserLog.includes("产品 PAC 的合成代理请求通过外部本机测试混合端口到达测试节点")) {
       throw new Error(`Edge 与 Smart 联合实验失败：${browserLog.slice(-2000)}`);
     }
-    console.log("隔离 Edge 扩展的合成代理请求经过 Smart 混合端口和本机测试节点。");
+    console.log("隔离 Edge 扩展的产品 PAC 将合成代理请求交给 Smart 混合端口及本机测试节点。");
   }
   const first = await request(mixed, targetPort, "before");
   const selected = [a, b].find((x) => first.status === 200 && first.body === x.name);
