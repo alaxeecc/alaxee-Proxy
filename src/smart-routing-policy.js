@@ -1,7 +1,8 @@
 /**
  * Experimental, side-effect-free decision model. Not wired into the extension.
- * Callers must establish consent and independently verify that paired samples
- * are safe and comparable; this module does not probe or decide that for them.
+ * All learning and recommendations require simulationOnly: true. This marker
+ * is a guard against accidental production wiring, not evidence or consent.
+ * This module cannot establish whether real samples are safe or comparable.
  */
 import { isLocalHost, normalizeHostname } from "./core.js";
 
@@ -137,7 +138,7 @@ export function pruneMemory(memory, { epoch, now }) {
 export function recordPairs(memory, samples, context) {
   if (!Array.isArray(samples) || samples.length > MAX_PAIR_BATCH) throw new Error("invalid observation batch");
   const cleaned = pruneMemory(memory, context);
-  if (context.enabled !== true || context.consent !== true || !samples.length || cleaned.suspendedUntil > context.now) return cleaned;
+  if (context.simulationOnly !== true || context.enabled !== true || context.consent !== true || !samples.length || cleaned.suspendedUntil > context.now) return cleaned;
   const records = new Map(cleaned.records.map((record) => [record.host, record]));
   let changed = false;
   for (const sample of samples) {
@@ -180,7 +181,7 @@ function isDirectCandidate(record, now) {
 export function recommendRoute(memory, hostInput, context) {
   const cleaned = pruneMemory(memory, context);
   const host = safeHost(hostInput);
-  if (context.enabled !== true || context.consent !== true || !host) return "proxy";
+  if (context.simulationOnly !== true || context.enabled !== true || context.consent !== true || !host) return "proxy";
   const record = cleaned.records.find((item) => item.host === host);
   return isDirectCandidate(record, context.now) ? "direct" : "proxy";
 }
@@ -188,7 +189,7 @@ export function recommendRoute(memory, hostInput, context) {
 /** Generate a complete snapshot with only one prune/serialisation pass. */
 export function recommendedDirectHosts(memory, context) {
   const cleaned = pruneMemory(memory, context);
-  if (context.enabled !== true || context.consent !== true) return [];
+  if (context.simulationOnly !== true || context.enabled !== true || context.consent !== true) return [];
   return cleaned.records.filter((record) => isDirectCandidate(record, context.now))
     .map((record) => record.host).sort();
 }
@@ -200,7 +201,7 @@ export function recommendedDirectHosts(memory, context) {
  */
 export function buildSmartDirectSnapshot(memory, context) {
   const cleaned = pruneMemory(memory, context);
-  if (context.enabled !== true || context.consent !== true) return [];
+  if (context.simulationOnly !== true || context.enabled !== true || context.consent !== true) return [];
   return cleaned.records.filter((record) => isDirectCandidate(record, context.now))
     .map((record) => ({
       host: record.host,
@@ -216,7 +217,7 @@ export function buildSmartDirectSnapshot(memory, context) {
 export function recordDirectFailure(memory, hostInput, context) {
   const cleaned = pruneMemory(memory, context);
   const host = safeHost(hostInput);
-  if (context.enabled !== true || context.consent !== true || !host) return cleaned;
+  if (context.simulationOnly !== true || context.enabled !== true || context.consent !== true || !host) return cleaned;
   const existing = cleaned.records.find((record) => record.host === host);
   if (!existing) return cleaned;
   const next = { ...existing, lastUsedAt: context.now, quarantineUntil: context.now + QUARANTINE_MS, samples: [] };

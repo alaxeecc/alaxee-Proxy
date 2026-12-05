@@ -6,7 +6,7 @@ import {
 } from "../src/smart-routing-policy.js";
 
 const start = 1_000_000;
-const ctx = (now, extra = {}) => ({ now, epoch: "opaque-generation", enabled: true, consent: true, ...extra });
+const ctx = (now, extra = {}) => ({ now, epoch: "opaque-generation", simulationOnly: true, enabled: true, consent: true, ...extra });
 const pair = (at, extra = {}) => ({ host: "img.example.com", at, directMs: 100, proxyMs: 400,
   comparable: true, directSucceeded: true, proxySucceeded: true, ...extra });
 function learned() {
@@ -254,4 +254,18 @@ test("stale inconsistent records cannot discard unexpired or invalid cooldowns",
     host: "img.example.com", lastUsedAt: start, quarantineUntil: 0, samples: []
   }] };
   assert.equal(recordPair(expired, pair(now), ctx(now)).records[0].samples.length, 1);
+});
+
+
+test("unverified observations cannot produce automatic direct routes outside simulation", async () => {
+  const { buildSmartDirectSnapshot, recommendedDirectHosts } = await import("../src/smart-routing-policy.js");
+  const now = start + 2 * SAMPLE_INTERVAL_MS;
+  const memory = learned();
+  for (const marker of [undefined, false, "true", 1]) {
+    const context = ctx(now, { simulationOnly: marker });
+    assert.equal(recommendRoute(memory, "img.example.com", context), "proxy");
+    assert.deepEqual(recommendedDirectHosts(memory, context), []);
+    assert.deepEqual(buildSmartDirectSnapshot(memory, context), []);
+    assert.deepEqual(recordPair(emptyMemory(context.epoch), pair(now), context), emptyMemory(context.epoch));
+  }
 });

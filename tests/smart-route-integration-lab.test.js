@@ -6,7 +6,7 @@ import { emptyMemory, recordDirectFailure, recordPair, SAMPLE_INTERVAL_MS } from
 const settings = { mode: "proxy", scheme: "http", host: "127.0.0.1", port: "7890", localBypass: true,
   whitelist: [], blacklist: [] };
 const base = 1000000;
-const context = (now, extra = {}) => ({ epoch: "test", enabled: true, consent: true, now, ...extra });
+const context = (now, extra = {}) => ({ epoch: "test", simulationOnly: true, enabled: true, consent: true, now, ...extra });
 function evidence(hosts) {
   let memory = emptyMemory("test");
   for (let i = 0; i < 3; i++) {
