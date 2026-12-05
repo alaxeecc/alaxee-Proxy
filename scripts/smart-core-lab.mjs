@@ -43,19 +43,20 @@ function waitReady(child, mixedPort, controllerPort) {
     child.once("error", reject); child.once("exit", () => reject(new Error("测试内核提前退出")));
   }), 12000, "测试内核启动超时");
 }
-function request(port, targetPort, nonce) {
-  return withTimeout(new Promise((resolve, reject) => {
-    const req = http.request({ host: "127.0.0.1", port, path: `http://route.alaxee.test:${targetPort}/${nonce}`,
-      headers: { host: `route.alaxee.test:${targetPort}`, connection: "close" }, agent: false }, (res) => {
+function request(port, targetPort, nonce, { method = "GET", host = "route.alaxee.test" } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: "127.0.0.1", port, path: `http://${host}:${targetPort}/${nonce}`,
+      method, headers: { host: `${host}:${targetPort}`, connection: "close", ...(method === "POST" ? { "content-length": "4" } : {}) }, agent: false }, (res) => {
       let body = "";
       res.setEncoding("utf8");
       res.on("data", (chunk) => { body = (body + chunk).slice(0, 128); });
       res.on("end", () => resolve({ status: res.statusCode, body }));
       res.on("error", reject);
     });
+    req.setTimeout(10000, () => req.destroy(new Error("测试请求超时")));
     req.once("error", reject);
-    req.end();
-  }), 10000, "测试请求超时");
+    req.end(method === "POST" ? "test" : undefined);
+  });
 }
 
 let child, dir;
@@ -63,7 +64,9 @@ const servers = [], sockets = new Set();
 try {
   await requireIsolatedNetwork();
   dir = await mkdtemp(join(tmpdir(), "alaxee-smart-isolated-"));
-  const target = http.createServer((_req, res) => res.end("LOCAL_ORIGIN"));
+  let directVisits = 0;
+  let deliveredPosts = 0;
+  const target = http.createServer((_req, res) => { directVisits++; res.end("LOCAL_ORIGIN"); });
   servers.push(target);
   const targetPort = await listen(target);
   async function upstream(name) {
@@ -71,7 +74,10 @@ try {
       try {
         const url = new URL(req.url);
         if (!["route.alaxee.test", "127.0.0.1"].includes(url.hostname) || Number(url.port) !== targetPort) throw new Error("not lab host");
-        res.end(name);
+        if (req.method === "POST" && url.pathname === "/lab-post-drop") {
+          deliveredPosts++;
+          req.socket.destroy();
+        } else res.end(name);
       } catch { res.writeHead(403); res.end(); }
     });
     server.on("connection", (socket) => { sockets.add(socket); socket.once("close", () => sockets.delete(socket)); });
@@ -80,10 +86,14 @@ try {
       // Provide a valid origin response for HTTP over the tunnel without
       // opening any outgoing socket, while revealing the fixture node only.
       socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-      let data = head.toString();
+      let data = head.toString(), handled = false;
       const handle = (chunk) => {
         data += chunk.toString();
-        if (data.includes("\r\n\r\n")) socket.end(`HTTP/1.1 200 OK\r\nContent-Length: ${name.length}\r\nConnection: close\r\n\r\n${name}`);
+        if (!handled && data.includes("\r\n\r\n")) {
+          handled = true;
+          if (/^POST \/lab-post-drop(?:\s|\?)/.test(data)) { deliveredPosts++; socket.destroy(); }
+          else socket.end(`HTTP/1.1 200 OK\r\nContent-Length: ${name.length}\r\nConnection: close\r\n\r\n${name}`);
+        }
         if (data.length > 16384) socket.destroy();
       };
       socket.on("data", handle);
@@ -110,6 +120,11 @@ try {
   const first = await request(mixed, targetPort, "before");
   const selected = [a, b].find((x) => first.status === 200 && first.body === x.name);
   if (!selected) throw new Error("Smart 组未通过实验节点返回预期响应");
+  // Synthetic non-idempotent request: upstream accepts it and then drops the
+  // connection. The lab sends it once, and checks fixture delivery counts;
+  // this is not a claim about every kernel/network failure.
+  const postResult = await request(mixed, targetPort, "lab-post-drop", { method: "POST" }).catch(() => null);
+  if (postResult?.status === 200 || deliveredPosts !== 1) throw new Error(`合成 POST 断连实验结果不符合预期：收到次数=${deliveredPosts}`);
   // Close the selected node and its existing sockets. New requests are unique
   // synthetic GETs; this deliberately does not replay a real user request.
   for (const socket of sockets) socket.destroy();
@@ -123,7 +138,12 @@ try {
     switched = result?.status === 200 && result.body === remaining.name;
   }
   if (!switched) throw new Error("后续实验请求未能使用另一节点");
-  console.log(`隔离 Smart 组：节点关闭后第 ${attempts} 个新实验请求使用另一节点。`);
+  for (const socket of sockets) socket.destroy();
+  await close(remaining.server);
+  const noNodes = await request(mixed, targetPort, "all-down", { host: "127.0.0.1" }).catch(() => null);
+  if (noNodes?.status === 200 || noNodes?.body === "LOCAL_ORIGIN" || directVisits !== 0) throw new Error("所有节点关闭时不应访问本机来源");
+  console.log(`隔离 Smart 组：节点关闭后第 ${attempts} 个新实验请求使用另一节点；两个节点关闭后未访问直连来源。`);
+  console.log("合成 POST 在上游接收后断连：测试节点收到一次，不代表所有请求都不会被重试。");
   console.log("不代表真实 Clash Party、所有故障或原请求能够透明恢复。");
 } catch (error) {
   console.error(`隔离 Smart 实验未通过：${error.message}`);
