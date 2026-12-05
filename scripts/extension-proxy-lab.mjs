@@ -82,14 +82,16 @@ try {
   // service workers cannot use dynamic import(). It is not part of the package.
   await writeFile(join(extension, "lab.html"), '<!doctype html><script type="module" src="lab.js"></script>');
   await writeFile(join(extension, "lab.js"), 'import * as core from "./src/core.js"; globalThis.labCore = core;');
-  const args = ["--headless=new", "--disable-gpu", "--no-first-run", "--disable-background-networking",
+  const args = ["--disable-gpu", "--no-first-run", "--disable-background-networking",
     "--disable-component-update", "--disable-sync", "--no-default-browser-check",
     "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
     `--user-data-dir=${profile}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
     "--remote-debugging-port=0", "about:blank"];
+  if (process.env.ALAXEE_LAB_HEADED !== "1") args.push("--headless=new");
   if (process.env.SMART_LAB_NO_SANDBOX === "1") args.push("--no-sandbox");
   child = spawn(binary, args, { stdio: ["ignore", "ignore", "pipe"],
     env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir, LANG: "C",
+      ...(process.env.DISPLAY ? { DISPLAY: process.env.DISPLAY } : {}),
       ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}) } });
   cdp = await createCdp(await devtoolsUrl(child));
   const deadline = Date.now() + 10000;
@@ -153,5 +155,5 @@ try {
     child.kill("SIGTERM");
     await timeout(exited, 2000, "退出超时").catch(() => child.kill("SIGKILL"));
   }
-  if (dir) await rm(dir, { recursive: true, force: true });
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
 }
