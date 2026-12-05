@@ -11,7 +11,7 @@
  */
 import { spawn } from "node:child_process";
 import http from "node:http";
-import { createHash, generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync, X509Certificate } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -70,6 +70,10 @@ async function createCdp(url) {
 }
 
 const observe = process.env.ALAXEE_LAB_OBSERVE === "1";
+const httpsPort = process.env.ALAXEE_LAB_HTTPS_PORT;
+if (httpsPort && (!observe || !/^\d{1,5}$/.test(httpsPort) || Number(httpsPort) < 1 || Number(httpsPort) > 65535)) {
+  console.error("隔离 HTTPS 测试端口无效"); process.exit(2);
+}
 let dir, child, cdp;
 const servers = [];
 let proxiedAssetCount = 0, directAssetCount = 0;
@@ -123,7 +127,7 @@ try {
   manifest.key = key.toString("base64");
   if (observe) {
     manifest.permissions = [...manifest.permissions, "webRequest"];
-    manifest.host_permissions = ["http://route.alaxee.test/*", "http://page.alaxee.test/*", "http://asset.alaxee.test/*", "http://redirect.alaxee.test/*"];
+    manifest.host_permissions = ["http://route.alaxee.test/*", "http://page.alaxee.test/*", "http://asset.alaxee.test/*", "http://redirect.alaxee.test/*", ...(httpsPort ? ["https://secure.alaxee.test/*"] : [])];
   }
   await writeFile(manifestPath, JSON.stringify(manifest));
   // A temporary extension page uses a static module import; MV3 extension
@@ -132,10 +136,17 @@ try {
   await writeFile(join(extension, "lab.js"), 'import * as core from "./src/core.js"; globalThis.labCore = core;');
   const args = ["--disable-gpu", "--no-first-run", "--disable-background-networking",
     "--disable-component-update", "--disable-sync", "--no-default-browser-check",
-    observe ? "--host-resolver-rules=MAP route.alaxee.test 127.0.0.1, MAP page.alaxee.test 127.0.0.1, MAP asset.alaxee.test 127.0.0.1, MAP redirect.alaxee.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" :
+    observe ? "--host-resolver-rules=MAP route.alaxee.test 127.0.0.1, MAP page.alaxee.test 127.0.0.1, MAP asset.alaxee.test 127.0.0.1, MAP redirect.alaxee.test 127.0.0.1, MAP secure.alaxee.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" :
       "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
     `--user-data-dir=${profile}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
     "--remote-debugging-port=0", "--remote-allow-origins=*", "about:blank"];
+  if (httpsPort) {
+    // The fixture certificate is public and deliberately untrusted outside this
+    // disposable browser. No product or system TLS settings are modified.
+    const cert = await readFile(new URL("../tests/fixtures/smart-routing/lab-cert.pem", import.meta.url));
+    const spki = new X509Certificate(cert).publicKey.export({ type: "spki", format: "der" });
+    args.push(`--ignore-certificate-errors-spki-list=${createHash("sha256").update(spki).digest("base64")}`);
+  }
   if (process.env.ALAXEE_LAB_HEADED !== "1") args.push("--headless=new");
   if (process.env.SMART_LAB_NO_SANDBOX === "1") args.push("--no-sandbox");
   child = spawn(binary, args, { stdio: ["ignore", "ignore", "pipe"],
@@ -257,6 +268,34 @@ try {
     const proxyConfig = buildChromeProxyConfig(routeSettings);
     const direct = await executeRoute("direct", directConfig, "DIRECT_FIXTURE");
     const proxy = await executeRoute("proxy", proxyConfig, "PROXY_FIXTURE");
+    if (httpsPort) {
+      const tlsSetup = await cdp.send("Runtime.evaluate", { expression: `(() => {
+        globalThis.labHttpsDone = false;
+        chrome.webRequest.onCompleted.addListener(d => { if (d.type === 'main_frame' && d.statusCode === 200 && !d.fromCache) labHttpsDone = true; },
+          {urls: ['https://secure.alaxee.test/*']});
+        return true;
+      })()`, returnByValue: true }, sessionId);
+      if (tlsSetup.exceptionDetails || tlsSetup.result?.value !== true) throw new Error("HTTPS 测试观察器未就绪");
+      const { targetId: tlsTarget } = await cdp.send("Target.createTarget", { url: `https://secure.alaxee.test:${httpsPort}/lab-https` });
+      const { sessionId: tlsSession } = await cdp.send("Target.attachToTarget", { targetId: tlsTarget, flatten: true });
+      let body, seen = false;
+      const end = Date.now() + 25000;
+      do {
+        try {
+          const page = await cdp.send("Runtime.evaluate", { expression: "document.readyState === 'complete' ? document.body?.innerText : null", returnByValue: true }, tlsSession);
+          body = page.result?.value;
+        } catch (error) {
+          if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error;
+        }
+        const event = await cdp.send("Runtime.evaluate", { expression: "globalThis.labHttpsDone", returnByValue: true }, sessionId);
+        seen = event.result?.value === true;
+        if (body === "HTTPS_SMART_FIXTURE" && seen) break;
+        await new Promise((done) => setTimeout(done, 150));
+      } while (Date.now() < end);
+      await cdp.send("Target.closeTarget", { targetId: tlsTarget });
+      if (body !== "HTTPS_SMART_FIXTURE" || !seen) throw new Error(`HTTPS 测试未完成：内容匹配=${body === "HTTPS_SMART_FIXTURE"}，完成事件=${seen}`);
+      console.log("隔离 HTTPS 请求在 Edge 中完成；仅测试公钥例外的本机证书。");
+    }
     // Separate fixture test: one real document loads a cross-domain image.
     // It is run only against the local proxy fixture, never the Smart harness.
     if (!externalPort) {

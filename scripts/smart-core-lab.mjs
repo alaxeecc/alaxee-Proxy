@@ -4,6 +4,7 @@
  * subscription data or opens a real controller. No production integration.
  */
 import http from "node:http";
+import https from "node:https";
 import net from "node:net";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -79,11 +80,21 @@ try {
   }
   let directVisits = 0;
   let deliveredPosts = 0;
+  let httpsVisits = 0;
+  const tlsServer = https.createServer({
+    cert: await readFile(new URL("../tests/fixtures/smart-routing/lab-cert.pem", import.meta.url)),
+    key: await readFile(new URL("../tests/fixtures/smart-routing/lab-key.pem", import.meta.url))
+  }, (req, res) => {
+    if (req.url !== "/lab-https") { res.writeHead(404); res.end(); return; }
+    httpsVisits++; res.writeHead(200, { "Cache-Control": "no-store" }); res.end("HTTPS_SMART_FIXTURE");
+  });
+  servers.push(tlsServer);
+  const tlsPort = await listen(tlsServer);
   const target = http.createServer((_req, res) => { directVisits++; res.end("LOCAL_ORIGIN"); });
   servers.push(target);
   const targetPort = await listen(target);
   async function upstream(name) {
-    const stats = { edgeRequests: 0 };
+    const stats = { edgeRequests: 0, tlsConnects: 0 };
     const server = http.createServer((req, res) => {
       try {
         const url = new URL(req.url);
@@ -101,6 +112,20 @@ try {
     });
     server.on("connection", (socket) => { sockets.add(socket); socket.once("close", () => sockets.delete(socket)); });
     server.on("connect", (req, socket, head) => {
+      if (req.url === `secure.alaxee.test:${tlsPort}`) {
+        stats.tlsConnects++;
+        // Only this fixed local fixture is reachable; no DNS or arbitrary
+        // tunnelling. The public test certificate is trusted only by this Edge.
+        const origin = net.connect(tlsPort, "127.0.0.1", () => {
+          socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+          if (head.length) origin.write(head);
+          socket.pipe(origin).pipe(socket);
+        });
+        socket.on("error", () => origin.destroy());
+        origin.on("error", () => socket.destroy());
+        socket.on("close", () => origin.destroy());
+        return;
+      }
       const allowedTarget = req.url === `127.0.0.1:${targetPort}` || /^route\.alaxee\.test:\d{1,5}$/.test(req.url);
       if (!allowedTarget) { socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return; }
       // Provide a valid origin response for HTTP over the tunnel without
@@ -156,10 +181,11 @@ try {
     // This launches a separate disposable Edge extension, in this same network
     // namespace. Only local fixtures and the test mixed port are available.
     const browserScript = new URL("./extension-proxy-lab.mjs", import.meta.url).pathname;
+    const beforeTls = a.stats.tlsConnects + b.stats.tlsConnects, beforeVisits = httpsVisits;
     const browser = spawn(process.execPath, [browserScript, browserPath], {
       stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir, LANG: "C",
         ALAXEE_LAB_OBSERVE: "1", ALAXEE_LAB_HEADED: "1", SMART_LAB_NO_SANDBOX: "1",
-        ALAXEE_LAB_LOCAL_PROXY_PORT: String(mixed),
+        ALAXEE_LAB_LOCAL_PROXY_PORT: String(mixed), ALAXEE_LAB_HTTPS_PORT: String(tlsPort),
         ...(process.env.DISPLAY ? { DISPLAY: process.env.DISPLAY } : {}),
         ...(process.env.XAUTHORITY ? { XAUTHORITY: process.env.XAUTHORITY } : {}),
         ...(process.env.DBUS_SESSION_BUS_ADDRESS ? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS } : {}) }
@@ -170,10 +196,11 @@ try {
     const result = await withTimeout(new Promise((resolveExit, reject) => {
       browser.once("error", reject); browser.once("exit", (code) => resolveExit(code));
     }), 120000, "隔离 Edge 联合实验超时").catch((error) => { browser.kill("SIGKILL"); throw error; });
-    if (result !== 0 || !browserLog.includes("产品 PAC 的合成代理请求通过外部本机测试混合端口到达测试节点")) {
+    if (result !== 0 || !browserLog.includes("产品 PAC 的合成代理请求通过外部本机测试混合端口到达测试节点") ||
+        !browserLog.includes("隔离 HTTPS 请求在 Edge 中完成") || a.stats.tlsConnects + b.stats.tlsConnects <= beforeTls || httpsVisits <= beforeVisits) {
       throw new Error(`Edge 与 Smart 联合实验失败：${browserLog.slice(-2000)}`);
     }
-    console.log("隔离 Edge 扩展的产品 PAC 将合成代理请求交给 Smart 混合端口及本机测试节点。");
+    console.log("隔离 Edge 扩展的产品 PAC 将合成 HTTP 和 HTTPS 请求交给 Smart 混合端口及本机测试节点。");
   }
   await runEdge();
   const first = await request(mixed, targetPort, "before");
