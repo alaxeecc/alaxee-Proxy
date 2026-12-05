@@ -3,10 +3,15 @@
 // the extension. No sockets except a temporary loopback WebSocket are opened.
 import net from "node:net";
 import { createHash } from "node:crypto";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
+import { readFileSync } from "node:fs";
 
 const fail = basename(process.argv[1]).includes("reject");
 let contextPending = basename(process.argv[1]).includes("context");
+const extensionPath = process.argv.find((arg) => arg.startsWith("--load-extension="))?.slice("--load-extension=".length);
+const key = Buffer.from(JSON.parse(readFileSync(join(extensionPath, "manifest.json"), "utf8")).key, "base64");
+const extensionId = [...createHash("sha256").update(key).digest().subarray(0, 16)]
+  .flatMap((byte) => [byte >>> 4, byte & 15]).map((n) => String.fromCharCode(97 + n)).join("");
 const server = net.createServer((socket) => {
   let buffer = Buffer.alloc(0);
   let upgraded = false;
@@ -48,9 +53,9 @@ const server = net.createServer((socket) => {
       const request = JSON.parse(payload.toString());
       let result = {};
       if (request.method === "Target.getTargets") {
-        result = { targetInfos: [{ type: "service_worker", targetId: "fake-worker", url: "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/background.js" }] };
+        result = { targetInfos: [{ type: "service_worker", targetId: "fake-worker", url: `chrome-extension://${extensionId}/background.js` }] };
       } else if (request.method === "Target.createTarget") {
-        if (request.params?.url !== "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/lab.html") throw new Error("wrong page");
+        if (request.params?.url !== `chrome-extension://${extensionId}/lab.html`) throw new Error("wrong page");
         result = { targetId: "fake-page" };
       } else if (request.method === "Target.attachToTarget") {
         result = { sessionId: "fake-session" };

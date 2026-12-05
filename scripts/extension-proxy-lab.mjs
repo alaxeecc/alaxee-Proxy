@@ -9,7 +9,8 @@
  * the proxy settings API representation, not routing or Smart functionality.
  */
 import { spawn } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash, generateKeyPairSync } from "node:crypto";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { resolveRuntimeFiles } from "./runtime-files.mjs";
@@ -78,6 +79,17 @@ try {
     await mkdir(dirname(destination), { recursive: true });
     await copyFile(join(root, file), destination);
   }
+  // Edge can start built-in extension workers with the same background.js
+  // path. Assign this disposable copy a fresh identity and match that exact
+  // worker; never infer ownership from a filename or the first worker found.
+  const { publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const key = publicKey.export({ type: "spki", format: "der" });
+  const extensionId = [...createHash("sha256").update(key).digest().subarray(0, 16)]
+    .flatMap((byte) => [byte >>> 4, byte & 15]).map((n) => String.fromCharCode(97 + n)).join("");
+  const manifestPath = join(extension, "manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  manifest.key = key.toString("base64");
+  await writeFile(manifestPath, JSON.stringify(manifest));
   // A temporary extension page uses a static module import; MV3 extension
   // service workers cannot use dynamic import(). It is not part of the package.
   await writeFile(join(extension, "lab.html"), '<!doctype html><script type="module" src="lab.js"></script>');
@@ -101,11 +113,10 @@ try {
   do {
     const { targetInfos } = await cdp.send("Target.getTargets");
     worker = targetInfos.find((target) => target.type === "service_worker" &&
-      /^chrome-extension:\/\/[a-p]{32}\/background\.js$/.test(target.url));
+      target.url === `chrome-extension://${extensionId}/background.js`);
     if (!worker) await new Promise((done) => setTimeout(done, 150));
   } while (!worker && Date.now() < deadline);
   if (!worker) throw new Error("浏览器未加载扩展后台；不能将该实验记为通过");
-  const extensionId = new URL(worker.url).hostname;
   const { targetId } = await cdp.send("Target.createTarget", { url: `chrome-extension://${extensionId}/lab.html` });
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   const pageDeadline = Date.now() + 35000;
