@@ -5,8 +5,9 @@
  *
  * Uses a disposable profile and only the packaged runtime closure. No user
  * browser profile, real proxy, controller, credentials or network target is
- * touched. The local test port is deliberately never contacted. This verifies
- * the proxy settings API representation, not routing or Smart functionality.
+ * touched. The normal test verifies proxy settings only. ALAXEE_LAB_OBSERVE=1
+ * additionally adds test-only webRequest permission and uses two loopback HTTP
+ * fixtures; it does not test real routes, HTTPS, or Smart functionality.
  */
 import { spawn } from "node:child_process";
 import http from "node:http";
@@ -240,7 +241,8 @@ try {
     console.log("仅是合成 HTTP 请求；IP 字段不能单独证明真实请求的实际路线。");
   }
   console.log("隔离扩展代理设置读写及完整 PAC 比较通过。");
-  console.log("此实验不测试实际路由、Smart 内核或用户浏览器配置。");
+  console.log(observe ? "观察实验仅使用本机合成请求，不测试真实网站、Smart 内核或用户配置。" :
+    "此实验不测试实际路由、Smart 内核或用户浏览器配置。");
 } catch (error) {
   console.error(`扩展代理设置实验未通过：${error.message}`);
   process.exitCode = 1;
