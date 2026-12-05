@@ -92,6 +92,7 @@ try {
   child = spawn(binary, args, { stdio: ["ignore", "ignore", "pipe"],
     env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir, LANG: "C",
       ...(process.env.DISPLAY ? { DISPLAY: process.env.DISPLAY } : {}),
+      ...(process.env.XAUTHORITY ? { XAUTHORITY: process.env.XAUTHORITY } : {}),
       ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}) } });
   cdp = await createCdp(await devtoolsUrl(child));
   const deadline = Date.now() + 10000;
