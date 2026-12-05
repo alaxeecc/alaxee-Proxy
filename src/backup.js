@@ -145,6 +145,10 @@ export function describeImportPlan(plan) {
     `代理黑名单 ${plan.counts.blacklist} 条`,
     `模式：${plan.settings.mode === "proxy" ? "走代理服务器" : "直接连接"}`
   ];
+  if (plan.settings.failoverEndpoints.length > 0) parts.push(`备用端点 ${plan.settings.failoverEndpoints.length} 个`);
+  if (plan.settings.failoverDirect) {
+    parts.push("代理连接失败时允许直接连接，强制代理的网站也可能暴露真实地址");
+  }
   const dropped = plan.dropped.whitelist + plan.dropped.blacklist;
   if (dropped > 0) parts.push(`有 ${dropped} 条无效或重复的规则会被忽略`);
   if (!plan.settings.host || !plan.settings.port) {

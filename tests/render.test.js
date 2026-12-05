@@ -598,6 +598,16 @@ test("the restore preview states what will be replaced before anything changes",
   assert.doesNotMatch(ui.restoreSummary.children[0].textContent, /\*\*/);
 });
 
+test("restore preview warns before enabling direct failover", () => {
+  const ui = fakeUi();
+  const backup = exportSettings({ ...BASE, failoverDirect: true,
+    failoverEndpoints: [{ scheme: "http", host: "backup.example", port: 8080 }] });
+  const { plan } = planImport(JSON.stringify(backup));
+  renderRestorePlan(ui, plan);
+  assert.match(ui.restoreSummary.children[0].textContent, /备用端点 1 个/);
+  assert.match(ui.restoreSummary.children[0].textContent, /强制代理的网站也可能暴露真实地址/);
+});
+
 test("cancelling a restore hides the preview and clears the file input", () => {
   const ui = fakeUi();
   ui.importBackupFile.value = "C:\\fakepath\\backup.json";
