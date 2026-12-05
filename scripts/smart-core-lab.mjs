@@ -120,11 +120,6 @@ try {
   const first = await request(mixed, targetPort, "before");
   const selected = [a, b].find((x) => first.status === 200 && first.body === x.name);
   if (!selected) throw new Error("Smart 组未通过实验节点返回预期响应");
-  // Synthetic non-idempotent request: upstream accepts it and then drops the
-  // connection. The lab sends it once, and checks fixture delivery counts;
-  // this is not a claim about every kernel/network failure.
-  const postResult = await request(mixed, targetPort, "lab-post-drop", { method: "POST" }).catch(() => null);
-  if (postResult?.status === 200 || deliveredPosts !== 1) throw new Error(`合成 POST 断连实验结果不符合预期：收到次数=${deliveredPosts}`);
   // Close the selected node and its existing sockets. New requests are unique
   // synthetic GETs; this deliberately does not replay a real user request.
   for (const socket of sockets) socket.destroy();
@@ -138,6 +133,11 @@ try {
     switched = result?.status === 200 && result.body === remaining.name;
   }
   if (!switched) throw new Error("后续实验请求未能使用另一节点");
+  // Synthetic non-idempotent request: upstream accepts it and then drops the
+  // connection. The lab sends it once, and checks fixture delivery counts;
+  // this is not a claim about every kernel/network failure.
+  const postResult = await request(mixed, targetPort, "lab-post-drop", { method: "POST" }).catch(() => null);
+  if (postResult?.status === 200 || deliveredPosts !== 1) throw new Error(`合成 POST 断连实验结果不符合预期：收到次数=${deliveredPosts}`);
   for (const socket of sockets) socket.destroy();
   await close(remaining.server);
   const noNodes = await request(mixed, targetPort, "all-down", { host: "127.0.0.1" }).catch(() => null);
