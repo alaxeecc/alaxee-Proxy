@@ -108,17 +108,18 @@ try {
   const extensionId = new URL(worker.url).hostname;
   const { targetId } = await cdp.send("Target.createTarget", { url: `chrome-extension://${extensionId}/lab.html` });
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
-  const pageDeadline = Date.now() + 5000;
-  let ready = false;
+  const pageDeadline = Date.now() + 20000;
+  let ready = false, diagnostics;
   do {
     const result = await cdp.send("Runtime.evaluate", {
-      expression: `location.href === "chrome-extension://${extensionId}/lab.html" && !!globalThis.labCore && !!chrome.proxy?.settings`,
+      expression: `({ urlMatches: location.href === "chrome-extension://${extensionId}/lab.html", protocol: location.protocol, readyState: document.readyState, core: !!globalThis.labCore, proxy: !!globalThis.chrome?.proxy?.settings })`,
       returnByValue: true
     }, sessionId);
-    ready = result.result?.value === true;
+    diagnostics = result.result?.value;
+    ready = diagnostics?.urlMatches === true && diagnostics.core === true && diagnostics.proxy === true;
     if (!ready) await new Promise((done) => setTimeout(done, 100));
   } while (!ready && Date.now() < pageDeadline);
-  if (!ready) throw new Error("扩展测试页面或代理 API 未就绪");
+  if (!ready) throw new Error(`扩展测试页面或代理 API 未就绪：${JSON.stringify(diagnostics)}`);
   const settings = { mode: "proxy", scheme: "http", host: "127.0.0.1", port: "9", whitelist: [], blacklist: [] };
   const config = buildChromeProxyConfig(settings);
   // The test is entirely inside the isolated extension page. It reports only

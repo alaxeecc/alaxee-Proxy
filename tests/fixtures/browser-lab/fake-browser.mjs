@@ -55,7 +55,7 @@ const server = net.createServer((socket) => {
         result = { sessionId: "fake-session" };
       } else if (request.method === "Runtime.evaluate") {
         const expression = request.params?.expression ?? "";
-        if (expression.includes("location.href")) result = { result: { value: true } };
+        if (expression.includes("location.href")) result = { result: { value: { urlMatches: true, protocol: "chrome-extension:", readyState: "complete", core: true, proxy: true } } };
         else if (expression.includes("chrome.proxy.settings.set") && expression.includes("chrome.proxy.settings.clear") && expression.includes("globalThis.labCore")) {
           result = { result: { value: { owned: true, active: true, detectsAlteration: !fail } } };
         } else throw new Error("unexpected evaluation");
