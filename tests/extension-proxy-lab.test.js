@@ -38,7 +38,7 @@ test("lab orchestration detects a mismatching API result (CDP test double, not a
   if (typeof WebSocket !== "function") return;
   const dir = await mkdtemp(join(tmpdir(), "alaxee-fake-browser-"));
   try {
-    for (const [name, expectedStatus] of [["fixture", 0], ["reject", 1]]) {
+    for (const [name, expectedStatus] of [["fixture", 0], ["context", 0], ["reject", 1]]) {
       const path = join(dir, name);
       await symlink(join(process.cwd(), "tests/fixtures/browser-lab/fake-browser.mjs"), path);
       const result = spawnSync(process.execPath, [script, path], { encoding: "utf8", timeout: 8000 });

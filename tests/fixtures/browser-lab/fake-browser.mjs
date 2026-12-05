@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { basename } from "node:path";
 
 const fail = basename(process.argv[1]).includes("reject");
+let contextPending = basename(process.argv[1]).includes("context");
 const server = net.createServer((socket) => {
   let buffer = Buffer.alloc(0);
   let upgraded = false;
@@ -55,6 +56,11 @@ const server = net.createServer((socket) => {
         result = { sessionId: "fake-session" };
       } else if (request.method === "Runtime.evaluate") {
         const expression = request.params?.expression ?? "";
+        if (expression.includes("location.href") && contextPending) {
+          contextPending = false;
+          reply({ id: request.id, error: { message: "Cannot find default execution context" } });
+          continue;
+        }
         if (expression.includes("location.href")) result = { result: { value: { urlMatches: true, protocol: "chrome-extension:", readyState: "complete", core: true, proxy: true } } };
         else if (expression.includes("chrome.proxy.settings.set") && expression.includes("chrome.proxy.settings.clear") && expression.includes("globalThis.labCore")) {
           result = { result: { value: { owned: true, active: true, detectsAlteration: !fail } } };
