@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requireIsolatedNetwork } from "./lib/isolated-network.mjs";
 import { readSmartGroups } from "../src/smart-controller.js";
+import { probeLabRoute } from "./smart-route-lab.mjs";
 
 const binary = process.argv[2];
 // A public, pinned test model may be supplied explicitly. It is copied only
@@ -88,6 +89,8 @@ try {
     if (req.url !== "/lab-https") { res.writeHead(404); res.end(); return; }
     httpsVisits++; res.writeHead(200, { "Cache-Control": "no-store" }); res.end("HTTPS_SMART_FIXTURE");
   });
+  let secureConnections = 0;
+  tlsServer.on("secureConnection", () => { secureConnections++; });
   servers.push(tlsServer);
   const tlsPort = await listen(tlsServer);
   const target = http.createServer((_req, res) => { directVisits++; res.end("LOCAL_ORIGIN"); });
@@ -112,7 +115,7 @@ try {
     });
     server.on("connection", (socket) => { sockets.add(socket); socket.once("close", () => sockets.delete(socket)); });
     server.on("connect", (req, socket, head) => {
-      if (req.url === `secure.alaxee.test:${tlsPort}`) {
+      if (req.url === `secure.alaxee.test:${tlsPort}` || req.url === `127.0.0.1:${tlsPort}`) {
         stats.tlsConnects++;
         // Only this fixed local fixture is reachable; no DNS or arbitrary
         // tunnelling. The public test certificate is trusted only by this Edge.
@@ -203,6 +206,17 @@ try {
     console.log("隔离 Edge 扩展的产品 PAC 将合成 HTTP 和 HTTPS 请求交给 Smart 混合端口及本机测试节点。");
   }
   await runEdge();
+  // Test the handshake-only alternative against the same pinned Smart group.
+  // The fixture is 127.0.0.1 and the public CA only validates that fixture.
+  const beforeHandshakes = secureConnections, beforeTlsProxies = a.stats.tlsConnects + b.stats.tlsConnects;
+  const beforeHttpVisits = httpsVisits;
+  const ca = await readFile(new URL("../tests/fixtures/smart-routing/lab-cert.pem", import.meta.url));
+  const directTls = await probeLabRoute({ targetPort: tlsPort, ca, handshakeOnly: true });
+  const proxyTls = await probeLabRoute({ targetPort: tlsPort, proxyPort: mixed, ca, handshakeOnly: true });
+  if (directTls.evidence !== "tls-handshake" || proxyTls.evidence !== "tls-handshake" ||
+      secureConnections < beforeHandshakes + 2 || a.stats.tlsConnects + b.stats.tlsConnects <= beforeTlsProxies ||
+      httpsVisits !== beforeHttpVisits) throw new Error("本机 TLS 握手对照未满足预期");
+  console.log("本机直连及 Smart 路径均完成仅 TLS 握手，未发送 HTTP 请求；不能据此判断网站适合直连。");
   const first = await request(mixed, targetPort, "before");
   const selected = [a, b].find((x) => first.status === 200 && first.body === x.name);
   if (!selected) throw new Error("Smart 组未通过实验节点返回预期响应");
