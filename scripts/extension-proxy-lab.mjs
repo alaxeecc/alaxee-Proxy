@@ -1377,6 +1377,8 @@ try {
       // Unlike the extension worker, it can synthesize replies without a
       // network request; only synthetic domains are ever requested here.
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
+      for (let i=1;i<=3;i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
+      if ((await autoMessage({type:'LAB_ALTERNATING_STATE'})).route!=='direct') throw new Error('页面 service worker 对照未进入直连试验');
       const swPage=await cdp.send('Target.createTarget',{url:`http://127.0.0.1:${originPort}/lab-sw-page`});
       const swSession=(await cdp.send('Target.attachToTarget',{targetId:swPage.targetId,flatten:true})).sessionId;
       let swPageReady=false;
@@ -1406,11 +1408,11 @@ try {
       await new Promise(done=>setTimeout(done,1000));
       const swEventsAfter=(await cdp.send('Runtime.evaluate',{expression:'alternatingEvents.length',returnByValue:true},sessionId)).result?.value;
       const swState=await autoMessage({type:'LAB_ALTERNATING_STATE'});
-      if (alternatingProxy!==swProxyBefore || alternatingDirect!==swDirectBefore || !Number.isInteger(swEventsAfter) || swEventsAfter<swEventsBefore || swState.handled>3) throw new Error('页面 service worker 对照服务器计数异常');
+      if (alternatingProxy!==swProxyBefore || alternatingDirect!==swDirectBefore || !Number.isInteger(swEventsAfter) || swEventsAfter<swEventsBefore || swState.handled<3 || swState.handled>6) throw new Error('页面 service worker 对照服务器计数异常');
       const swUnregister=await cdp.send('Runtime.evaluate',{expression:"navigator.serviceWorker.getRegistration().then(r=>r?.unregister())",awaitPromise:true,returnByValue:true},swSession);
       if (swUnregister.exceptionDetails || swUnregister.result?.value!==true) throw new Error('页面 service worker 夹具清理失败');
       await cdp.send('Target.closeTarget',{targetId:swPage.targetId});
-      console.log(`隔离 Edge 页面 service worker 对照：三次请求由本机页面 worker 合成响应、服务器未收到；页面监听器事件=${swEventsAfter-swEventsBefore}，实验后台计入=${swState.handled}，结束路线=${swState.route}。仅测试夹具，不能推断全部网站。`);
+      console.log(`隔离 Edge 页面 service worker 对照：直连试验期间三次请求由本机页面 worker 合成响应、服务器未收到；页面监听器事件=${swEventsAfter-swEventsBefore}，实验后台新增计入=${swState.handled-3}，结束路线=${swState.route}。仅测试夹具，不能推断全部网站。`);
       // Hold one request at the proxy while three independent requests trigger
       // an automatic switch to direct. The old completion must be discarded.
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
