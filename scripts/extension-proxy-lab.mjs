@@ -256,8 +256,22 @@ try {
         const result = await cdp.send("Runtime.evaluate", { expression: `chrome.permissions.request(${JSON.stringify(permissions)})`, userGesture: true, awaitPromise: true, returnByValue: true }, sessionId);
         if (result.exceptionDetails || result.result?.value !== true || !await hasPermission()) throw new Error("隔离测试的可选观察权限未授予");
       }
+      async function reloadLabPage() {
+        await cdp.send("Page.reload", {}, sessionId);
+        const deadline = Date.now() + 10000;
+        let ready = false;
+        do {
+          try {
+            const state = await cdp.send("Runtime.evaluate", { expression:"!!globalThis.labCore && !!chrome?.webRequest?.onCompleted", returnByValue:true }, sessionId);
+            ready = state.result?.value === true;
+          } catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+          if (!ready) await new Promise((done) => setTimeout(done, 150));
+        } while (!ready && Date.now() < deadline);
+        if (!ready) throw new Error("可选权限后实验页面未重载");
+      }
       if (await hasPermission()) throw new Error("可选观察权限不应默认授予");
       await grant();
+      await reloadLabPage();
       const setupPermission = await cdp.send("Runtime.evaluate", { expression: `(() => {
         globalThis.permissionEvents = [];
         globalThis.permissionListener = d => { if (new URL(d.url).pathname === '/lab-permission') permissionEvents.push(d.statusCode); };
@@ -299,14 +313,15 @@ try {
       await new Promise((done) => setTimeout(done, 500));
       if (await count() !== 1) throw new Error("撤销权限后仍收到测试事件");
       await grant();
-      const restoreListener = await cdp.send("Runtime.evaluate", { expression:`(() => { chrome.webRequest.onCompleted.addListener(permissionListener, {urls:['http://route.alaxee.test/*']}); return true; })()`,returnByValue:true }, sessionId);
+      await reloadLabPage();
+      const restoreListener = await cdp.send("Runtime.evaluate", { expression:`(() => { globalThis.permissionEvents = []; globalThis.permissionListener = d => { if (new URL(d.url).pathname === '/lab-permission') permissionEvents.push(d.statusCode); }; chrome.webRequest.onCompleted.addListener(permissionListener, {urls:['http://route.alaxee.test/*']}); return true; })()`,returnByValue:true }, sessionId);
       if (restoreListener.exceptionDetails || restoreListener.result?.value !== true) throw new Error("重新授权后监听器未就绪");
       await visit();
       const regrantLimit = Date.now() + 5000;
-      while (await count() < 2 && Date.now() < regrantLimit) await new Promise((done) => setTimeout(done, 100));
+      while (await count() < 1 && Date.now() < regrantLimit) await new Promise((done) => setTimeout(done, 100));
       const finalCount = await count();
-      if (finalCount !== 2) throw new Error(`重新授权后测试事件数不符：${finalCount}`);
-      console.log("隔离 Edge：可选 webRequest 权限默认未授予，授予后可观察，撤销后不再收到事件，重新授予后恢复；虚构域名 host 权限为实验必需权限，未测试授予提示。");
+      if (finalCount !== 1) throw new Error(`重新授权后测试事件数不符：${finalCount}`);
+      console.log("隔离 Edge：可选 webRequest 权限默认未授予，授予后可观察，撤销后不再收到事件，重新授予并重载实验页面后恢复；虚构域名 host 权限为实验必需权限，未测试授予提示。");
     }
     const setup = await cdp.send("Runtime.evaluate", {
       expression: `(() => {
