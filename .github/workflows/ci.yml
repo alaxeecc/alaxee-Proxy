@@ -224,3 +224,29 @@ jobs:
             echo "::error title=Edge host UI required API contrast::$details"
           fi
           exit "$status"
+
+      # Order control: first request the synthetic optional host via browser UI,
+      # then grant the optional observation API. Uses a separate profile.
+      - name: Compare host-first optional permission order
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_HOST_UI: "1"
+          ALAXEE_LAB_HOST_FIRST: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-host-first.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-host-first.log"
+          details=$(tail -15 "$RUNNER_TEMP/edge-host-first.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge host-first permission contrast::$details"
+          else
+            echo "::error title=Edge host-first permission contrast::$details"
+          fi
+          exit "$status"
