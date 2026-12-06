@@ -466,7 +466,7 @@ jobs:
           status=$?
           cat "$RUNNER_TEMP/edge-inprivate.log"
           # Keep the final failure/result visible within the annotation size cap.
-          details=$(tail -20 "$RUNNER_TEMP/edge-inprivate.log")
+          details=$(tail -6 "$RUNNER_TEMP/edge-inprivate.log")
           details=${details//'%'/'%25'}
           details=${details//$'\r'/'%0D'}
           details=${details//$'\n'/'%0A'}
