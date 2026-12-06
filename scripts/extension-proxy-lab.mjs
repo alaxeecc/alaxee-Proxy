@@ -134,6 +134,12 @@ async function startFixture(label) {
     } else if (hostname === 'route.alaxee.test' && url.pathname === '/lab-resource-page') {
       res.writeHead(200, {'Content-Type':'text/html', 'Cache-Control':'no-store'});
       res.end('<!doctype html><title>Fixture</title><body>FIXTURE_PAGE</body>');
+    } else if (hostname === 'other.alaxee.test' && url.pathname === '/lab-resource.gif') {
+      // Distinct image dimensions identify which local server responded.
+      const body = `<svg xmlns="http://www.w3.org/2000/svg" width="${label === 'DIRECT_FIXTURE' ? 2 : 1}" height="1"></svg>`;
+      setTimeout(() => {
+        if (!res.destroyed) { res.writeHead(200, {'Content-Type':'image/svg+xml', 'Content-Length':String(Buffer.byteLength(body)), 'Cache-Control':'no-store'}); res.end(body); }
+      }, label === 'DIRECT_FIXTURE' ? 30 : 280);
     } else if (hostname === 'other.alaxee.test' && url.pathname === '/lab-resource.js') {
       const body = `globalThis.fixtureScriptRoute = ${JSON.stringify(label)};`;
       setTimeout(() => {
@@ -1198,8 +1204,30 @@ try {
         if (state.handled !== i+1 || state.route !== resourceSequence[i][1]) throw new Error(`跨域脚本资源未按类型及域名学习：步骤=${i+1}，计数=${state.handled}，路线=${state.route}`);
         if ((await autoMessage({type:'LAB_ALTERNATING_STATE',host:firstHost})).route !== 'proxy') throw new Error('跨域脚本选择错误影响页面域名');
       }
-      await cdp.send('Target.closeTarget',{targetId:resourcePage.targetId});
       console.log('隔离 Edge 脚本资源对照：测试页面通过真实 script 元素请求另一虚构域名，临时后台按资源域名及 script 类型独立比较后选择人为更快的路线，页面域名未继承该决策。');
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:multiSettings});
+      for (let i=0;i<resourceSequence.length;i++) {
+        const resourceUrl = `http://${otherHost}:${originPort}/lab-resource.gif?sample=${i}`;
+        const load = await cdp.send('Runtime.evaluate',{expression:`new Promise(resolve => {
+          const image = document.createElement('img');
+          image.onload = () => { const width = image.naturalWidth; image.remove(); resolve(width); };
+          image.onerror = () => { image.remove(); resolve(0); };
+          image.src = ${JSON.stringify(resourceUrl)}; document.body.append(image);
+        })`,awaitPromise:true,returnByValue:true},resourceSession);
+        const expectedWidth = resourceSequence[i][0] === 'DIRECT_FIXTURE' ? 2 : 1;
+        if (load.exceptionDetails || load.result?.value !== expectedWidth) throw new Error(`跨域图片结果不符：步骤=${i+1}，宽度=${load.result?.value}`);
+        const end = Date.now() + 5000;
+        let state;
+        do {
+          state = await autoMessage({type:'LAB_ALTERNATING_STATE',host:otherHost});
+          if (state.handled === i+1) break;
+          await new Promise(done => setTimeout(done,50));
+        } while (Date.now() < end);
+        if (state.handled !== i+1 || state.route !== resourceSequence[i][1]) throw new Error(`跨域图片未按类型及域名学习：步骤=${i+1}，计数=${state.handled}，路线=${state.route}`);
+        if ((await autoMessage({type:'LAB_ALTERNATING_STATE',host:firstHost})).route !== 'proxy') throw new Error('跨域图片选择错误影响页面域名');
+      }
+      await cdp.send('Target.closeTarget',{targetId:resourcePage.targetId});
+      console.log('隔离 Edge 图片资源对照：测试页面通过真实 img 元素加载另一虚构域名，临时后台按资源域名及 image 类型独立学习，页面域名保持代理。');
       // Hold one request at the proxy while three independent requests trigger
       // an automatic switch to direct. The old completion must be discarded.
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
