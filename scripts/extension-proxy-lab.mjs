@@ -270,19 +270,18 @@ try {
       const config = buildChromeProxyConfig(settings);
       const set = await cdp.send("Runtime.evaluate", { expression: `(async () => { await chrome.proxy.settings.set({value:${JSON.stringify(config)},scope:'regular'}); return true; })()`, awaitPromise: true, returnByValue: true }, sessionId);
       if (set.exceptionDetails || set.result?.value !== true) throw new Error("权限实验代理设置失败");
-      const { targetId } = await cdp.send("Target.createTarget", { url:`http://route.alaxee.test:${originPort}/lab-post-page` });
-      const { sessionId: targetSession } = await cdp.send("Target.attachToTarget", { targetId, flatten:true });
-      let ready = false;
-      const until = Date.now() + 20000;
-      do {
-        try { const page = await cdp.send("Runtime.evaluate", {expression:"document.readyState === 'complete' && document.body?.innerText === 'DIRECT_FIXTURE'",returnByValue:true}, targetSession); ready = page.result?.value === true; }
-        catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
-        if (!ready) await new Promise((done) => setTimeout(done, 150));
-      } while (!ready && Date.now() < until);
-      if (!ready) throw new Error("权限实验页面未就绪");
       async function visit() {
-        const result = await cdp.send("Runtime.evaluate", { expression:`(async () => (await fetch('/lab-permission', {cache:'no-store'})).text())()`, awaitPromise:true, returnByValue:true }, targetSession);
-        if (result.exceptionDetails || result.result?.value !== "DIRECT_FIXTURE") throw new Error("权限实验请求失败");
+        const { targetId } = await cdp.send("Target.createTarget", { url:`http://route.alaxee.test:${originPort}/lab-permission` });
+        const { sessionId: pageSession } = await cdp.send("Target.attachToTarget", {targetId, flatten:true});
+        let ready = false;
+        const until = Date.now() + 20000;
+        do {
+          try { const page = await cdp.send("Runtime.evaluate", {expression:"document.readyState === 'complete' && document.body?.innerText === 'DIRECT_FIXTURE'",returnByValue:true}, pageSession); ready = page.result?.value === true; }
+          catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+          if (!ready) await new Promise((done) => setTimeout(done, 150));
+        } while (!ready && Date.now() < until);
+        if (!ready) throw new Error("权限实验页面未就绪");
+        await cdp.send("Target.closeTarget", { targetId });
       }
       async function count() {
         const result = await cdp.send("Runtime.evaluate", {expression:"permissionEvents.length",returnByValue:true}, sessionId);
@@ -307,7 +306,6 @@ try {
       while (await count() < 2 && Date.now() < regrantLimit) await new Promise((done) => setTimeout(done, 100));
       const finalCount = await count();
       if (finalCount !== 2) throw new Error(`重新授权后测试事件数不符：${finalCount}`);
-      await cdp.send("Target.closeTarget", { targetId });
       console.log("隔离 Edge：可选 webRequest 权限默认未授予，授予后可观察，撤销后不再收到事件，重新授予后恢复；虚构域名 host 权限为实验必需权限，未测试授予提示。");
     }
     const setup = await cdp.send("Runtime.evaluate", {
