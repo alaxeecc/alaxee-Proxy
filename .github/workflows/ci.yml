@@ -90,7 +90,7 @@ jobs:
           dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-observation.log" 2>&1
           status=$?
           cat "$RUNNER_TEMP/edge-observation.log"
-          details=$(tail -20 "$RUNNER_TEMP/edge-observation.log")
+          details=$(tail -40 "$RUNNER_TEMP/edge-observation.log")
           details=${details//'%'/'%25'}
           details=${details//$'\r'/'%0D'}
           details=${details//$'\n'/'%0A'}
