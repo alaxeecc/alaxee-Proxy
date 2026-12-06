@@ -2723,17 +2723,33 @@ try {
         if (!page) throw new Error('重启后扩展测试页面不存在');
         pageTargetForLifecycle=page.targetId;
       }
+      await findFixturePage();
+      const normalBefore=await lifecycleVisit('normal-before',false);
+      const privateBefore=await lifecycleVisit('private-before',true);
+      if (normalBefore!=='DIRECT_FIXTURE' || privateBefore!=='PROXY_FIXTURE') throw new Error(`生命周期重启前控制不符：${normalBefore}/${privateBefore}`);
       if (await restartFixtureBrowser()!==true) throw new Error('重启后隐私授权未保留');
       await findFixturePage();
       const restartedState=await cdp.send('Runtime.evaluate',{expression:`(async()=>{
         const state=await chrome.proxy.settings.get({incognito:true});
-        return {owned:labCore.isOwnedProxyConfig(state,${JSON.stringify(proxyConfig)}),specific:state.incognitoSpecific};
+        const regular=await chrome.proxy.settings.get({incognito:false});
+        return {owned:labCore.isOwnedProxyConfig(state,${JSON.stringify(proxyConfig)}),specific:state.incognitoSpecific,
+          privateLevel:state.levelOfControl,privateMode:state.value?.mode,regularLevel:regular.levelOfControl,regularMode:regular.value?.mode};
       })()`,awaitPromise:true,returnByValue:true},sessionId);
       const normalRestart=await lifecycleVisit('normal-restart',false);
       const privateRestart=await lifecycleVisit('private-restart',true);
       if (restartedState.exceptionDetails || typeof restartedState.result?.value?.owned!=='boolean' ||
           typeof restartedState.result?.value?.specific!=='boolean') throw new Error('隐私独立配置重启后状态不可读');
-      console.log(`隔离 Edge 隐私配置重启对照：扩展控制的独立代理=${restartedState.result.value.owned}，独立标志=${restartedState.result.value.specific}；普通=${normalRestart}、隐私=${privateRestart}。`);
+      console.log(`隔离 Edge 隐私配置重启对照：重启前普通=${normalBefore}、隐私=${privateBefore}；重启后状态=${JSON.stringify(restartedState.result.value)}，普通=${normalRestart}、隐私=${privateRestart}。`);
+      // Reinstall the override and verify it is effective immediately before
+      // simulating authorization removal; otherwise revocation would only test
+      // a configuration already lost during the preceding restart.
+      const rearmed=await cdp.send('Runtime.evaluate',{expression:`(async()=>{
+        await chrome.proxy.settings.set({value:${JSON.stringify(proxyConfig)},scope:'incognito_persistent'});
+        const state=await chrome.proxy.settings.get({incognito:true});
+        return {owned:labCore.isOwnedProxyConfig(state,${JSON.stringify(proxyConfig)}),specific:state.incognitoSpecific};
+      })()`,awaitPromise:true,returnByValue:true},sessionId);
+      if (rearmed.exceptionDetails || rearmed.result?.value?.owned!==true || rearmed.result?.value?.specific!==true ||
+          await lifecycleVisit('private-before-revoke',true)!=='PROXY_FIXTURE') throw new Error('撤权对照前独立代理未生效');
       await restartFixtureBrowser(false);
       await findFixturePage();
       const normalRevoked=await lifecycleVisit('normal-revoked',false);
