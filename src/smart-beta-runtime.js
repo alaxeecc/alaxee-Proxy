@@ -81,7 +81,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       if (token!==generation) return {status:'cancelled'};
       if (started.status!=='started') {status='recovery-required';return {status:started.status};}
       policy=freshPolicy;context=freshContext;settings=value;expected=normal;
-      observer=createSmartBetaObserver({policy,getContext:()=>context,isRegularTab,now,onChange:()=>{if(token===generation)observations++;return applyPlan(token);}});
+      observer=createSmartBetaObserver({policy,getContext:()=>context,isRegularTab,now,onChange:({sampleAccepted})=>{if(token===generation && sampleAccepted)observations++;return applyPlan(token);}});
       status='active';
       await applyPlan(token);
       if(token!==generation || status!=='active') return {status:'failed'};

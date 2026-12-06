@@ -24,7 +24,7 @@ async function connect(child){
   const pending=new Map();let n=0;ws.addEventListener('message',event=>{const value=JSON.parse(String(event.data));const entry=pending.get(value.id);if(!entry)return;pending.delete(value.id);if(value.error)entry.reject(new Error(value.error.message));else entry.resolve(value.result);});
   return {async send(method,params={},sessionId){const id=++n;const promise=new Promise((resolve,reject)=>pending.set(id,{resolve,reject}));ws.send(JSON.stringify({id,method,params,...(sessionId?{sessionId}:{})}));try{return await timeout(promise,10000,`${method} 超时`);}finally{pending.delete(id);}},close(){ws.close();}};
 }
-async function server(label){const srv=http.createServer((req,res)=>{const body=label;setTimeout(()=>{if(!res.destroyed){res.writeHead(200,{'Content-Type':'text/plain','Content-Length':String(body.length),'Cache-Control':'no-store'});res.end(body);}},label==='PROXY_FIXTURE'?200:30);});await new Promise((resolve,reject)=>{srv.once('error',reject);srv.listen(0,'127.0.0.1',resolve);});return srv;}
+async function server(label){const srv=http.createServer((req,res)=>{const body=label;setTimeout(()=>{if(!res.destroyed){res.writeHead(label==='DIRECT_FIXTURE' && req.url.startsWith('/failure')?503:200,{'Content-Type':'text/plain','Content-Length':String(body.length),'Cache-Control':'no-store'});res.end(body);}},label==='PROXY_FIXTURE'?200:30);});await new Promise((resolve,reject)=>{srv.once('error',reject);srv.listen(0,'127.0.0.1',resolve);});return srv;}
 let dir,child,cdp;const servers=[];
 try {
   dir=await mkdtemp(join(tmpdir(),'alaxee-product-beta-'));const extension=join(dir,'extension'),profile=join(dir,'profile');
@@ -40,7 +40,7 @@ try {
   const settings={mode:'proxy',scheme:'http',host:'127.0.0.1',port:String(proxy.address().port),localBypass:true,whitelist:[],blacklist:[]};
   const config=buildChromeProxyConfig(settings);
   const args=['--disable-gpu','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--disable-sync',
-    '--host-resolver-rules=MAP route.alaxee.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',`--user-data-dir=${profile}`,
+    '--host-resolver-rules=MAP route.alaxee.test 127.0.0.1, MAP failure.alaxee.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',`--user-data-dir=${profile}`,
     `--disable-extensions-except=${extension}`,`--load-extension=${extension}`,'--remote-debugging-port=0','--remote-allow-origins=*','about:blank'];
   if(process.env.SMART_LAB_NO_SANDBOX==='1')args.push('--no-sandbox');
   const env={PATH:process.env.PATH??'/usr/bin:/bin',HOME:dir,LANG:'C',DISPLAY:process.env.DISPLAY,
@@ -79,6 +79,23 @@ try {
     const fourth=await evaluate(target.session,"fetch('/sample?n=4',{cache:'no-store'}).then(r=>r.text())");
     if(outputs.some(x=>x!=='PROXY_FIXTURE') || !['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(fourth))throw new Error('本机样本路线未确认');
     return {outputs,fourth,direct};}finally{await cdp.send('Target.closeTarget',{targetId:target.target}).catch(()=>{});}}
+  async function httpFailureTrial(fixture){
+    const target=await page(`http://failure.alaxee.test:${origin.address().port}/sample`);
+    try{
+      await until(()=>evaluate(target.session,"document.readyState==='complete' && location.hostname==='failure.alaxee.test'"),'失败对照页面');
+      for(let i=0;i<3;i++){
+        const body=await evaluate(target.session,`fetch('/sample?n=${i}',{cache:'no-store'}).then(r=>r.text())`);
+        if(body!=='PROXY_FIXTURE')throw new Error('失败对照代理样本错误');
+        await wait(350);
+      }
+      await until(()=>evaluate(fixture.session,"chrome.proxy.settings.get({incognito:false}).then(s=>s.value?.pacScript?.data?.includes('\\\"failure.alaxee.test\\\":')===true)"),'失败对照进入直连');
+      const response=await evaluate(target.session,"fetch('/failure',{cache:'no-store'}).then(async r=>({status:r.status,body:await r.text()}))");
+      if(response?.status!==503 || response.body!=='DIRECT_FIXTURE')throw new Error('直连 HTTP 错误对照未到达直连服务');
+      await until(()=>evaluate(fixture.session,"chrome.proxy.settings.get({incognito:false}).then(s=>s.value?.pacScript?.data?.includes('\\\"failure.alaxee.test\\\":')===false)"),'HTTP 错误后退出直连试验');
+      const next=await evaluate(target.session,"fetch('/sample?after=1',{cache:'no-store'}).then(r=>r.text())");
+      if(next!=='PROXY_FIXTURE')throw new Error('HTTP 错误后未回代理');
+    }finally{await cdp.send('Target.closeTarget',{targetId:target.target}).catch(()=>{});}
+  }
   async function stopPanel(panel,fixture){await evaluate(panel.session,"(()=>{document.querySelectorAll('.smart-beta-panel button')[1].click();return true})()",true);
     await until(()=>evaluate(fixture.session,`(async()=>{const s=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});const p=await chrome.proxy.settings.get({incognito:false});return s.status==='off' && p.levelOfControl==='controlled_by_this_extension' && p.value?.pacScript?.data===${JSON.stringify(config.pacScript.data)} && p.value.pacScript.mandatory===true;})()`),'停止恢复');}
   await launch();let fixture=await openFixture();await prepare(fixture);let panel=await openPanel();await rejectPermission(panel,fixture);await enable(panel,true);
@@ -88,7 +105,7 @@ try {
   if(await evaluate(fixture.session,"chrome.permissions.contains({permissions:['webRequest'],origins:['<all_urls>']})")!==true)throw new Error('重启后可选权限未保留');
   await prepare(fixture);panel=await openPanel();await enable(panel,false);const after=await samplePhase(fixture,panel,true);
   if(after.direct!==true || after.fourth!=='DIRECT_FIXTURE')throw new Error(`重启后实际可选权限未完成试验：${JSON.stringify(after)}`);
-  await stopPanel(panel,fixture);
-  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名样本进度与试验阶段，停止后普通代理已恢复。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
+  await httpFailureTrial(fixture);await stopPanel(panel,fixture);
+  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名样本进度与试验阶段；另一虚构域名直连收到 HTTP 503 后回代理，停止后普通代理已恢复。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
 } catch(error){console.error(`隔离 Edge 产品试用版可选权限对照未完成：${error.message}`);process.exitCode=1;}
 finally {cdp?.close();if(child?.pid && child.exitCode===null && child.signalCode===null){const exited=new Promise(resolve=>child.once('exit',resolve));child.kill('SIGTERM');await timeout(exited,3000,'停止超时').catch(()=>child.kill('SIGKILL'));}for(const s of servers){s.closeAllConnections();await new Promise(resolve=>s.close(resolve));}if(dir)await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200}).catch(()=>{});}

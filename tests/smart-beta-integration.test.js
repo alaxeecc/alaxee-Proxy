@@ -109,3 +109,20 @@ test('status reports aggregate phase without leaking host or URL and clears on s
   await f.integration.handle({type:'SMART_BETA_STOP'});
   assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).progress,undefined);
 });
+
+test('unusable HTTP response ends a direct trial without counting a sample or retrying',async()=>{
+  const f=setup({granted:true});await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true});
+  for(let n=0;n<3;n++){
+    const d={...event,requestId:`success${n}`};f.events.onBeforeRequest.emit(d);
+    f.events.onHeadersReceived.emit({...d,responseHeaders:[{name:'Content-Length',value:'1024'}]});
+    f.events.onCompleted.emit({...d,timeStamp:600,statusCode:200,fromCache:false});
+    for(let i=0;i<10;i++)await delay();
+  }
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).progress.trials,1);
+  const d={...event,requestId:'http-error'};f.events.onBeforeRequest.emit(d);
+  f.events.onCompleted.emit({...d,timeStamp:600,statusCode:503,fromCache:false});
+  for(let i=0;i<15;i++)await delay();
+  const status=await f.integration.handle({type:'SMART_BETA_STATUS'});
+  assert.equal(status.observations,3);assert.equal(status.progress.trials,0);assert.equal(status.progress.cooldowns,1);
+  assert.equal(new Function(`${f.proxy.pacScript.data}\nreturn FindProxyForURL`)()(event.url,'route.example'),'PROXY 127.0.0.1:7890');
+});
