@@ -91,6 +91,7 @@ let inFlightResponse, inFlightDirect = 0, inFlightProxy = 0;
 let inFlightFailureResponse, inFlightFailureDirect = 0, inFlightFailureProxy = 0;
 let unpermittedAssetHits = 0;
 let alternatingDirect = 0, alternatingProxy = 0, alternatingFailureDirect = 0, alternatingFailureProxy = 0;
+let alternatingHeldResponse, alternatingHeldProxy = 0, alternatingHeldDirect = 0;
 const aliasHosts = {};
 const pixel = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
 async function startFixture(label) {
@@ -115,6 +116,10 @@ async function startFixture(label) {
       if (label === "PROXY_FIXTURE") proxiedAssetCount++; else directAssetCount++;
       res.writeHead(200, { "Content-Type": "image/gif", "Cache-Control": "no-store" });
       res.end(pixel);
+    } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-alternating" && url.searchParams.get("hold") === "1") {
+      if (label === "PROXY_FIXTURE") alternatingHeldProxy++; else alternatingHeldDirect++;
+      alternatingHeldResponse = res;
+      res.setTimeout(10000, () => res.destroy());
     } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-alternating") {
       if (label === "DIRECT_FIXTURE") alternatingDirect++; else alternatingProxy++;
       // Fixed artificial delay models two different controlled routes, not real
@@ -700,6 +705,42 @@ try {
       // later request. The current proxy request is not replayed.
       const proxyContinues = await autoRequest('/lab-alternating?scenario=proxy-faster','PROXY_FIXTURE',9);
       if (proxyContinues.route !== 'proxy') throw new Error("较慢直连路线没有进入冷却");
+      // Hold one request at the proxy while three independent requests trigger
+      // an automatic switch to direct. The old completion must be discarded.
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
+      const heldStart = await cdp.send("Runtime.evaluate", {expression:"globalThis.heldResult = fetch('/lab-alternating?hold=1',{cache:'no-store'}).then(r=>r.text()).catch(()=>'FAILED'); true",returnByValue:true}, autoSession);
+      if (heldStart.exceptionDetails) throw new Error("并发观察请求启动失败");
+      const heldUntil = Date.now() + 5000;
+      while (!alternatingHeldResponse && Date.now() < heldUntil) await new Promise(done => setTimeout(done,50));
+      if (!alternatingHeldResponse || alternatingHeldProxy !== 1 || alternatingHeldDirect !== 0) throw new Error("并发观察请求没有到达代理测试服务");
+      for (let i=1; i<=3; i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
+      const switched = await autoMessage({type:'LAB_ALTERNATING_STATE'});
+      if (switched.route !== 'direct') throw new Error("并发对照未切换到直连试验");
+      const beforeHeldCompletion = (await cdp.send("Runtime.evaluate", {expression:'alternatingEvents.length',returnByValue:true},sessionId)).result?.value;
+      alternatingHeldResponse.writeHead(200, {"Content-Type":"text/plain", "Content-Length":"13", "Cache-Control":"no-store"});
+      alternatingHeldResponse.end('PROXY_FIXTURE');
+      const heldResult = await cdp.send("Runtime.evaluate", {expression:'globalThis.heldResult',awaitPromise:true,returnByValue:true},autoSession);
+      if (heldResult.exceptionDetails || heldResult.result?.value !== 'PROXY_FIXTURE') throw new Error("并发观察旧请求未正常完成");
+      let observedHeld = false;
+      const completionUntil = Date.now() + 5000;
+      do {
+        const count = (await cdp.send("Runtime.evaluate", {expression:'alternatingEvents.length',returnByValue:true},sessionId)).result?.value;
+        if (count === beforeHeldCompletion + 1) { observedHeld = true; break; }
+        await new Promise(done => setTimeout(done,50));
+      } while (Date.now() < completionUntil);
+      if (!observedHeld) throw new Error("并发观察对照监听器未收到旧请求完成事件");
+      // Prove the worker itself received and discarded the terminal event;
+      // delivery to a separate listener alone is not enough.
+      let afterHeld;
+      const workerUntil = Date.now() + 5000;
+      do {
+        afterHeld = await autoMessage({type:'LAB_ALTERNATING_STATE'});
+        if (afterHeld.discarded > switched.discarded) break;
+        await new Promise(done => setTimeout(done,50));
+      } while (Date.now() < workerUntil);
+      if (afterHeld.discarded !== switched.discarded + 1 || afterHeld.handled !== 3 || afterHeld.route !== 'direct') throw new Error("切换后旧请求未被实验后台正确丢弃");
+      await autoRequest('/lab-alternating','DIRECT_FIXTURE',4);
+      console.log("隔离 Edge 并发对照：代理请求挂起时，其他请求促使临时后台切换直连；旧代理请求完成事件可见但未计入，独立后续请求走直连。仅合成 HTTP，不证明全部竞态安全。");
       await autoMessage({type:'LAB_ALTERNATING_STOP'});
       await cdp.send("Target.closeTarget", {targetId:autoTarget});
       console.log("隔离 Edge 临时扩展后台自动交替：后台自行读取合成事件、安排试用并切换 PAC；选择人为更快的直连，失败后独立后续请求交给代理；反转延迟后保持代理。仅虚构域名，不代表生产可用。");

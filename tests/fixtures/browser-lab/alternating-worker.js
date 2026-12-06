@@ -9,7 +9,7 @@ import { exactProxyConfigEquals } from './src/smart-proxy-identity.js';
 
 const host = 'route.alaxee.test';
 const context = {simulationOnly:true, enabled:true, consent:true, directTrialConsent:true, epoch:'fixture-worker'};
-let lab, settings, expected, revision = 0, handled = 0, failure = null, queue = Promise.resolve();
+let lab, settings, expected, revision = 0, handled = 0, discarded = 0, failure = null, queue = Promise.resolve();
 let applying = false;
 const starts = new Map();
 const filter = {urls:['http://route.alaxee.test/*']};
@@ -57,7 +57,7 @@ function finish(d, result) {
   if (!relevant(d)) return;
   const start = starts.get(d.requestId);
   starts.delete(d.requestId);
-  if (!start) return;
+  if (!start) { if (lab) discarded++; return; }
   enqueue(async () => {
     if (!lab || start.revision !== revision) return;
     const current = await chrome.proxy.settings.get({incognito:false});
@@ -78,11 +78,11 @@ chrome.runtime.onMessage.addListener((message,sender,respond) => {
   enqueue(async () => {
     if (message.type === 'LAB_ALTERNATING_INIT') {
       settings = message.settings; lab = createAlternatingLab({trialIntervalMs:1}); expected = null;
-      revision = 0; handled = 0; failure = null; starts.clear(); await apply();
+      revision = 0; handled = 0; discarded = 0; failure = null; starts.clear(); await apply();
     } else if (message.type === 'LAB_ALTERNATING_STOP') {
       lab = null; expected = null; starts.clear();
     }
   });
-  queue.then(() => respond({ok:!failure, failure, handled, route:lab ? lab.route(host,context,Date.now()) : null}));
+  queue.then(() => respond({ok:!failure, failure, handled, discarded, route:lab ? lab.route(host,context,Date.now()) : null}));
   return true;
 });
