@@ -11,6 +11,7 @@
  */
 import { spawn } from "node:child_process";
 import http from "node:http";
+import https from "node:https";
 import { createHash, generateKeyPairSync, X509Certificate } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -135,7 +136,7 @@ try {
   manifest.key = key.toString("base64");
   if (observe) {
     manifest.permissions = [...manifest.permissions, "webRequest"];
-    manifest.host_permissions = ["http://route.alaxee.test/*", "http://page.alaxee.test/*", "http://asset.alaxee.test/*", "http://redirect.alaxee.test/*", ...(httpsPort ? ["https://secure.alaxee.test/*"] : [])];
+    manifest.host_permissions = ["http://route.alaxee.test/*", "http://page.alaxee.test/*", "http://asset.alaxee.test/*", "http://redirect.alaxee.test/*", "https://secure.alaxee.test/*"];
   }
   await writeFile(manifestPath, JSON.stringify(manifest));
   // A temporary extension page uses a static module import; MV3 extension
@@ -148,7 +149,7 @@ try {
       "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
     `--user-data-dir=${profile}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
     "--remote-debugging-port=0", "--remote-allow-origins=*", "about:blank"];
-  if (httpsPort) {
+  if (observe) {
     // The fixture certificate is public and deliberately untrusted outside this
     // disposable browser. No product or system TLS settings are modified.
     const cert = await readFile(new URL("../tests/fixtures/smart-routing/lab-cert.pem", import.meta.url));
@@ -318,6 +319,53 @@ try {
       await cdp.send("Target.closeTarget", { targetId: fallbackTarget });
       if (ordinary !== "DIRECT_FIXTURE" || directFallbackHits !== 1) throw new Error(`普通请求直连回退未完成：结果=${ordinary}，直连次数=${directFallbackHits}`);
       console.log("隔离 Edge：端点拒绝连接时，强制代理规则不回退直连；普通代理请求按用户选项回退直连。");
+      // Repeat with HTTPS. Test-only SPKI exception trusts solely the fixture
+      // key in this disposable browser; no product TLS settings are changed.
+      const cert = await readFile(new URL("../tests/fixtures/smart-routing/lab-cert.pem", import.meta.url));
+      const key = await readFile(new URL("../tests/fixtures/smart-routing/lab-key.pem", import.meta.url));
+      let secureHits = 0;
+      const secureServer = https.createServer({ key, cert }, (req, res) => {
+        if (req.url !== "/lab-secure-fallback") { res.writeHead(404); res.end(); return; }
+        secureHits++;
+        res.writeHead(200, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
+        res.end("SECURE_DIRECT_FIXTURE");
+      });
+      servers.push(secureServer);
+      const securePort = await new Promise((resolvePort, reject) => {
+        secureServer.once("error", reject);
+        secureServer.listen(0, "127.0.0.1", () => resolvePort(secureServer.address().port));
+      });
+      const secureListener = await cdp.send("Runtime.evaluate", { expression: `(() => {
+        globalThis.secureFallbackEvents = [];
+        const filter = {urls:['https://secure.alaxee.test/*']};
+        chrome.webRequest.onCompleted.addListener(d => { if (d.type === 'main_frame') secureFallbackEvents.push({kind:'complete',url:d.url}); }, filter);
+        chrome.webRequest.onErrorOccurred.addListener(d => { if (d.type === 'main_frame') secureFallbackEvents.push({kind:'error',url:d.url}); }, filter);
+        return true;
+      })()`, returnByValue: true }, sessionId);
+      if (secureListener.exceptionDetails || secureListener.result?.value !== true) throw new Error("HTTPS 回退观察器未就绪");
+      async function secureVisit(forced) {
+        const config = buildChromeProxyConfig({ ...routeSettings, port: String(closedPort), failoverDirect: true,
+          blacklist: forced ? [{ host: "secure.alaxee.test", includeSubdomains: false }] : [] });
+        const set = await cdp.send("Runtime.evaluate", { expression: `(async () => { await chrome.proxy.settings.set({value:${JSON.stringify(config)},scope:'regular'}); return true; })()`, awaitPromise: true, returnByValue: true }, sessionId);
+        if (set.exceptionDetails || set.result?.value !== true) throw new Error("HTTPS 回退测试 PAC 设置失败");
+        const url = `https://secure.alaxee.test:${securePort}/lab-secure-fallback?case=${forced ? "forced" : "ordinary"}`;
+        const { targetId } = await cdp.send("Target.createTarget", { url });
+        let terminal;
+        const end = Date.now() + 20000;
+        do {
+          const result = await cdp.send("Runtime.evaluate", { expression: "globalThis.secureFallbackEvents", returnByValue: true }, sessionId);
+          terminal = result.result?.value?.find((event) => event.url === url);
+          if (!terminal) await new Promise((done) => setTimeout(done, 150));
+        } while (!terminal && Date.now() < end);
+        await cdp.send("Target.closeTarget", { targetId });
+        if (!terminal) throw new Error("HTTPS 回退测试无终态事件");
+        return terminal.kind;
+      }
+      const forcedSecure = await secureVisit(true);
+      if (forcedSecure !== "error" || secureHits !== 0) throw new Error(`HTTPS 强制代理不应直连：终态=${forcedSecure}，直连次数=${secureHits}`);
+      const ordinarySecure = await secureVisit(false);
+      if (ordinarySecure !== "complete" || secureHits !== 1) throw new Error(`HTTPS 普通请求未回退直连：终态=${ordinarySecure}，直连次数=${secureHits}`);
+      console.log("隔离 Edge HTTPS：端点拒绝连接时，强制代理不回退直连，普通请求按用户选项回退；仅信任本机测试密钥。");
     }
     if (httpsPort) {
       const tlsSetup = await cdp.send("Runtime.evaluate", { expression: `(() => {
