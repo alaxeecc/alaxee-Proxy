@@ -526,7 +526,7 @@ try {
           // can send a key to its Xvfb browser UI while the dialog is open.
           await cdp.send("Target.activateTarget", {targetId});
           const requested = combinedGrantLab ? {...permissions,...hostPermission} : hostPermission;
-          const start = await cdp.send("Runtime.evaluate", {expression:`globalThis.fixtureHostDecision = chrome.permissions.request(${JSON.stringify(requested)}).catch(() => 'error'); true`,userGesture:true,returnByValue:true},sessionId);
+          const start = await cdp.send("Runtime.evaluate", {expression:`globalThis.fixtureHostDecision = chrome.permissions.request(${JSON.stringify(requested)}).catch(error => 'error: ' + String(error?.message || error)); true`,userGesture:true,returnByValue:true},sessionId);
           if (start.exceptionDetails || start.result?.value !== true) throw new Error("host 授权提示未发起");
           await new Promise(done => setTimeout(done,1000));
           const keys = expected ? ['Tab',key] : [key];
