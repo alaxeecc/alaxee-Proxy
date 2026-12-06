@@ -20,6 +20,7 @@ import {
   migrateStoredSettings,
   normalizeWhitelist,
   parseProxyAddress,
+  proxyStateForTab,
   readPacFingerprint,
   reconcileRuleLists,
   requiresProxyEndpoint,
@@ -47,6 +48,20 @@ function stateFor(settings) {
     value: buildChromeProxyConfig(settings)
   };
 }
+
+test("per-tab route state never falls back from private or unknown to regular", () => {
+  const regular=stateFor(BASE);
+  const privateState=stateFor({...BASE,mode:'direct'});
+  assert.equal(proxyStateForTab({incognito:false},regular,privateState),regular);
+  assert.equal(proxyStateForTab({incognito:true},regular,privateState),privateState);
+  assert.equal(proxyStateForTab({incognito:true},regular,null),null);
+  for (const tab of [null,{}, {incognito:undefined}, {incognito:'false'}]) {
+    assert.equal(proxyStateForTab(tab,regular,privateState),null);
+  }
+  assert.equal(resolveTabRoute('https://example.com/',proxyStateForTab({incognito:true},regular,privateState),BASE),'direct');
+  assert.equal(resolveTabRoute('https://example.com/',proxyStateForTab({incognito:true},regular,null),BASE),'unknown');
+  assert.equal(resolveTabRoute('https://example.com/',proxyStateForTab({incognito:false},regular,privateState),BASE),'proxy');
+});
 
 test("new installations prefer SOCKS5 while saved settings can still select HTTP", () => {
   assert.equal(DEFAULT_SETTINGS.scheme, "socks5");

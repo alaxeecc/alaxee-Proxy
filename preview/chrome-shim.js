@@ -194,9 +194,9 @@
       setTitle: callbackify(() => undefined)
     },
     tabs: {
-      query: callbackify(() => [{ id: 1, url: tabUrl, title: "Preview" }]),
-      get: callbackify((id) => ({ id, url: tabUrl })),
-      getCurrent: callbackify(() => ({ id: 1, url: tabUrl })),
+      query: callbackify(() => [{ id: 1, url: tabUrl, title: "Preview", incognito: false }]),
+      get: callbackify((id) => ({ id, url: tabUrl, incognito: false })),
+      getCurrent: callbackify(() => ({ id: 1, url: tabUrl, incognito: false })),
       create: callbackify(() => ({ id: 2 })),
       remove: callbackify(() => undefined),
       onActivated: { addListener() {} },

@@ -22,6 +22,7 @@ import {
   migrateStoredSettings,
   normalizeDomainEntriesStrict,
   normalizeFailoverEndpoints,
+  proxyStateForTab,
   reconcileRuleLists,
   requiresProxyEndpoint,
   validateEndpoint,
@@ -90,7 +91,9 @@ const ui = createUi();
 let settings = { ...DEFAULT_SETTINGS, whitelist: [], blacklist: [] };
 let currentHostname = null;
 let currentTabUrl = "";
-let proxyStateSnapshot = null;
+let currentTab = null;
+let regularProxyState = null;
+let currentPageProxyState = null;
 // null means the browser's proxy value is not one this extension wrote - another
 // extension, a policy, or a leftover config. The UI reports that as "unknown".
 let activeMode = null;
@@ -113,7 +116,7 @@ function renderCurrentPage() {
     currentTabUrl,
     currentHostname,
     settings,
-    proxyState: proxyStateSnapshot
+    proxyState: currentPageProxyState
   });
 }
 
@@ -255,12 +258,16 @@ async function getCurrentTab() {
 
 async function inspectCurrentPage() {
   try {
-    const tab = await getCurrentTab();
-    currentTabUrl = tab?.url ?? "";
+    currentTab = await getCurrentTab();
+    currentTabUrl = currentTab?.url ?? "";
     currentHostname = getPageHostname(currentTabUrl);
+    // Until the matching profile is read, do not reuse the old page's route.
+    currentPageProxyState = proxyStateForTab(currentTab, regularProxyState, null);
   } catch {
+    currentTab = null;
     currentTabUrl = "";
     currentHostname = null;
+    currentPageProxyState = null;
   }
   renderCurrentPage();
 }
@@ -280,7 +287,10 @@ function switchRuleType(type) {
 async function readProxyState() {
   try {
     const result = await chromeCall(chrome.proxy.settings, "get", { incognito: false });
-    proxyStateSnapshot = result;
+    regularProxyState = result;
+    const privateState = currentTab?.incognito === true
+      ? await chromeCall(chrome.proxy.settings, "get", { incognito: true }).catch(() => null) : null;
+    currentPageProxyState = proxyStateForTab(currentTab, regularProxyState, privateState);
     const level = result?.levelOfControl ?? "unknown";
     const current = result?.value ?? {};
     const label = describeProxyMode(current, settings);
@@ -294,6 +304,11 @@ async function readProxyState() {
     }
     return { level, current };
   } catch (error) {
+    regularProxyState = null;
+    currentPageProxyState = null;
+    activeMode = null;
+    renderModes();
+    renderCurrentPage();
     renderProxyStateError(ui);
     sendNotice(`读取浏览器代理状态失败：${error.message}`, "error");
     return null;

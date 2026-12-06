@@ -772,6 +772,16 @@ export function resolveTabRoute(url, proxyState, savedSettings) {
   return createTabRouteResolver(proxyState, savedSettings)(url);
 }
 
+/** Select the browser proxy state belonging to this tab's profile.
+ * An absent privacy flag or failed private read must not fall back to the
+ * regular profile: doing so could show a misleading proxy icon in InPrivate.
+ */
+export function proxyStateForTab(tab, regularState, privateState) {
+  if (tab?.incognito === false) return regularState ?? null;
+  if (tab?.incognito === true) return privateState ?? null;
+  return null;
+}
+
 /**
  * Refines a route into the toolbar state that best explains *why* the page is proxied.
  *
