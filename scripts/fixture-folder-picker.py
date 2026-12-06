@@ -4,10 +4,8 @@
 Only runs with the explicit lab flag and a temporary fixture directory. Never
 interacts with or references a real browser profile or a user-selected path.
 """
-import base64
 import ctypes
 import ctypes.util
-import zlib
 import os
 import re
 import sys
@@ -35,14 +33,11 @@ x11.XQueryTree.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctype
 x11.XFetchName.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_void_p)]
 x11.XFree.argtypes = [ctypes.c_void_p]
 x11.XGetInputFocus.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int)]
-x11.XDefaultScreen.argtypes = [ctypes.c_void_p]
-x11.XDisplayWidth.argtypes = [ctypes.c_void_p, ctypes.c_int]
-x11.XDisplayHeight.argtypes = [ctypes.c_void_p, ctypes.c_int]
-x11.XGetImage.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong, ctypes.c_int]
-x11.XGetImage.restype = ctypes.c_void_p
-x11.XGetPixel.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
-x11.XGetPixel.restype = ctypes.c_ulong
-x11.XDestroyImage.argtypes = [ctypes.c_void_p]
+x11.XGetGeometry.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint)]
+x11.XTranslateCoordinates.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_ulong)]
+xtst.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
+xtst.XTestFakeButtonEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+
 display = x11.XOpenDisplay(None)
 if not display:
     raise SystemExit('隔离显示不可用')
@@ -87,34 +82,27 @@ try:
         press({'/': 'slash', '-': 'minus'}.get(char, char.lower()))
         if shifted:
             key('Shift_L', False)
-    # Capture only this disposable Xvfb display as a small one-bit diagnostic.
-    # The image contains no real desktop, profile, or user data.
-    screen = x11.XDefaultScreen(display)
-    width, height = x11.XDisplayWidth(display, screen), x11.XDisplayHeight(display, screen)
-    image = x11.XGetImage(display, x11.XDefaultRootWindow(display), 0, 0, width, height, 0xffffffff, 2)
-    if image:
-        try:
-            bits = bytearray((width * height + 7) // 8)
-            for y in range(height):
-                for x in range(width):
-                    color = x11.XGetPixel(image, x, y)
-                    if ((color >> 16 & 255) + (color >> 8 & 255) + (color & 255)) > 384:
-                        index = y * width + x
-                        bits[index // 8] |= 1 << (7 - index % 8)
-            encoded = base64.b64encode(zlib.compress(bits, 9)).decode()
-            print(f'::notice title=Fixture dimensions::{width}x{height}', flush=True)
-            for i in range(0, len(encoded), 3500):
-                print(f'::notice title=Fixture screenshot {i//3500:03d}::{encoded[i:i+3500]}', flush=True)
-        finally:
-            x11.XDestroyImage(image)
     press('Return')
     time.sleep(1)
-    # GTK folder chooser may navigate to the typed directory instead of
-    # accepting it on Enter. Try its conventional Select mnemonic as well.
-    key('Alt_L', True)
-    press('s')
-    key('Alt_L', False)
-    time.sleep(0.5)
-    press('Return')
+    # The temporary GTK chooser has a "Select folder" button near the
+    # lower-right. Xvfb has no window manager, so keyboard activation may not
+    # reach the button; click only the verified fixture dialog by its geometry.
+    chooser = next((int(w, 16) for w, title in windows if title == 'Select the extension directory.'), None)
+    if chooser is None:
+        raise SystemExit('未找到隔离文件夹对话框')
+    root_id = ctypes.c_ulong()
+    px, py = ctypes.c_int(), ctypes.c_int()
+    width, height, border, depth = ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint()
+    if not x11.XGetGeometry(display, chooser, ctypes.byref(root_id), ctypes.byref(px), ctypes.byref(py), ctypes.byref(width), ctypes.byref(height), ctypes.byref(border), ctypes.byref(depth)):
+        raise SystemExit('隔离对话框尺寸不可用')
+    sx, sy, child = ctypes.c_int(), ctypes.c_int(), ctypes.c_ulong()
+    if not x11.XTranslateCoordinates(display, chooser, root_id.value, 0, 0, ctypes.byref(sx), ctypes.byref(sy), ctypes.byref(child)):
+        raise SystemExit('隔离对话框坐标不可用')
+    if width.value < 200 or height.value < 100:
+        raise SystemExit('隔离对话框尺寸异常')
+    xtst.XTestFakeMotionEvent(display, -1, sx.value + width.value - 65, sy.value + height.value - 70, 0)
+    xtst.XTestFakeButtonEvent(display, 1, 1, 0)
+    xtst.XTestFakeButtonEvent(display, 1, 0, 0)
+    x11.XFlush(display)
 finally:
     x11.XCloseDisplay(display)
