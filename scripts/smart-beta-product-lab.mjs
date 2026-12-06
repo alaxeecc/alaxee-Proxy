@@ -138,7 +138,12 @@ try {
     phase='three-proxy-samples';for(let i=0;i<3;i++)await learnFetch(i);
     phase='first-direct';await inPac(true);await learnFetch(3);phase='after-first-direct';await inPac(false);
     for(let trial=1;trial<3;trial++){
-      phase=`interval-${trial}`;await wait(61000);await learnFetch(3+trial*2);phase=`trial-${trial}`;await inPac(true);await learnFetch(4+trial*2);
+      // The ordinary MV3 worker may be suspended during long idle periods,
+      // which deliberately resets this in-memory policy. Keep it awake with
+      // explicit status messages for this *separate* controlled learning test.
+      phase=`interval-${trial}`;
+      for(let i=0;i<6;i++){await wait(10000);await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'})");}
+      await wait(1000);await learnFetch(3+trial*2);phase=`trial-${trial}`;await inPac(true);await learnFetch(4+trial*2);
       if(trial<2){phase=`after-trial-${trial}`;await inPac(false);}
     }
     await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-progress')?.textContent.includes('1 个域名暂定直连')"),'暂定直连显示');
@@ -153,6 +158,6 @@ try {
   } catch(error){const state=await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'})").catch(()=>null);throw new Error(`${error.message}; phase=${phase}; routes=${JSON.stringify(learnRoutes)}; state=${JSON.stringify(state)}`);}
   finally {await cdp.send('Target.closeTarget',{targetId:learned.target}).catch(()=>{});}
   await stopPanel(panel,fixture);
-  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名进度；另一虚构域名直连收到 HTTP 503 后回代理；两个虚构 HTTPS 地址各 8 次对照，服务端确认直连 8 次、代理 8 次；第三个域名经真实间隔学习后，面板交错对照并由服务端确认各 4 次代理与直连，耗时报告=${learnedReport}；停止后普通代理已恢复。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
+  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名进度；另一虚构域名直连收到 HTTP 503 后回代理；两个虚构 HTTPS 地址各 8 次对照，服务端确认直连 8 次、代理 8 次；第三个域名经真实间隔学习（期间测试页显式保持后台运行）后，面板交错对照并由服务端确认各 4 次代理与直连，耗时报告=${learnedReport}；停止后普通代理已恢复。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
 } catch(error){console.error(`隔离 Edge 产品试用版可选权限对照未完成：${error.message}`);process.exitCode=1;}
 finally {cdp?.close();if(child?.pid && child.exitCode===null && child.signalCode===null){const exited=new Promise(resolve=>child.once('exit',resolve));child.kill('SIGTERM');await timeout(exited,3000,'停止超时').catch(()=>child.kill('SIGKILL'));}for(const s of servers){s.closeAllConnections();await new Promise(resolve=>s.close(resolve));}if(dir)await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200}).catch(()=>{});}
