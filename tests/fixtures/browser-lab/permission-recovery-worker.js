@@ -6,7 +6,7 @@ import { exactProxyConfigEquals } from './src/smart-proxy-identity.js';
 const intentKey = 'fixturePermissionRecoveryIntent';
 const resultKey = 'fixturePermissionRecoveryResult';
 chrome.permissions.onRemoved.addListener(removed => {
-  if (!removed.permissions?.includes('webRequest')) return;
+  if (!removed.permissions?.includes('webRequest') && !removed.origins?.includes('http://route.alaxee.test/*')) return;
   void (async () => {
     try {
       const intent = (await chrome.storage.session.get(intentKey))[intentKey];

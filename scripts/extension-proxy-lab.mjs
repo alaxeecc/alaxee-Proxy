@@ -79,6 +79,10 @@ const debuggerContextLab = process.env.ALAXEE_LAB_DEBUGGER_CONTEXT === "1";
 // Investigational variant: this currently fails closed on Edge when events are
 // not observed after the optional API grant. It is not part of standard CI.
 const optionalApi = observe && process.env.ALAXEE_LAB_OPTIONAL_API === "1";
+const hostTransitionLab = process.env.ALAXEE_LAB_OPTIONAL_HOST_TRANSITION === "1";
+if (hostTransitionLab && (!optionalApi || process.env.ALAXEE_LAB_RESTART_AFTER_GRANT !== "1")) {
+  console.error("可选 host 迁移实验必须启用可选 API 和隔离浏览器重启"); process.exit(2);
+}
 const httpsPort = process.env.ALAXEE_LAB_HTTPS_PORT;
 if (httpsPort && (!observe || !/^\d{1,5}$/.test(httpsPort) || Number(httpsPort) < 1 || Number(httpsPort) > 65535)) {
   console.error("隔离 HTTPS 测试端口无效"); process.exit(2);
@@ -407,6 +411,16 @@ try {
       // Test only the optional webRequest API permission. Synthetic host access
       // is still required in this disposable manifest; no host-grant UI is tested.
       const permissions = { permissions: ["webRequest"] };
+      const hostPermission = { origins: ['http://route.alaxee.test/*'] };
+      async function hasHostPermission() {
+        const state = await cdp.send("Runtime.evaluate", {expression:`chrome.permissions.contains(${JSON.stringify(hostPermission)})`,awaitPromise:true,returnByValue:true},sessionId);
+        if (state.exceptionDetails || typeof state.result?.value !== 'boolean') throw new Error("实验 host 权限状态无法读取");
+        return state.result.value;
+      }
+      async function grantHost() {
+        const state = await cdp.send("Runtime.evaluate", {expression:`chrome.permissions.request(${JSON.stringify(hostPermission)})`,userGesture:true,awaitPromise:true,returnByValue:true},sessionId);
+        if (state.exceptionDetails || state.result?.value !== true || !await hasHostPermission()) throw new Error("实验可选 host 权限未授予");
+      }
       async function hasPermission() {
         const result = await cdp.send("Runtime.evaluate", { expression: `chrome.permissions.contains(${JSON.stringify(permissions)})`, awaitPromise: true, returnByValue: true }, sessionId);
         if (result.exceptionDetails || typeof result.result?.value !== "boolean") throw new Error("可选权限状态无法读取");
@@ -425,6 +439,14 @@ try {
         cdp.close();
         child.kill("SIGTERM");
         await timeout(exited, 10000, "实验浏览器未退出");
+        if (hostTransitionLab) {
+          // The disposable first install required this synthetic host. Move it
+          // to optional before relaunch to investigate a previously granted host;
+          // this deliberately does NOT exercise a first-time permission prompt.
+          manifest.host_permissions = manifest.host_permissions.filter(origin => origin !== 'http://route.alaxee.test/*');
+          manifest.optional_host_permissions = ['http://route.alaxee.test/*'];
+          await writeFile(manifestPath, JSON.stringify(manifest));
+        }
         child = spawn(binary, args, browserOptions);
         cdp = await createCdp(await devtoolsUrl(child));
         const newPage = await cdp.send("Target.createTarget", {url:`chrome-extension://${extensionId}/lab.html`});
@@ -437,6 +459,11 @@ try {
           if (!pageReady) await new Promise((done) => setTimeout(done, 150));
         } while (!pageReady && Date.now() < end);
         if (!pageReady || !await hasPermission()) throw new Error("实验浏览器重启后权限或页面未就绪");
+        if (hostTransitionLab) {
+          if (!await hasHostPermission()) await grantHost();
+          if (!await hasHostPermission()) throw new Error("合成 host 未获授权");
+          console.log("隔离 host 权限迁移：先在临时副本必需 host 中安装，再转为可选 host；不模拟首次授权提示。");
+        }
         console.log("权限实验仅重启了隔离浏览器并保留其临时配置。");
       }
       const setupPermission = await cdp.send("Runtime.evaluate", { expression: `(() => {
@@ -611,6 +638,36 @@ try {
         await grant();
         await setPermissionConfig(config);
         console.log("隔离 Edge 权限撤销恢复对照：停止临时后台后撤销可选 API，事件唤醒后台并在配置完全匹配时恢复代理；预先替换配置则报告冲突，不改写。仅本机测试，读取与写入仍非原子。");
+        if (hostTransitionLab) {
+          await armPermissionRecovery();
+          await stopPermissionWorker();
+          const removal = await cdp.send("Runtime.evaluate", {expression:`chrome.permissions.remove(${JSON.stringify(hostPermission)})`,awaitPromise:true,returnByValue:true},sessionId);
+          if (removal.exceptionDetails || removal.result?.value !== true || await hasHostPermission() || !await hasPermission()) throw new Error("可选 host 权限未独立撤销");
+          let state;
+          const end = Date.now() + 5000;
+          do {
+            const value = await cdp.send("Runtime.evaluate", {expression:"chrome.storage.session.get('fixturePermissionRecoveryResult')",awaitPromise:true,returnByValue:true},sessionId);
+            state = value.result?.value?.fixturePermissionRecoveryResult;
+            if (state !== 'pending') break;
+            await new Promise(done => setTimeout(done,50));
+          } while (Date.now() < end);
+          if (state !== 'restored' || !await matchesPermissionConfig(fallback)) throw new Error(`可选 host 撤销后恢复不符：${state}`);
+          const target = await cdp.send("Target.createTarget", {url:`http://route.alaxee.test:${originPort}/lab-permission`});
+          const attached = await cdp.send("Target.attachToTarget", {targetId:target.targetId,flatten:true});
+          let ready = false;
+          const until = Date.now() + 20000;
+          do {
+            try { const page = await cdp.send("Runtime.evaluate", {expression:"document.readyState === 'complete' && document.body?.innerText === 'PROXY_FIXTURE'",returnByValue:true},attached.sessionId); ready = page.result?.value === true; }
+            catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+            if (!ready) await new Promise(done => setTimeout(done,100));
+          } while (!ready && Date.now() < until);
+          if (!ready) throw new Error("可选 host 撤销恢复后的独立请求未走代理");
+          await cdp.send("Target.closeTarget", {targetId:target.targetId});
+          await cdp.send("Runtime.evaluate", {expression:"chrome.storage.session.remove(['fixturePermissionRecoveryIntent','fixturePermissionRecoveryResult'])",awaitPromise:true},sessionId);
+          await grantHost();
+          await setPermissionConfig(config);
+          console.log("隔离 Edge 可选 host 撤销对照：仅撤销合成域名 host 权限、保留 webRequest API；事件唤醒后台，在匹配设置时恢复代理，独立后续请求走代理。初始权限经实验迁移，不是首次授权交互。");
+        }
       }
       console.log("隔离 Edge 可选权限实验：授予后可观察、撤销后不再收到事件、重新授予后恢复；仅该实验的虚构域名 host 权限为必需权限，未测试 host 授权提示。");
     }
