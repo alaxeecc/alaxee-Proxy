@@ -8,7 +8,6 @@ import ctypes
 import ctypes.util
 import os
 import re
-import subprocess
 import sys
 import time
 
@@ -28,6 +27,12 @@ xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int,
 xtst.XTestFakeKeyEvent.restype = ctypes.c_int
 x11.XFlush.argtypes = [ctypes.c_void_p]
 x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+x11.XDefaultRootWindow.restype = ctypes.c_ulong
+x11.XQueryTree.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.POINTER(ctypes.c_ulong)), ctypes.POINTER(ctypes.c_uint)]
+x11.XFetchName.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_void_p)]
+x11.XFree.argtypes = [ctypes.c_void_p]
+x11.XGetInputFocus.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int)]
 display = x11.XOpenDisplay(None)
 if not display:
     raise SystemExit('隔离显示不可用')
@@ -46,9 +51,21 @@ def press(name):
 try:
     # The test runs without a desktop window manager. Record the isolated X
     # window tree to diagnose whether the native chooser was actually focused.
-    for stage in ('before',):
-        result = subprocess.run(['xwininfo', '-root', '-tree'], capture_output=True, text=True, timeout=5, check=False)
-        print(f'{stage}: {result.stdout[-4000:]}', flush=True)
+    root, parent, count = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_uint()
+    children = ctypes.POINTER(ctypes.c_ulong)()
+    focus, revert = ctypes.c_ulong(), ctypes.c_int()
+    x11.XGetInputFocus(display, ctypes.byref(focus), ctypes.byref(revert))
+    windows = []
+    if x11.XQueryTree(display, x11.XDefaultRootWindow(display), ctypes.byref(root), ctypes.byref(parent), ctypes.byref(children), ctypes.byref(count)):
+        for i in range(count.value):
+            window = children[i]
+            name = ctypes.c_void_p()
+            if x11.XFetchName(display, window, ctypes.byref(name)) and name.value:
+                windows.append((hex(window), ctypes.string_at(name).decode('utf-8', errors='replace')))
+                x11.XFree(name)
+        if children:
+            x11.XFree(children)
+    print(f'focus={hex(focus.value)} windows={windows}', flush=True)
     key('Control_L', True)
     press('l')
     key('Control_L', False)

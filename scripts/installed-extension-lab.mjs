@@ -46,7 +46,9 @@ try {
     '--host-resolver-rules=MAP installed.alaxee.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
     `--user-data-dir=${profile}`,'--remote-debugging-port=0','--remote-allow-origins=*','about:blank'];
   if(process.env.SMART_LAB_NO_SANDBOX==='1')args.push('--no-sandbox');
-  const env={PATH:process.env.PATH??'/usr/bin:/bin',HOME:dir,LANG:'C',DISPLAY:process.env.DISPLAY,...(process.env.XAUTHORITY?{XAUTHORITY:process.env.XAUTHORITY}:{})};
+  const env={PATH:process.env.PATH??'/usr/bin:/bin',HOME:dir,LANG:'C',DISPLAY:process.env.DISPLAY,
+    ...(process.env.XAUTHORITY?{XAUTHORITY:process.env.XAUTHORITY}:{}),
+    ...(process.env.DBUS_SESSION_BUS_ADDRESS?{DBUS_SESSION_BUS_ADDRESS:process.env.DBUS_SESSION_BUS_ADDRESS}:{})};
   async function launch(){child=spawn(binary,args,{stdio:['ignore','ignore','pipe'],env}); cdp=await cdpConnect(child);}
   async function stop(){const exited=new Promise(resolve=>child.once('exit',resolve));child.kill('SIGTERM');await timeout(exited,10000,'临时浏览器停止超时');cdp.close();}
   async function page(url){const t=await cdp.send('Target.createTarget',{url});const s=await cdp.send('Target.attachToTarget',{targetId:t.targetId,flatten:true});return {target:t.targetId,session:s.sessionId};}
