@@ -370,7 +370,7 @@ jobs:
           ALAXEE_LAB_OBSERVE: "1"
           ALAXEE_LAB_OPTIONAL_API: "1"
           ALAXEE_LAB_HOST_UI: "1"
-          ALAXEE_LAB_COMBINED_GRANT: "1"
+          ALAXEE_LAB_HOST_FIRST: "1"
           ALAXEE_LAB_OPTIONAL_DNR_HOST: "1"
           ALAXEE_LAB_HEADED: "1"
           SMART_LAB_NO_SANDBOX: "1"

@@ -96,8 +96,9 @@ const optionalDnrStandard = process.env.ALAXEE_LAB_OPTIONAL_DNR === '1';
 const optionalDnrHost = process.env.ALAXEE_LAB_OPTIONAL_DNR_HOST === '1';
 const optionalDnrLab = optionalDnrStandard || optionalDnrHost;
 const optionalDnrPermission = optionalDnrHost ? 'declarativeNetRequestWithHostAccess' : 'declarativeNetRequest';
-if ((optionalDnrStandard && optionalDnrHost) || (optionalDnrLab && (!combinedGrantLab || dnrControlLab || hostUiRequiredApi))) {
-  console.error('可选 DNR 对照需要单独的组合授权实验'); process.exit(2);
+if ((optionalDnrStandard && optionalDnrHost) || (optionalDnrLab && (dnrControlLab || hostUiRequiredApi)) ||
+    (optionalDnrStandard && !combinedGrantLab) || (optionalDnrHost && !hostFirstLab)) {
+  console.error('可选 DNR 对照需要独立的指定授权顺序'); process.exit(2);
 }
 if ((hostFirstLab && hostUiRequiredApi) || (combinedGrantLab && (hostUiRequiredApi || hostFirstLab))) {
   console.error("权限顺序对照必须独立使用可选 API"); process.exit(2);
@@ -514,8 +515,24 @@ try {
         return result.result.value;
       }
       async function grant() {
-        const result = await cdp.send("Runtime.evaluate", { expression: `chrome.permissions.request(${JSON.stringify(permissions)})`, userGesture: true, awaitPromise: true, returnByValue: true }, sessionId);
-        if (result.exceptionDetails || result.result?.value !== true || !await hasPermission()) throw new Error("隔离测试的可选观察权限未授予");
+        if (optionalDnrHost) {
+          const start=await cdp.send('Runtime.evaluate',{expression:`globalThis.fixtureApiSettled=false; globalThis.fixtureApiDecision=chrome.permissions.request(${JSON.stringify(permissions)}).catch(e=>'error: '+String(e?.message||e)).finally(()=>fixtureApiSettled=true); true`,userGesture:true,returnByValue:true},sessionId);
+          if (start.exceptionDetails || start.result?.value!==true) throw new Error('可选 host DNR 权限请求未启动');
+          await new Promise(done=>setTimeout(done,1000));
+          const settled=await cdp.send('Runtime.evaluate',{expression:'fixtureApiSettled',returnByValue:true},sessionId);
+          if (settled.result?.value===false) {
+            for (const key of ['Tab','Return']) {
+              const sent=spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),key],{encoding:'utf8',timeout:5000,env:process.env});
+              if (sent.status!==0) throw new Error('可选 host DNR 授权提示按键失败');
+              await new Promise(done=>setTimeout(done,150));
+            }
+          }
+          const result=await cdp.send('Runtime.evaluate',{expression:'fixtureApiDecision',awaitPromise:true,returnByValue:true},sessionId);
+          if (result.exceptionDetails || result.result?.value!==true || !await hasPermission()) throw new Error(`可选 host DNR 授权失败：${JSON.stringify(result.result?.value)}`);
+        } else {
+          const result = await cdp.send("Runtime.evaluate", { expression: `chrome.permissions.request(${JSON.stringify(permissions)})`, userGesture: true, awaitPromise: true, returnByValue: true }, sessionId);
+          if (result.exceptionDetails || result.result?.value !== true || !await hasPermission()) throw new Error("隔离测试的可选观察权限未授予");
+        }
       }
       if (hostUiRequiredApi) {
         if (!await hasPermission()) throw new Error("必需 API 对照权限未生效");
