@@ -15,7 +15,8 @@ export const SAMPLE_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_SAMPLES = 8;
 const MIN_SAMPLES = 3;
 const MAX_SAMPLE_BYTES = 32 * 1024 * 1024;
-// 9 resource types × 26 size buckets × bounded samples remains finite.
+// Only a small number of type/size groups may be retained per domain.
+const MAX_GROUPS = 12;
 function sizeBucket(size) {
   return Number.isSafeInteger(size) && size > 0 && size <= MAX_SAMPLE_BYTES ? Math.floor(Math.log2(size)) : null;
 }
@@ -52,9 +53,10 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS } = {}) {
     return true;
   }
   function clean(record, now) {
-    for (const group of record.groups.values()) {
+    for (const [key, group] of record.groups) {
       group.proxy = group.proxy.filter(s => s.at <= now && now - s.at < SAMPLE_AGE_MS);
       group.direct = group.direct.filter(s => s.at <= now && now - s.at < SAMPLE_AGE_MS);
+      if (!group.proxy.length && !group.direct.length) record.groups.delete(key);
     }
     if (record.route === 'direct' && now >= record.expiresAt) {
       record.route = 'proxy'; record.expiresAt = 0; record.trial = false;
@@ -102,7 +104,10 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS } = {}) {
     // still does not prove two resources have equal server processing time.
     const key = `${sample.type}:${sizeBucket(sample.bytes)}`;
     let group = record.groups.get(key);
-    if (!group) { group = {proxy:[], direct:[]}; record.groups.set(key, group); }
+    if (!group) {
+      if (record.groups.size >= MAX_GROUPS) return false;
+      group = {proxy:[], direct:[]}; record.groups.set(key, group);
+    }
     group[sample.route].push({at:now, ms:sample.durationMs});
     if (group[sample.route].length > MAX_SAMPLES) group[sample.route].shift();
     if (sample.route === 'direct' && record.trial) {

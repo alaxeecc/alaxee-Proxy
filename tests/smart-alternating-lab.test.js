@@ -140,3 +140,12 @@ test('missing, zero, malformed or oversized content lengths do not create sample
   }
   assert.equal(lab.size,0);
 });
+
+
+test('the number of size groups per domain is bounded', () => {
+  const lab=createAlternatingLab();
+  for(let i=0;i<12;i++) assert.equal(lab.observe(sample('proxy',{bytes:2**i}),context,base+i),true);
+  assert.equal(lab.observe(sample('proxy',{bytes:2**12}),context,base+12),false);
+  // Existing groups remain useful after the cap is reached.
+  assert.equal(lab.observe(sample('proxy',{bytes:1}),context,base+13),true);
+});
