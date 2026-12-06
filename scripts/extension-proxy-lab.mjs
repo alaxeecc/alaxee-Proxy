@@ -156,6 +156,10 @@ async function startFixture(label) {
       res.setTimeout(10000, () => res.destroy());
     } else if (["route.alaxee.test", "other.alaxee.test"].includes(hostname) && url.pathname === "/lab-alternating") {
       if (label === "DIRECT_FIXTURE") alternatingDirect++; else alternatingProxy++;
+      if (url.searchParams.get('cacheable') === '1') {
+        res.writeHead(200, {'Content-Type':'text/plain', 'Content-Length':String(Buffer.byteLength(label)), 'Cache-Control':'public, max-age=600', 'Access-Control-Allow-Origin':'*'});
+        res.end(label); return;
+      }
       if (url.searchParams.get('redirect') === '1') {
         res.writeHead(302, {'Location':'/lab-alternating?redirect-final=1', 'Cache-Control':'no-store', 'Access-Control-Allow-Origin':'*'});
         res.end(); return;
@@ -1316,6 +1320,46 @@ try {
       for(let i=1;i<=3;i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
       if ((await autoMessage({type:'LAB_ALTERNATING_STATE'})).route !== 'direct') throw new Error('丢弃重定向后正常独立请求未形成基线');
       console.log('隔离 Edge 重定向对照：三条同域重定向链终态均不计入样本，之后独立的普通请求仍可形成基线。');
+      // Populate the browser cache via proxy, then request the exact same URL
+      // after a trial switches PAC. A cached body can retain the old server's
+      // marker even though the current PAC says direct.
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
+      const cacheExpression="fetch('/lab-alternating?cacheable=1',{cache:'default'}).then(r=>r.text())";
+      const seed=await cdp.send('Runtime.evaluate',{expression:cacheExpression,awaitPromise:true,returnByValue:true},autoSession);
+      if (seed.exceptionDetails || seed.result?.value !== 'PROXY_FIXTURE') throw new Error('缓存对照未通过代理填充');
+      let seedState;
+      const seedUntil=Date.now()+5000;
+      do {
+        seedState=await autoMessage({type:'LAB_ALTERNATING_STATE'});
+        if (seedState.handled===1) break;
+        await new Promise(done=>setTimeout(done,50));
+      } while(Date.now()<seedUntil);
+      if (seedState.handled!==1 || seedState.route!=='proxy') throw new Error('缓存对照代理基线未处理');
+      await autoRequest('/lab-alternating','PROXY_FIXTURE',2);
+      if ((await autoRequest('/lab-alternating','PROXY_FIXTURE',3)).route !== 'direct') throw new Error('缓存对照未进入直连试验');
+      const cacheBefore = (await cdp.send('Runtime.evaluate',{expression:'alternatingEvents.length',returnByValue:true},sessionId)).result?.value;
+      const cacheDirectBefore=alternatingDirect, cacheProxyBefore=alternatingProxy;
+      const cached=await cdp.send('Runtime.evaluate',{expression:cacheExpression,awaitPromise:true,returnByValue:true},autoSession);
+      if (cached.exceptionDetails || !['PROXY_FIXTURE','DIRECT_FIXTURE'].includes(cached.result?.value)) throw new Error('缓存对照请求未完成');
+      let cacheEvent;
+      const cacheUntil=Date.now()+5000;
+      do {
+        const events=(await cdp.send('Runtime.evaluate',{expression:'alternatingEvents',returnByValue:true},sessionId)).result?.value;
+        if (events?.length===cacheBefore+1) { cacheEvent=events.at(-1); break; }
+        await new Promise(done=>setTimeout(done,50));
+      } while(Date.now()<cacheUntil);
+      if (!cacheEvent || typeof cacheEvent.fromCache !== 'boolean') throw new Error('缓存对照缺少完成事件');
+      if (cacheEvent.fromCache && (cached.result.value !== 'PROXY_FIXTURE' || alternatingDirect !== cacheDirectBefore || alternatingProxy !== cacheProxyBefore)) throw new Error('缓存对照结果和本机服务器计数不一致');
+      if (!cacheEvent.fromCache && (cached.result.value !== 'DIRECT_FIXTURE' || alternatingDirect !== cacheDirectBefore+1 || alternatingProxy !== cacheProxyBefore)) throw new Error('非缓存对照结果和本机服务器计数不一致');
+      let cacheState;
+      const cacheStateUntil=Date.now()+5000;
+      do {
+        cacheState=await autoMessage({type:'LAB_ALTERNATING_STATE'});
+        if (cacheState.route==='proxy') break;
+        await new Promise(done=>setTimeout(done,50));
+      } while(Date.now()<cacheStateUntil);
+      if (cacheState.route!=='proxy' || cacheState.handled !== (cacheEvent.fromCache ? 3 : 4)) throw new Error('缓存对照样本处理不符');
+      console.log(`隔离 Edge 缓存对照：代理响应后切换直连再请求同 URL，完成事件 fromCache=${cacheEvent.fromCache}，服务器标记=${cached.result.value}；缓存结果不计样本。仅本机受控请求。`);
       // Hold one request at the proxy while three independent requests trigger
       // an automatic switch to direct. The old completion must be discarded.
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
