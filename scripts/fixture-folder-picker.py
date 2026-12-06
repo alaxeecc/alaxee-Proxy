@@ -4,8 +4,10 @@
 Only runs with the explicit lab flag and a temporary fixture directory. Never
 interacts with or references a real browser profile or a user-selected path.
 """
+import base64
 import ctypes
 import ctypes.util
+import zlib
 import os
 import re
 import sys
@@ -33,6 +35,14 @@ x11.XQueryTree.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctype
 x11.XFetchName.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_void_p)]
 x11.XFree.argtypes = [ctypes.c_void_p]
 x11.XGetInputFocus.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int)]
+x11.XDefaultScreen.argtypes = [ctypes.c_void_p]
+x11.XDisplayWidth.argtypes = [ctypes.c_void_p, ctypes.c_int]
+x11.XDisplayHeight.argtypes = [ctypes.c_void_p, ctypes.c_int]
+x11.XGetImage.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong, ctypes.c_int]
+x11.XGetImage.restype = ctypes.c_void_p
+x11.XGetPixel.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+x11.XGetPixel.restype = ctypes.c_ulong
+x11.XDestroyImage.argtypes = [ctypes.c_void_p]
 display = x11.XOpenDisplay(None)
 if not display:
     raise SystemExit('隔离显示不可用')
@@ -77,6 +87,26 @@ try:
         press({'/': 'slash', '-': 'minus'}.get(char, char.lower()))
         if shifted:
             key('Shift_L', False)
+    # Capture only this disposable Xvfb display as a small one-bit diagnostic.
+    # The image contains no real desktop, profile, or user data.
+    screen = x11.XDefaultScreen(display)
+    width, height = x11.XDisplayWidth(display, screen), x11.XDisplayHeight(display, screen)
+    image = x11.XGetImage(display, x11.XDefaultRootWindow(display), 0, 0, width, height, 0xffffffff, 2)
+    if image:
+        try:
+            bits = bytearray((width * height + 7) // 8)
+            for y in range(height):
+                for x in range(width):
+                    color = x11.XGetPixel(image, x, y)
+                    if ((color >> 16 & 255) + (color >> 8 & 255) + (color & 255)) > 384:
+                        index = y * width + x
+                        bits[index // 8] |= 1 << (7 - index % 8)
+            encoded = base64.b64encode(zlib.compress(bits, 9)).decode()
+            print(f'::notice title=Fixture dimensions::{width}x{height}', flush=True)
+            for i in range(0, len(encoded), 3500):
+                print(f'::notice title=Fixture screenshot {i//3500:03d}::{encoded[i:i+3500]}', flush=True)
+        finally:
+            x11.XDestroyImage(image)
     press('Return')
     time.sleep(1)
     # GTK folder chooser may navigate to the typed directory instead of
