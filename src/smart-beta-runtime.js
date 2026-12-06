@@ -12,7 +12,8 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
   if (!writer || typeof readSettings!=='function' || typeof hasPermissions!=='function' || typeof isRegularTab!=='function') throw new TypeError('invalid beta runtime dependencies');
   let generation=0, policy=null, observer=null, context=null, settings=null, expected=null, applying=false;
   let status='off', observations=0;
-  const getStatus=()=>({status,active:status==='active',observations});
+  const getStatus=()=>({status,active:status==='active',observations,
+    ...(status==='active' && policy ? {progress:policy.summary(context,now()),updating:applying} : {})});
   function invalidate() {
     generation++;
     observer?.invalidate();

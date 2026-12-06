@@ -297,3 +297,20 @@ test('PAC wall-clock expiry is not monotonic if the system clock rolls back', ()
   assert.equal(lab.route(host,context,base+8100),'proxy');
   assert.equal(lab.route(host,context,base+500),'proxy');
 });
+
+test('privacy-preserving summary reports one comparable group and timed phases', () => {
+  const lab=createSmartBetaPolicy();
+  assert.deepEqual(lab.summary(context,base),{domains:0,proxySamples:0,directSamples:0,trials:0,decisions:0,cooldowns:0});
+  baseline(lab);
+  let report=lab.summary(context,base+3);
+  assert.deepEqual(report,{domains:1,proxySamples:3,directSamples:0,trials:0,decisions:0,cooldowns:0});
+  assert.equal(JSON.stringify(report).includes(host),false);
+  assert.equal(lab.startTrial(host,context,base+100),true);
+  assert.equal(lab.summary(context,base+100).trials,1);
+  assert.equal(lab.observe(sample('direct'),context,base+101),true);
+  assert.equal(lab.summary(context,base+101).directSamples,1);
+  trial(lab,base+100+INTERVAL_MS);trial(lab,base+100+2*INTERVAL_MS);
+  report=lab.summary(context,base+101+2*INTERVAL_MS);
+  assert.equal(report.trials,0);assert.equal(report.decisions,1);assert.equal(report.directSamples,3);
+  assert.equal(lab.summary(context,base+101+2*INTERVAL_MS+DECISION_MS).decisions,0);
+});

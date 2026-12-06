@@ -21,12 +21,23 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const revoke=make('button','撤销观察权限','secondary-button');revoke.type='button';
   actions.append(start,stop,revoke);
   const state=make('p','读取试用状态中','microcopy');state.setAttribute('role','status');state.setAttribute('aria-live','polite');
-  body.append(warning,row,actions,state);panel.append(summary,body);mount.append(panel);
+  const progress=make('div',null,'smart-beta-progress');progress.hidden=true;
+  body.append(warning,row,actions,state,progress);panel.append(summary,body);mount.append(panel);
   const labels={off:'试用未开启。',active:'试用已开启；图标状态可能显示未知，不代表实际网络出口。',starting:'正在开启试用。',stopping:'正在停止试用。',recovering:'正在检查上次的代理设置。',
     'recovery-required':'试用已停止或状态不确定。请检查代理设置；可点击停止重试恢复。'};
   let busy=false, alive=true, lastStatus=null, notice='';
   const send=(message,done)=>{try {api.runtime.sendMessage(message,result=>{const error=api.runtime.lastError;done(error ? null : result);});}catch{done(null);}};
-  function display(result){const status=result?.status;if(status!==lastStatus){lastStatus=status;onStatusChange(status);}state.textContent=notice || (status==='active' && Number.isSafeInteger(result?.observations) ? `试用已开启，已观察 ${result.observations} 个可用样本；图标状态可能显示未知。` : (labels[status]??'无法确认试用状态，请检查代理设置。'));start.disabled=busy || status!=='off';stop.disabled=busy || !['active','starting','recovery-required'].includes(status);revoke.disabled=busy || status==='active' || status==='starting';}
+  function display(result){const status=result?.status;if(status!==lastStatus){lastStatus=status;onStatusChange(status);}state.textContent=notice || (status==='active' && Number.isSafeInteger(result?.observations) ? `试用已开启，已观察 ${result.observations} 个可用样本；图标状态可能显示未知。` : (labels[status]??'无法确认试用状态，请检查代理设置。'));const p=result?.progress;
+    progress.hidden=!(status==='active' && p);
+    if(!progress.hidden) {
+      const count=n=>Number.isSafeInteger(n)&&n>=0?n:0;
+      progress.replaceChildren(
+        make('p',`策略记录：${count(p.domains)} 个域名；单组可比较样本：代理 ${count(p.proxySamples)}/3，直连 ${count(p.directSamples)}/3。`),
+        make('p',`策略阶段：${count(p.trials)} 个域名直连试验中，${count(p.decisions)} 个域名暂定直连，${count(p.cooldowns)} 个域名冷却中。${result.updating?' 配置更新中。':''}`),
+        make('p','仅显示本地内存中的策略估计，不含网址；不同域名及资源不能直接累计。不是实际出口、加速效果或隐私安全的证明。')
+      );
+    }
+    start.disabled=busy || status!=='off';stop.disabled=busy || !['active','starting','recovery-required'].includes(status);revoke.disabled=busy || status==='active' || status==='starting';}
   function refresh(){if(!alive)return;send({type:'SMART_BETA_STATUS'},display);}
   const timer=setInterval(refresh,2000);
   window.addEventListener('pagehide',()=>{alive=false;clearInterval(timer);},{once:true});

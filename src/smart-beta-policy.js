@@ -1,5 +1,5 @@
 /**
- * Opt-in beta policy, not yet wired into the extension runtime.
+ * In-memory policy for the explicitly enabled opt-in beta.
  * The caller supplies observations; no route attribution or browser safety is
  * proved here. It makes no requests or browser API calls, and uses no storage.
  * Errors and timing from different requests may be misleading. An enabled beta
@@ -207,7 +207,27 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
     }
     return entries.sort((a,b) => a.host.localeCompare(b.host));
   }
-  return { route, observe, startTrial, abandonTrial, directSnapshot, get size() { return records.size; } };
+  // Aggregate only: no hostnames, resource types, sizes or raw timing leave the
+  // policy. Progress is for one best comparable group, not total requests.
+  function summary(context, now) {
+    const result={domains:0,proxySamples:0,directSamples:0,trials:0,decisions:0,cooldowns:0};
+    if (!activate(context,now)) return result;
+    for (const record of records.values()) {
+      clean(record,now); result.domains++;
+      if (record.route==='direct') {
+        if (record.trial) result.trials++; else result.decisions++;
+      } else if (record.cooldownUntil>now) result.cooldowns++;
+      for (const group of record.groups.values()) {
+        const proxySamples=Math.min(MIN_SAMPLES,group.proxy.length);
+        const directSamples=Math.min(MIN_SAMPLES,group.direct.length);
+        if (proxySamples>result.proxySamples || (proxySamples===result.proxySamples && directSamples>result.directSamples)) {
+          result.proxySamples=proxySamples;result.directSamples=directSamples;
+        }
+      }
+    }
+    return result;
+  }
+  return { route, observe, startTrial, abandonTrial, directSnapshot, summary, get size() { return records.size; } };
 }
 
 /** Smart-mode simulation deliberately ignores conventional whitelist/blacklist. */

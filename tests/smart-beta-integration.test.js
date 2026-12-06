@@ -93,3 +93,19 @@ test('beta cannot silently switch direct mode to proxy mode',async()=>{
   assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).status,'off');
   assert.deepEqual(f.proxy,before);assert.deepEqual(f.session,{});
 });
+
+test('status reports aggregate phase without leaking host or URL and clears on stop',async()=>{
+  const f=setup({granted:true});await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true});
+  for(let n=0;n<3;n++){
+    const d={...event,requestId:`phase${n}`};f.events.onBeforeRequest.emit(d);
+    f.events.onHeadersReceived.emit({...d,responseHeaders:[{name:'Content-Length',value:'1024'}]});
+    f.events.onCompleted.emit({...d,timeStamp:600,statusCode:200,fromCache:false});
+    for(let i=0;i<10;i++)await delay();
+  }
+  const state=await f.integration.handle({type:'SMART_BETA_STATUS'});
+  assert.deepEqual(state.progress,{domains:1,proxySamples:3,directSamples:0,trials:1,decisions:0,cooldowns:0});
+  assert.equal(JSON.stringify(state).includes('route.example'),false);
+  assert.equal(JSON.stringify(state).includes('secret'),false);
+  await f.integration.handle({type:'SMART_BETA_STOP'});
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).progress,undefined);
+});

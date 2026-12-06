@@ -951,3 +951,7 @@ html.full-page .mode-panel { padding: 22px; }
 .smart-beta-panel .panel-body { padding-top: 12px; }
 .smart-beta-panel .backup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .smart-beta-panel p { line-height: 1.55; }
+
+.smart-beta-progress { margin-top: 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); color: var(--muted); font-size: var(--text-xs); }
+.smart-beta-progress[hidden] { display: none; }
+.smart-beta-progress p { margin: 4px 0; }
