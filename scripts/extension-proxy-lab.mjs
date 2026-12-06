@@ -124,6 +124,7 @@ let inFlightFailureResponse, inFlightFailureDirect = 0, inFlightFailureProxy = 0
 let unpermittedAssetHits = 0;
 let alternatingDirect = 0, alternatingProxy = 0, alternatingFailureDirect = 0, alternatingFailureProxy = 0;
 let alternatingHeldResponse, alternatingHeldProxy = 0, alternatingHeldDirect = 0;
+let trialPostProxy = 0, trialPostDirect = 0;
 let permissionDropDirect = 0, permissionDropProxy = 0;
 const aliasHosts = {};
 const pixel = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
@@ -272,6 +273,15 @@ async function startFixture(label) {
     } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-recovery-fail") {
       if (label === "DIRECT_FIXTURE") recoveryDirectFailures++; else recoveryProxyFailures++;
       req.socket.destroy();
+    } else if (hostname === 'route.alaxee.test' && url.pathname === '/lab-trial-post' && req.method === 'POST') {
+      let body='';
+      req.setEncoding('utf8');
+      req.on('data', chunk => { body += chunk; if (body.length > 32) req.destroy(); });
+      req.on('end', () => {
+        if (body !== 'FIXTURE') { res.writeHead(400); res.end(); return; }
+        if (label === 'DIRECT_FIXTURE') trialPostDirect++; else trialPostProxy++;
+        res.writeHead(200, {'Content-Type':'text/plain','Cache-Control':'no-store'}); res.end(label);
+      });
     } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-post-drop" && label === "DIRECT_FIXTURE" && req.method === "POST") {
       let body = "";
       req.on("data", (chunk) => { body += chunk.toString(); if (body.length > 4) req.destroy(); });
@@ -1545,6 +1555,17 @@ try {
       } while(Date.now()<cacheStateUntil);
       if (cacheState.route!=='proxy' || cacheState.handled !== (cacheEvent.fromCache ? 3 : 4)) throw new Error('缓存对照样本处理不符');
       console.log(`隔离 Edge 缓存对照：代理响应后切换直连再请求同 URL，完成事件 fromCache=${cacheEvent.fromCache}，服务器标记=${cached.result.value}；缓存结果不计样本。仅本机受控请求。`);
+      // Even though the experimental observer only learns from GET requests,
+      // a host-level PAC also affects a normal POST while a trial is active.
+      // The extension does not initiate or replay this independent request.
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings,shortTrial:true});
+      for (let i=1;i<=3;i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
+      if ((await autoMessage({type:'LAB_ALTERNATING_STATE'})).route!=='direct') throw new Error('POST 路线对照未进入直连试验');
+      const postDirectBefore=trialPostDirect, postProxyBefore=trialPostProxy;
+      const trialPost=await cdp.send('Runtime.evaluate',{expression:"fetch('/lab-trial-post',{method:'POST',body:'FIXTURE',cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true},autoSession);
+      const postState=await autoMessage({type:'LAB_ALTERNATING_STATE'});
+      if (trialPost.exceptionDetails || trialPost.result?.value!=='DIRECT_FIXTURE' || trialPostDirect!==postDirectBefore+1 || trialPostProxy!==postProxyBefore || postState.handled!==3 || postState.route!=='direct') throw new Error('直连试验期间 POST 路线对照不符');
+      console.log('隔离 Edge POST 路线对照：直连试验期间一条独立 POST 走直连，GET 样本过滤未计入它；扩展未发起或重放该请求。域名级 PAC 不能按方法隔离试验。');
       // The synthetic loopback page installs its own fixture service worker.
       // Unlike the extension worker, it can synthesize replies without a
       // network request; only synthetic domains are ever requested here.
