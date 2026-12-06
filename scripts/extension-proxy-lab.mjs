@@ -90,7 +90,7 @@ let recoveryDirectFailures = 0, recoveryProxyFailures = 0, recoveryNextDirect = 
 let inFlightResponse, inFlightDirect = 0, inFlightProxy = 0;
 let inFlightFailureResponse, inFlightFailureDirect = 0, inFlightFailureProxy = 0;
 let unpermittedAssetHits = 0;
-let alternatingDirect = 0, alternatingProxy = 0;
+let alternatingDirect = 0, alternatingProxy = 0, alternatingFailureDirect = 0, alternatingFailureProxy = 0;
 const aliasHosts = {};
 const pixel = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
 async function startFixture(label) {
@@ -122,6 +122,19 @@ async function startFixture(label) {
       setTimeout(() => {
         if (!res.destroyed) { res.writeHead(200, {"Content-Type":"text/plain", "Cache-Control":"no-store"}); res.end(label); }
       }, label === "DIRECT_FIXTURE" ? 30 : 280);
+    } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-alternating-fail") {
+      if (label === "DIRECT_FIXTURE") {
+        alternatingFailureDirect++;
+        // Partial response prevents a failed request being mistaken for an
+        // unstarted request; the browser may still apply its own retry rules.
+        res.writeHead(200, {"Content-Type":"text/plain", "Content-Length":"20", "Cache-Control":"no-store"});
+        res.write("partial");
+        setTimeout(() => res.destroy(), 30);
+      } else {
+        alternatingFailureProxy++;
+        res.writeHead(200, {"Content-Type":"text/plain", "Cache-Control":"no-store"});
+        res.end(label);
+      }
     } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-inflight") {
       if (label === "DIRECT_FIXTURE") {
         inFlightDirect++;
@@ -540,6 +553,10 @@ try {
         chrome.webRequest.onBeforeRequest.addListener(d => {
           if (new URL(d.url).pathname === '/lab-alternating') alternatingStarts.set(d.requestId,d.timeStamp);
         }, filter);
+        globalThis.alternatingFailures = [];
+        chrome.webRequest.onErrorOccurred.addListener(d => {
+          if (new URL(d.url).pathname === '/lab-alternating-fail') alternatingFailures.push({type:d.type});
+        }, filter);
         chrome.webRequest.onCompleted.addListener(d => {
           if (new URL(d.url).pathname !== '/lab-alternating') return;
           const start = alternatingStarts.get(d.requestId); alternatingStarts.delete(d.requestId);
@@ -590,8 +607,21 @@ try {
         if (n<2) await requestSample('proxy');
       }
       if (lab.route(host,context,Date.now()) !== 'direct' || alternatingDirect !== 3 || alternatingProxy !== 5) throw new Error(`交替试验未选中较快的直连：直连=${alternatingDirect}，代理=${alternatingProxy}`);
+      const failed = await cdp.send("Runtime.evaluate", {expression:"fetch('/lab-alternating-fail',{cache:'no-store'}).then(r=>r.text()).then(()=>false,()=>true)",awaitPromise:true,returnByValue:true}, altSession);
+      let failures;
+      const failureEnd = Date.now() + 5000;
+      do {
+        failures = (await cdp.send("Runtime.evaluate", {expression:"globalThis.alternatingFailures",returnByValue:true},sessionId)).result?.value;
+        if (failures?.length) break;
+        await new Promise((done) => setTimeout(done,50));
+      } while (Date.now() < failureEnd);
+      if (failed.exceptionDetails || failed.result?.value !== true || failures?.length !== 1 || failures[0].type !== 'xmlhttprequest' || alternatingFailureDirect !== 1 || alternatingFailureProxy !== 0) throw new Error("交替试验没有观察到预期直连失败");
+      if (!lab.observe({host,route:'direct',type:'xmlhttprequest',result:'failure',stable:true,redirected:false,fromCache:false},context,Date.now()) || lab.route(host,context,Date.now()) !== 'proxy') throw new Error("交替试验失败后未恢复代理计划");
+      // A separately initiated later request verifies the new simulated plan.
+      await requestSample('proxy');
+      if (alternatingProxy !== 6 || alternatingFailureDirect !== 1 || alternatingFailureProxy !== 0) throw new Error("交替试验后续请求没有交给代理");
       await cdp.send("Target.closeTarget", {targetId:altTarget});
-      console.log("隔离 Edge 交替对照：测试脚本调度三次代理基线、三次直连和两次代理请求；模拟策略基于事件耗时选中人为设为更快的直连。无真实网站、生产自动接线或请求重放。");
+      console.log("隔离 Edge 交替对照：测试脚本调度三次代理基线、三次直连和两次代理请求；模拟策略基于事件耗时选中人为设为更快的直连。随后直连失败，独立后续请求交给代理；无真实网站、生产自动接线或实验脚本重放。");
     }
     if (!externalPort) {
       // A request is accepted on the direct fixture, then the PAC is changed
