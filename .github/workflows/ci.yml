@@ -198,3 +198,29 @@ jobs:
             echo "::error title=Edge optional host UI control::$details"
           fi
           exit "$status"
+
+      # Contrast only in a second disposable extension: required webRequest API,
+      # with the same first-time optional host UI sequence as above.
+      - name: Compare host permission UI with required observation API
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_HOST_UI: "1"
+          ALAXEE_LAB_HOST_UI_REQUIRED_API: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-host-ui-required-api.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-host-ui-required-api.log"
+          details=$(tail -15 "$RUNNER_TEMP/edge-host-ui-required-api.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge host UI required API contrast::$details"
+          else
+            echo "::error title=Edge host UI required API contrast::$details"
+          fi
+          exit "$status"

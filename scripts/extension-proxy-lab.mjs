@@ -81,6 +81,7 @@ const debuggerContextLab = process.env.ALAXEE_LAB_DEBUGGER_CONTEXT === "1";
 const optionalApi = observe && process.env.ALAXEE_LAB_OPTIONAL_API === "1";
 const hostTransitionLab = process.env.ALAXEE_LAB_OPTIONAL_HOST_TRANSITION === "1";
 const hostUiLab = process.env.ALAXEE_LAB_HOST_UI === "1";
+const hostUiRequiredApi = hostUiLab && process.env.ALAXEE_LAB_HOST_UI_REQUIRED_API === "1";
 if (hostUiLab && (!optionalApi || hostTransitionLab || process.env.ALAXEE_LAB_RESTART_AFTER_GRANT === "1" || process.env.ALAXEE_LAB_HEADED !== "1" || !process.env.DISPLAY)) {
   console.error("首次 host 授权实验需要独立有显示的隔离浏览器"); process.exit(2);
 }
@@ -229,7 +230,7 @@ try {
   manifest.key = key.toString("base64");
   if (debuggerContextLab) manifest.permissions = [...manifest.permissions, "debugger"];
   if (observe) {
-    if (optionalApi) manifest.optional_permissions = [...(manifest.optional_permissions ?? []), "webRequest"];
+    if (optionalApi && !hostUiRequiredApi) manifest.optional_permissions = [...(manifest.optional_permissions ?? []), "webRequest"];
     else manifest.permissions = [...manifest.permissions, "webRequest"];
     manifest.host_permissions = ["http://route.alaxee.test/*", "http://page.alaxee.test/*", "http://asset.alaxee.test/*", "http://redirect.alaxee.test/*", "https://secure.alaxee.test/*"];
     if (hostUiLab) {
@@ -438,8 +439,12 @@ try {
         const result = await cdp.send("Runtime.evaluate", { expression: `chrome.permissions.request(${JSON.stringify(permissions)})`, userGesture: true, awaitPromise: true, returnByValue: true }, sessionId);
         if (result.exceptionDetails || result.result?.value !== true || !await hasPermission()) throw new Error("隔离测试的可选观察权限未授予");
       }
-      if (await hasPermission()) throw new Error("可选观察权限不应默认授予");
-      await grant();
+      if (hostUiRequiredApi) {
+        if (!await hasPermission()) throw new Error("必需 API 对照权限未生效");
+      } else {
+        if (await hasPermission()) throw new Error("可选观察权限不应默认授予");
+        await grant();
+      }
       if (hostUiLab) {
         if (await hasHostPermission()) throw new Error("首次授权对照中的可选 host 不应预先获准");
         const fixtureConfig = buildChromeProxyConfig({mode:'proxy',scheme:'http',host:'127.0.0.1',port:String(proxyPort),
@@ -495,6 +500,22 @@ try {
         if (deniedEvents !== 0) throw new Error("未授权 host 的对照请求被错误观察");
         await promptAndKey('Return',true);
         const acceptedEvents = await hostUiVisit('accepted');
+        // A second listener is installed only after host authorization. This
+        // distinguishes this ordering from the earlier listener's behavior.
+        const lateListener = await cdp.send("Runtime.evaluate", {expression:`(() => {
+          globalThis.hostUiLateEvents = [];
+          globalThis.hostUiLateListener = d => {
+            const url = new URL(d.url);
+            if (url.pathname === '/lab-permission') hostUiLateEvents.push(url.searchParams.get('case'));
+          };
+          chrome.webRequest.onCompleted.addListener(hostUiLateListener,{urls:['http://route.alaxee.test/*']});
+          return chrome.webRequest.onCompleted.hasListener(hostUiLateListener);
+        })()`,returnByValue:true},sessionId);
+        if (lateListener.exceptionDetails || lateListener.result?.value !== true) throw new Error("授权后新增监听器未注册");
+        const earlyAfterLate = await hostUiVisit('accepted-late');
+        const lateResult = await cdp.send("Runtime.evaluate", {expression:"hostUiLateEvents.filter(value => value === 'accepted-late').length",returnByValue:true},sessionId);
+        const lateAfterGrant = lateResult.result?.value;
+        if (!Number.isInteger(lateAfterGrant) || lateAfterGrant > 1) throw new Error("授权后新增监听器的事件数无效");
         const removal = await cdp.send("Runtime.evaluate", {expression:`chrome.permissions.remove(${JSON.stringify(hostPermission)})`,awaitPromise:true,returnByValue:true},sessionId);
         if (removal.exceptionDetails || removal.result?.value !== true || await hasHostPermission()) throw new Error("首次授权对照未成功撤销 host");
         const removedEvents = await hostUiVisit('removed');
@@ -504,7 +525,7 @@ try {
         await cdp.send("Target.activateTarget", {targetId});
         await grantHost();
         const regrantedEvents = await hostUiVisit('regranted');
-        console.log(`隔离 Edge 首次可选 host UI：拒绝、接受、撤销和重新授权状态均按预期；同一监听器分别观察到拒绝=${deniedEvents}、接受=${acceptedEvents}、撤销=${removedEvents}、重新授权=${regrantedEvents} 个本机合成完成事件。仅该浏览器和有界观察窗口。`);
+        console.log(`隔离 Edge 首次可选 host UI（webRequest=${hostUiRequiredApi ? '必需' : '可选'}）：拒绝、接受、撤销和重新授权状态均按预期；原监听器分别观察到拒绝=${deniedEvents}、接受=${acceptedEvents}、撤销=${removedEvents}、重新授权=${regrantedEvents} 个本机合成完成事件；授权后新增监听器对照中原监听器=${earlyAfterLate}、新增监听器=${lateAfterGrant}。仅该浏览器和有界观察窗口。`);
       } else {
       if (process.env.ALAXEE_LAB_RESTART_AFTER_GRANT === "1") {
         // Test-only browser restart with the same disposable profile. This is
