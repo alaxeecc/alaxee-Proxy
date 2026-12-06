@@ -94,3 +94,23 @@ test('uncertain write disables later automatic writes until recovery',async()=>{
   f.io.writeProxy=original;assert.equal((await writer.recover()).status,'restored');
   assert.deepEqual(f.proxy,base);
 });
+
+test('manual change invalidates queued automatic work and wins within the shared queue',async()=>{
+  const f=setup(), writer=createSmartBetaWriter(f.io);assert.equal((await writer.start(base)).status,'started');
+  const original=f.io.writeJournal;let release,reached;const entered=new Promise(resolve=>{reached=resolve;});
+  f.io.writeJournal=async record=>{await original(record);reached();await new Promise(resolve=>{release=resolve;});};
+  const automatic=writer.apply(pac('automatic'));await entered;
+  const manual=writer.manual(pac('user-choice'));release();
+  assert.equal((await automatic).status,'cancelled'); assert.equal((await manual).status,'applied');
+  assert.deepEqual(f.proxy,pac('user-choice'));assert.equal(f.journal,null);assert.equal(writer.active,false);
+});
+
+test('explicit manual change may replace foreign proxy but never guesses a corrupted recovery record',async()=>{
+  const f=setup(), writer=createSmartBetaWriter(f.io);
+  assert.equal((await writer.start(base)).status,'started');f.proxy=pac('foreign');
+  assert.equal((await writer.manual(pac('user-choice'))).status,'applied');
+  assert.deepEqual(f.proxy,pac('user-choice'));
+  f.journal={version:9};
+  assert.equal((await writer.manual(base)).status,'recovery-required');
+  assert.deepEqual(f.proxy,pac('user-choice'));assert.deepEqual(f.journal,{version:9});
+});
