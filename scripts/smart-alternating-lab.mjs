@@ -1,0 +1,139 @@
+/**
+ * Simulation of the user's alternating-route idea. NOT production code.
+ * The caller supplies synthetic observations and controls its own clock. This
+ * module performs no requests, Chrome API calls, persistence or PAC writes.
+ * It cannot verify the supplied route, authorization or event completeness.
+ */
+import { isIpLiteral, isLocalHost, normalizeHostname, buildPacScript } from '../src/core.js';
+
+export const LIMIT = 256;
+export const TRIAL_MS = 2 * 60 * 1000;
+export const INTERVAL_MS = 60 * 1000;
+export const COOLDOWN_MS = 60 * 60 * 1000;
+export const DECISION_MS = 60 * 60 * 1000;
+export const SAMPLE_AGE_MS = 24 * 60 * 60 * 1000;
+const MAX_SAMPLES = 8;
+const MIN_SAMPLES = 3;
+const TYPES = new Set(['main_frame', 'sub_frame', 'image', 'script', 'stylesheet', 'font', 'xmlhttprequest', 'media', 'other']);
+const timeValid = n => Number.isSafeInteger(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER - SAMPLE_AGE_MS;
+function hostValid(value) {
+  if (typeof value !== 'string' || value.length > 253) return false;
+  try {
+    return normalizeHostname(value) === value && !isIpLiteral(value) && !isLocalHost(value) &&
+      !/(?:^|\.)(?:localhost|local|internal|lan)$/.test(value);
+  } catch { return false; }
+}
+function median(list) {
+  const values = [...list].sort((a, b) => a - b);
+  const middle = Math.floor(values.length / 2);
+  return values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
+}
+function permitted(context) {
+  return context?.simulationOnly === true && context?.enabled === true && context?.consent === true &&
+    context?.directTrialConsent === true && typeof context.epoch === 'string' && context.epoch.length > 0 && context.epoch.length <= 128;
+}
+
+/** Synthetic plan state only; route changes always concern future requests. */
+export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS } = {}) {
+  if (!Number.isSafeInteger(trialIntervalMs) || trialIntervalMs < 1 || trialIntervalMs > INTERVAL_MS) throw new Error('invalid simulation interval');
+  const records = new Map();
+  let epoch = null;
+  let lastTime = 0;
+  function activate(context, now) {
+    if (!timeValid(now)) { records.clear(); epoch = null; return false; }
+    if (!permitted(context)) { records.clear(); epoch = null; lastTime = now; return false; }
+    if (epoch !== context.epoch || now < lastTime) { records.clear(); epoch = context.epoch; }
+    lastTime = now;
+    return true;
+  }
+  function clean(record, now) {
+    for (const group of record.groups.values()) {
+      group.proxy = group.proxy.filter(s => s.at <= now && now - s.at < SAMPLE_AGE_MS);
+      group.direct = group.direct.filter(s => s.at <= now && now - s.at < SAMPLE_AGE_MS);
+    }
+    if (record.route === 'direct' && now >= record.expiresAt) {
+      record.route = 'proxy'; record.expiresAt = 0; record.trial = false;
+    }
+  }
+  function directIsBetter(record) {
+    const comparable = [...record.groups.values()].filter(g => g.proxy.length >= MIN_SAMPLES && g.direct.length >= MIN_SAMPLES);
+    return comparable.length > 0 && comparable.every(g => {
+      const p = median(g.proxy.map(s => s.ms)), d = median(g.direct.map(s => s.ms));
+      return d <= p * 0.8 && p - d >= 100;
+    });
+  }
+  function route(host, context, now) {
+    if (!activate(context, now) || !hostValid(host)) return 'proxy';
+    const record = records.get(host);
+    if (!record) return 'proxy';
+    clean(record, now);
+    return record.route;
+  }
+  function observe(sample, context, now) {
+    if (!activate(context, now) || !sample || !hostValid(sample.host) || !TYPES.has(sample.type) ||
+        !['proxy', 'direct'].includes(sample.route) || sample.stable !== true ||
+        sample.redirected !== false || sample.fromCache !== false || !['success', 'failure'].includes(sample.result) ||
+        (sample.result === 'success' && (!Number.isFinite(sample.durationMs) || sample.durationMs <= 0 || sample.durationMs > 30000))) return false;
+    let record = records.get(sample.host);
+    if (!record) {
+      // Never evict an active cooldown to create space for another host.
+      if (records.size >= LIMIT || sample.route !== 'proxy') return false;
+      record = { route:'proxy', trial:false, expiresAt:0, lastTrialAt:null, cooldownUntil:0, groups:new Map() };
+      records.set(sample.host, record);
+    }
+    clean(record, now);
+    if (sample.route !== record.route) return false;
+    if (sample.result === 'failure') {
+      if (sample.route === 'direct') {
+        record.route = 'proxy'; record.trial = false; record.expiresAt = 0;
+        record.cooldownUntil = now + COOLDOWN_MS;
+        record.groups.clear();
+      }
+      return true;
+    }
+    let group = record.groups.get(sample.type);
+    if (!group) { group = {proxy:[], direct:[]}; record.groups.set(sample.type, group); }
+    group[sample.route].push({at:now, ms:sample.durationMs});
+    if (group[sample.route].length > MAX_SAMPLES) group[sample.route].shift();
+    if (sample.route === 'direct' && record.trial) {
+      // Each trial consumes at most one observation, then returns to proxy so
+      // neither route is stuck on a brief experiment indefinitely.
+      record.route = 'proxy'; record.trial = false; record.expiresAt = 0;
+      if (directIsBetter(record)) {
+        record.route = 'direct'; record.expiresAt = now + DECISION_MS;
+      }
+    } else if (sample.route === 'direct' && !directIsBetter(record)) {
+      // The trial winner may stop being faster as more samples arrive.
+      record.route = 'proxy'; record.expiresAt = 0;
+    }
+    return true;
+  }
+  function startTrial(host, context, now) {
+    if (!activate(context, now) || !hostValid(host)) return false;
+    const record = records.get(host);
+    if (!record) return false;
+    clean(record, now);
+    if (record.route !== 'proxy' || record.cooldownUntil > now ||
+        (record.lastTrialAt !== null && now - record.lastTrialAt < trialIntervalMs) ||
+        ![...record.groups.values()].some(g => g.proxy.length >= MIN_SAMPLES)) return false;
+    record.route = 'direct'; record.trial = true; record.lastTrialAt = now; record.expiresAt = now + TRIAL_MS;
+    return true;
+  }
+  function directSnapshot(context, now) {
+    if (!activate(context, now)) return [];
+    const entries = [];
+    for (const [host, record] of records) {
+      clean(record, now);
+      if (record.route === 'direct') entries.push({host, createdAt:now, expiresAt:record.expiresAt});
+    }
+    return entries.sort((a,b) => a.host.localeCompare(b.host));
+  }
+  return { route, observe, startTrial, directSnapshot, get size() { return records.size; } };
+}
+
+/** Smart-mode simulation deliberately ignores conventional whitelist/blacklist. */
+export function buildAlternatingLabPac(settings, lab, context, now) {
+  return buildPacScript({ ...settings, mode:'proxy', whitelist:[], blacklist:[], failoverDirect:false,
+    smartRoutingEnabled:permitted(context), smartRoutingConsent:permitted(context),
+    smartDirectRoutes:lab.directSnapshot(context, now) });
+}

@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { resolveRuntimeFiles } from "./runtime-files.mjs";
 import { buildChromeProxyConfig } from "../src/core.js";
+import { createAlternatingLab } from "./smart-alternating-lab.mjs";
 
 const binary = process.argv[2];
 if (!binary || typeof WebSocket !== "function") {
@@ -89,6 +90,7 @@ let recoveryDirectFailures = 0, recoveryProxyFailures = 0, recoveryNextDirect = 
 let inFlightResponse, inFlightDirect = 0, inFlightProxy = 0;
 let inFlightFailureResponse, inFlightFailureDirect = 0, inFlightFailureProxy = 0;
 let unpermittedAssetHits = 0;
+let alternatingDirect = 0, alternatingProxy = 0;
 const aliasHosts = {};
 const pixel = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
 async function startFixture(label) {
@@ -113,6 +115,13 @@ async function startFixture(label) {
       if (label === "PROXY_FIXTURE") proxiedAssetCount++; else directAssetCount++;
       res.writeHead(200, { "Content-Type": "image/gif", "Cache-Control": "no-store" });
       res.end(pixel);
+    } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-alternating") {
+      if (label === "DIRECT_FIXTURE") alternatingDirect++; else alternatingProxy++;
+      // Fixed artificial delay models two different controlled routes, not real
+      // internet latency; the unique marker identifies the fixture independently.
+      setTimeout(() => {
+        if (!res.destroyed) { res.writeHead(200, {"Content-Type":"text/plain", "Cache-Control":"no-store"}); res.end(label); }
+      }, label === "DIRECT_FIXTURE" ? 30 : 280);
     } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-inflight") {
       if (label === "DIRECT_FIXTURE") {
         inFlightDirect++;
@@ -519,6 +528,71 @@ try {
     const proxyConfig = buildChromeProxyConfig(routeSettings);
     const direct = await executeRoute("direct", directConfig, "DIRECT_FIXTURE");
     const proxy = await executeRoute("proxy", proxyConfig, "PROXY_FIXTURE");
+    if (!externalPort && process.env.ALAXEE_LAB_ALTERNATE === "1") {
+      // Controlled orchestration: the Node test schedules separate browser
+      // requests and PAC writes. It is not an automatic extension controller.
+      const lab = createAlternatingLab({trialIntervalMs:1});
+      const context = {simulationOnly:true, enabled:true, consent:true, directTrialConsent:true, epoch:'fixture'};
+      const host = 'route.alaxee.test';
+      const listener = await cdp.send("Runtime.evaluate", {expression:`(() => {
+        globalThis.alternatingStarts = new Map(); globalThis.alternatingEvents = [];
+        const filter = {urls:['http://route.alaxee.test/*']};
+        chrome.webRequest.onBeforeRequest.addListener(d => {
+          if (new URL(d.url).pathname === '/lab-alternating') alternatingStarts.set(d.requestId,d.timeStamp);
+        }, filter);
+        chrome.webRequest.onCompleted.addListener(d => {
+          if (new URL(d.url).pathname !== '/lab-alternating') return;
+          const start = alternatingStarts.get(d.requestId); alternatingStarts.delete(d.requestId);
+          alternatingEvents.push({type:d.type, status:d.statusCode, fromCache:d.fromCache, duration:d.timeStamp-start});
+        }, filter);
+        return true;
+      })()`,returnByValue:true}, sessionId);
+      if (listener.exceptionDetails || listener.result?.value !== true) throw new Error("交替试验观察器未就绪");
+      // Load a local fixture page once before the sequence; it is not the data sample.
+      const initial = await cdp.send("Runtime.evaluate", {expression:`chrome.proxy.settings.set({value:${JSON.stringify(directConfig)},scope:'regular'})`,awaitPromise:true}, sessionId);
+      if (initial.exceptionDetails) throw new Error("交替试验页面配置失败");
+      const {targetId: altTarget} = await cdp.send("Target.createTarget", {url:`http://route.alaxee.test:${originPort}/lab-post-page`});
+      const {sessionId: altSession} = await cdp.send("Target.attachToTarget", {targetId:altTarget,flatten:true});
+      let pageReady = false;
+      const readyUntil = Date.now() + 20000;
+      do {
+        try { const page = await cdp.send("Runtime.evaluate", {expression:"document.readyState === 'complete' && document.body?.innerText === 'DIRECT_FIXTURE'",returnByValue:true}, altSession); pageReady = page.result?.value === true; }
+        catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+        if (!pageReady) await new Promise((done) => setTimeout(done,100));
+      } while (!pageReady && Date.now() < readyUntil);
+      if (!pageReady) throw new Error("交替试验页面未就绪");
+      async function requestSample(expectedRoute) {
+        const now = Date.now();
+        if (lab.route(host,context,now) !== expectedRoute) throw new Error("模拟路线与试验计划不符");
+        const config = buildChromeProxyConfig({...routeSettings, whitelist:[], blacklist:[], failoverDirect:false,
+          smartRoutingEnabled:true, smartRoutingConsent:true, smartDirectRoutes:lab.directSnapshot(context,now)});
+        const set = await cdp.send("Runtime.evaluate", {expression:`chrome.proxy.settings.set({value:${JSON.stringify(config)},scope:'regular'})`,awaitPromise:true}, sessionId);
+        if (set.exceptionDetails) throw new Error("交替试验 PAC 写入失败");
+        const oldCount = (await cdp.send("Runtime.evaluate", {expression:"alternatingEvents.length",returnByValue:true},sessionId)).result?.value;
+        const result = await cdp.send("Runtime.evaluate", {expression:"fetch('/lab-alternating',{cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true}, altSession);
+        const expected = expectedRoute === 'direct' ? 'DIRECT_FIXTURE' : 'PROXY_FIXTURE';
+        if (result.exceptionDetails || result.result?.value !== expected) throw new Error(`交替试验路线结果不符：期望=${expectedRoute}，正文=${result.result?.value}`);
+        let events;
+        const end = Date.now() + 5000;
+        do {
+          events = (await cdp.send("Runtime.evaluate", {expression:"globalThis.alternatingEvents",returnByValue:true},sessionId)).result?.value;
+          if (events?.length === oldCount + 1) break;
+          await new Promise((done) => setTimeout(done,50));
+        } while (Date.now() < end);
+        const event = events?.at(-1);
+        if (events?.length !== oldCount + 1 || event?.type !== 'xmlhttprequest' || event.status !== 200 || event.fromCache !== false || !Number.isFinite(event.duration) || event.duration <= 0) throw new Error("交替试验未获得有效合成事件");
+        if (!lab.observe({host,route:expectedRoute,type:event.type,result:'success',durationMs:event.duration,stable:true,redirected:false,fromCache:false},context,Date.now())) throw new Error("交替试验样本未被模拟策略接受");
+      }
+      for (let n=0; n<3; n++) await requestSample('proxy');
+      for (let n=0; n<3; n++) {
+        if (!lab.startTrial(host,context,Date.now())) throw new Error("交替试验无法安排直连尝试");
+        await requestSample('direct');
+        if (n<2) await requestSample('proxy');
+      }
+      if (lab.route(host,context,Date.now()) !== 'direct' || alternatingDirect !== 3 || alternatingProxy !== 5) throw new Error(`交替试验未选中较快的直连：直连=${alternatingDirect}，代理=${alternatingProxy}`);
+      await cdp.send("Target.closeTarget", {targetId:altTarget});
+      console.log("隔离 Edge 交替对照：测试脚本调度三次代理基线、三次直连和两次代理请求；模拟策略基于事件耗时选中人为设为更快的直连。无真实网站、生产自动接线或请求重放。");
+    }
     if (!externalPort) {
       // A request is accepted on the direct fixture, then the PAC is changed
       // while its response is held. A completion event and a proxy snapshot

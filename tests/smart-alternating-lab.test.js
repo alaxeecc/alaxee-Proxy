@@ -1,0 +1,103 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildAlternatingLabPac, createAlternatingLab, LIMIT, INTERVAL_MS, TRIAL_MS, COOLDOWN_MS, DECISION_MS } from '../scripts/smart-alternating-lab.mjs';
+
+const base = 1_000_000;
+const host = 'images.example.com';
+const context = {simulationOnly:true, enabled:true, consent:true, directTrialConsent:true, epoch:'test'};
+const settings = {mode:'direct', scheme:'http', host:'127.0.0.1', port:'7890', localBypass:true,
+  whitelist:[{host:'other.example.com',includeSubdomains:false}],
+  blacklist:[{host:'example.com',includeSubdomains:true}]};
+const sample = (route, extra={}) => ({host, route, type:'image', result:'success', durationMs:route === 'direct' ? 100 : 500,
+  stable:true, redirected:false, fromCache:false, ...extra});
+function baseline(lab) { for (let n=0; n<3; n++) assert.equal(lab.observe(sample('proxy'),context,base+n),true); }
+function trial(lab, time, extra={}) {
+  assert.equal(lab.startTrial(host,context,time),true);
+  assert.equal(lab.route(host,context,time),'direct');
+  assert.equal(lab.observe(sample('direct',extra),context,time+1),true);
+}
+function evaluate(source, target, now) {
+  return new Function('Date', `${source}\nreturn FindProxyForURL;`)({now:()=>now})(`https://${target}/`,target);
+}
+
+test('unknown host defaults to proxy; learned host takes distinct, timed trials', () => {
+  const lab = createAlternatingLab();
+  assert.equal(lab.route(host,context,base),'proxy');
+  assert.equal(lab.startTrial(host,context,base),false);
+  baseline(lab);
+  for (let n=0;n<3;n++) {
+    const at = base + 100 + n * INTERVAL_MS;
+    trial(lab,at);
+    assert.equal(lab.route(host,context,at+1), n===2 ? 'direct' : 'proxy');
+  }
+  const end = base + 101 + 2 * INTERVAL_MS;
+  assert.equal(lab.route(host,context,end + DECISION_MS),'proxy');
+});
+
+test('direct failure immediately changes future simulated decisions only and imposes cooldown', () => {
+  const lab = createAlternatingLab(); baseline(lab);
+  const at = base+100;
+  assert.equal(lab.startTrial(host,context,at),true);
+  assert.equal(lab.observe(sample('direct',{result:'failure'}),context,at+1),true);
+  assert.equal(lab.route(host,context,at+1),'proxy');
+  assert.equal(lab.startTrial(host,context,at+COOLDOWN_MS),false);
+  // The simulator does not issue requests and clears old samples after failure.
+  assert.equal(lab.startTrial(host,context,at+COOLDOWN_MS+1),false);
+});
+
+test('trial times out to proxy even if no event arrives', () => {
+  const lab = createAlternatingLab(); baseline(lab);
+  assert.equal(lab.startTrial(host,context,base+100),true);
+  assert.equal(lab.route(host,context,base+100+TRIAL_MS),'proxy');
+});
+
+test('different resource types are not mixed into a speed comparison', () => {
+  const lab = createAlternatingLab(); baseline(lab);
+  for (let n=0;n<3;n++) trial(lab,base+100+n*INTERVAL_MS,{type:'script'});
+  assert.equal(lab.route(host,context,base+101+2*INTERVAL_MS),'proxy');
+});
+
+test('slow direct samples do not win over proxy', () => {
+  const lab = createAlternatingLab(); baseline(lab);
+  for (let n=0;n<3;n++) trial(lab,base+100+n*INTERVAL_MS,{durationMs:700});
+  assert.equal(lab.route(host,context,base+101+2*INTERVAL_MS),'proxy');
+});
+
+test('cache, redirects, uncertain routes and stale configuration are discarded', () => {
+  const lab = createAlternatingLab();
+  for (const extra of [{stable:false},{redirected:true},{fromCache:true},{route:'direct'},{type:'unsupported'}]) {
+    assert.equal(lab.observe(sample('proxy',extra),context,base),false);
+  }
+  assert.equal(lab.startTrial(host,context,base+1),false);
+});
+
+test('withdrawal, generation change and clock rollback clear the simulated state', () => {
+  for (const altered of [{...context,consent:false},{...context,directTrialConsent:false},{...context,simulationOnly:false},{...context,epoch:'other'}]) {
+    const lab=createAlternatingLab(); baseline(lab); assert.equal(lab.startTrial(host,context,base+100),true);
+    assert.equal(lab.route(host,altered,base+101),'proxy');
+    assert.equal(lab.route(host,context,base+102),'proxy');
+  }
+  const lab=createAlternatingLab(); baseline(lab);
+  assert.equal(lab.startTrial(host,context,base+100),true);
+  assert.equal(lab.route(host,context,base),'proxy');
+});
+
+test('simulation uses exact hosts, leaves conventional rules unchanged and limits entries', () => {
+  const lab=createAlternatingLab(); baseline(lab); assert.equal(lab.startTrial(host,context,base+100),true);
+  const pac=buildAlternatingLabPac(settings,lab,context,base+100);
+  assert.equal(evaluate(pac,host,base+100),'DIRECT');
+  assert.equal(evaluate(pac,'child.images.example.com',base+100),'PROXY 127.0.0.1:7890');
+  assert.equal(evaluate(pac,'other.example.com',base+100),'PROXY 127.0.0.1:7890');
+  assert.equal(evaluate(pac,host,base+100+TRIAL_MS),'PROXY 127.0.0.1:7890');
+  assert.equal(settings.mode,'direct'); assert.equal(settings.blacklist.length,1); assert.equal(settings.whitelist.length,1);
+  for(let n=1;n<LIMIT;n++) assert.equal(lab.observe(sample('proxy',{host:`h${n}.example.com`}),context,base+101),true);
+  assert.equal(lab.size,LIMIT);
+  assert.equal(lab.observe(sample('proxy',{host:'overflow.example.com'}),context,base+101),false);
+});
+
+test('local, IP, malformed hosts, URLs and unauthorised contexts cannot start trials', () => {
+  const lab=createAlternatingLab();
+  for(const h of ['localhost','127.0.0.1','a.local','https://example.com/path','']) assert.equal(lab.observe(sample('proxy',{host:h}),context,base),false);
+  assert.equal(lab.observe(sample('proxy'),{...context,simulationOnly:false},base),false);
+  assert.equal(lab.size,0);
+});

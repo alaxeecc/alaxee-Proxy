@@ -82,6 +82,7 @@ jobs:
       - name: Compare webRequest events for local fixture routes
         env:
           ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_ALTERNATE: "1"
           ALAXEE_LAB_HEADED: "1"
           SMART_LAB_NO_SANDBOX: "1"
         run: |
