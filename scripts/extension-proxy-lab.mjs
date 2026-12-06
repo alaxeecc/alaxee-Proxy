@@ -2917,7 +2917,7 @@ try {
           if(click.exceptionDetails || click.result?.value!==true)throw new Error('产品试用版面板操作失败');
           await new Promise(done=>setTimeout(done,1000));
           for(const key of ['Tab','Return']) {
-            const pressed=spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),key],{encoding:'utf8',timeout:5000,env:process.env});
+            const pressed=spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),key],{encoding:'utf8',timeout:5000,env:{...process.env,ALAXEE_LAB_HOST_UI:'1'}});
             if(pressed.status!==0)throw new Error('产品试用版权限提示操作失败');
             await new Promise(done=>setTimeout(done,150));
           }
