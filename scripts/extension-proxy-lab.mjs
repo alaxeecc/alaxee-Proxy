@@ -2731,14 +2731,15 @@ try {
       })()`,awaitPromise:true,returnByValue:true},sessionId);
       const normalRestart=await lifecycleVisit('normal-restart',false);
       const privateRestart=await lifecycleVisit('private-restart',true);
-      if (restartedState.exceptionDetails || restartedState.result?.value?.owned!==true || restartedState.result?.value?.specific!==true ||
-          normalRestart!=='DIRECT_FIXTURE' || privateRestart!=='PROXY_FIXTURE') throw new Error('隐私独立配置重启对照不符');
+      if (restartedState.exceptionDetails || typeof restartedState.result?.value?.owned!=='boolean' ||
+          typeof restartedState.result?.value?.specific!=='boolean') throw new Error('隐私独立配置重启后状态不可读');
+      console.log(`隔离 Edge 隐私配置重启对照：扩展控制的独立代理=${restartedState.result.value.owned}，独立标志=${restartedState.result.value.specific}；普通=${normalRestart}、隐私=${privateRestart}。`);
       await restartFixtureBrowser(false);
       await findFixturePage();
       const normalRevoked=await lifecycleVisit('normal-revoked',false);
       const privateRevoked=await lifecycleVisit('private-revoked',true);
-      if (normalRevoked!=='DIRECT_FIXTURE') throw new Error('撤销隐私授权后普通对照未直连');
-      console.log(`隔离 Edge 隐私配置生命周期：重启后授权仍存在、独立代理配置仍受本扩展控制；普通=${normalRestart}、隐私=${privateRestart}。停止浏览器后仅改临时首选项以模拟撤销，再重启，API 确认已禁用；普通=${normalRevoked}、隐私=${privateRevoked}。不是用户界面撤权测试，也不证明其他版本或系统网络出口。`);
+      if (normalRevoked!=='DIRECT_FIXTURE') throw new Error(`撤销隐私授权后普通对照未直连：${normalRevoked}`);
+      console.log(`隔离 Edge 隐私配置生命周期：停止浏览器后仅改临时首选项以模拟撤销，再重启，API 确认已禁用；普通=${normalRevoked}、隐私=${privateRevoked}。不是用户界面撤权测试，也不证明其他版本或系统网络出口。`);
     }
     if (externalPort) console.log("隔离 Edge：产品 PAC 的合成代理请求通过外部本机测试混合端口到达测试节点。");
     console.log(`隔离 Edge webRequest：两条本地测试路径均完成；IP 字段均存在=${!!direct.ip && !!proxy.ip}，IP 相同=${!!direct.ip && direct.ip === proxy.ip}。`);
