@@ -119,7 +119,20 @@ async function startFixture(label) {
     let url;
     try { url = new URL(req.url, `http://${req.headers.host}`); } catch { res.writeHead(400); res.end(); return; }
     const hostname = url.hostname.replace(/\.$/, "");
-    if (hostname === "page.alaxee.test" && url.pathname === "/lab-page" && label === "DIRECT_FIXTURE") {
+    if (hostname === '127.0.0.1' && url.pathname === '/lab-sw-page' && label === 'DIRECT_FIXTURE') {
+      res.writeHead(200, {'Content-Type':'text/html','Cache-Control':'no-store'});
+      res.end('<!doctype html><title>Fixture service worker</title><body>FIXTURE_SW_PAGE</body>');
+    } else if (hostname === '127.0.0.1' && url.pathname === '/lab-fixture-sw.js' && label === 'DIRECT_FIXTURE') {
+      res.writeHead(200, {'Content-Type':'application/javascript','Cache-Control':'no-store'});
+      res.end(`self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
+        self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+        self.addEventListener('fetch', event => {
+          const url = new URL(event.request.url);
+          if (url.hostname === 'route.alaxee.test' && url.pathname === '/lab-alternating' && url.searchParams.get('sw') === '1') {
+            event.respondWith(new Response('SERVICE_WORKER', {status:200, headers:{'Content-Type':'text/plain','Content-Length':'14','Access-Control-Allow-Origin':'*'}}));
+          }
+        });`);
+    } else if (hostname === "page.alaxee.test" && url.pathname === "/lab-page" && label === "DIRECT_FIXTURE") {
       res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
       res.end(`<!doctype html><img id="lab-image" src="http://asset.alaxee.test:${server.address().port}/lab-asset"><img id="lab-redirect-image" src="http://redirect.alaxee.test:${server.address().port}/lab-redirect">`);
     } else if (hostname === "unpermitted.alaxee.test" && url.pathname === "/lab-unpermitted-page" && label === "DIRECT_FIXTURE") {
@@ -277,7 +290,7 @@ try {
     else manifest.permissions = [...manifest.permissions, "webRequest"];
     if (dnrControlLab) manifest.permissions.push('declarativeNetRequest');
     manifest.host_permissions = ["http://route.alaxee.test/*", "http://page.alaxee.test/*", "http://asset.alaxee.test/*", "http://redirect.alaxee.test/*", "https://secure.alaxee.test/*"];
-    if (process.env.ALAXEE_LAB_ALTERNATE === "1") manifest.host_permissions.push('http://other.alaxee.test/*');
+    if (process.env.ALAXEE_LAB_ALTERNATE === "1") manifest.host_permissions.push('http://other.alaxee.test/*','http://127.0.0.1/*');
     if (hostUiLab) {
       manifest.host_permissions = manifest.host_permissions.filter(origin => origin !== 'http://route.alaxee.test/*');
       manifest.optional_host_permissions = ['http://route.alaxee.test/*'];
@@ -1360,6 +1373,44 @@ try {
       } while(Date.now()<cacheStateUntil);
       if (cacheState.route!=='proxy' || cacheState.handled !== (cacheEvent.fromCache ? 3 : 4)) throw new Error('缓存对照样本处理不符');
       console.log(`隔离 Edge 缓存对照：代理响应后切换直连再请求同 URL，完成事件 fromCache=${cacheEvent.fromCache}，服务器标记=${cached.result.value}；缓存结果不计样本。仅本机受控请求。`);
+      // The synthetic loopback page installs its own fixture service worker.
+      // Unlike the extension worker, it can synthesize replies without a
+      // network request; only synthetic domains are ever requested here.
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
+      const swPage=await cdp.send('Target.createTarget',{url:`http://127.0.0.1:${originPort}/lab-sw-page`});
+      const swSession=(await cdp.send('Target.attachToTarget',{targetId:swPage.targetId,flatten:true})).sessionId;
+      let swPageReady=false;
+      const swPageUntil=Date.now()+20000;
+      do {
+        try { const page=await cdp.send('Runtime.evaluate',{expression:"document.readyState==='complete' && document.body?.innerText==='FIXTURE_SW_PAGE'",returnByValue:true},swSession); swPageReady=page.result?.value===true; }
+        catch(error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+        if (!swPageReady) await new Promise(done=>setTimeout(done,100));
+      } while(!swPageReady && Date.now()<swPageUntil);
+      if (!swPageReady) throw new Error('页面 service worker 对照页面未就绪');
+      const swRegistered=await cdp.send('Runtime.evaluate',{expression:"navigator.serviceWorker.register('/lab-fixture-sw.js').then(()=>navigator.serviceWorker.ready).then(()=>true)",awaitPromise:true,returnByValue:true},swSession);
+      if (swRegistered.exceptionDetails || swRegistered.result?.value!==true) throw new Error('页面 service worker 未注册');
+      let controlled=false;
+      const controlledUntil=Date.now()+5000;
+      do {
+        controlled=(await cdp.send('Runtime.evaluate',{expression:'!!navigator.serviceWorker.controller',returnByValue:true},swSession)).result?.value===true;
+        if (!controlled) await new Promise(done=>setTimeout(done,100));
+      } while(!controlled && Date.now()<controlledUntil);
+      if (!controlled) throw new Error('页面 service worker 未取得对测试页面的控制');
+      const swProxyBefore=alternatingProxy, swDirectBefore=alternatingDirect;
+      const swEventsBefore=(await cdp.send('Runtime.evaluate',{expression:'alternatingEvents.length',returnByValue:true},sessionId)).result?.value;
+      for(let i=0;i<3;i++) {
+        const swUrl=`http://route.alaxee.test:${originPort}/lab-alternating?sw=1&n=${i}`;
+        const result=await cdp.send('Runtime.evaluate',{expression:`fetch(${JSON.stringify(swUrl)}).then(r=>r.text())`,awaitPromise:true,returnByValue:true},swSession);
+        if (result.exceptionDetails || result.result?.value!=='SERVICE_WORKER') throw new Error('页面 service worker 未合成预期响应');
+      }
+      await new Promise(done=>setTimeout(done,1000));
+      const swEventsAfter=(await cdp.send('Runtime.evaluate',{expression:'alternatingEvents.length',returnByValue:true},sessionId)).result?.value;
+      const swState=await autoMessage({type:'LAB_ALTERNATING_STATE'});
+      if (alternatingProxy!==swProxyBefore || alternatingDirect!==swDirectBefore || !Number.isInteger(swEventsAfter) || swEventsAfter<swEventsBefore || swState.handled>3) throw new Error('页面 service worker 对照服务器计数异常');
+      const swUnregister=await cdp.send('Runtime.evaluate',{expression:"navigator.serviceWorker.getRegistration().then(r=>r?.unregister())",awaitPromise:true,returnByValue:true},swSession);
+      if (swUnregister.exceptionDetails || swUnregister.result?.value!==true) throw new Error('页面 service worker 夹具清理失败');
+      await cdp.send('Target.closeTarget',{targetId:swPage.targetId});
+      console.log(`隔离 Edge 页面 service worker 对照：三次请求由本机页面 worker 合成响应、服务器未收到；页面监听器事件=${swEventsAfter-swEventsBefore}，实验后台计入=${swState.handled}，结束路线=${swState.route}。仅测试夹具，不能推断全部网站。`);
       // Hold one request at the proxy while three independent requests trigger
       // an automatic switch to direct. The old completion must be discarded.
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
