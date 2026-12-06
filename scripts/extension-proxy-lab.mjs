@@ -517,7 +517,16 @@ try {
       async function grant() {
         if (optionalDnrHost) {
           console.log('隔离可选 host DNR 对照：开始请求两个可选 API。');
-          const start=await cdp.send('Runtime.evaluate',{expression:`globalThis.fixtureApiSettled=false; globalThis.fixtureApiDecision=chrome.permissions.request(${JSON.stringify(permissions)}).catch(e=>'error: '+String(e?.message||e)).finally(()=>fixtureApiSettled=true); true`,userGesture:true,returnByValue:true},sessionId);
+          const startPromise=cdp.send('Runtime.evaluate',{expression:`globalThis.fixtureApiSettled=false; globalThis.fixtureApiDecision=chrome.permissions.request(${JSON.stringify(permissions)}).catch(e=>'error: '+String(e?.message||e)).finally(()=>fixtureApiSettled=true); true`,userGesture:true,returnByValue:true},sessionId);
+          // This optional API can synchronously block the renderer on a modal
+          // prompt, so send the keys before awaiting the CDP evaluation.
+          await new Promise(done=>setTimeout(done,1000));
+          for (const key of ['Tab','Return']) {
+            const sent=spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),key],{encoding:'utf8',timeout:5000,env:process.env});
+            if (sent.status!==0) throw new Error('可选 host DNR 首次提示按键失败');
+            await new Promise(done=>setTimeout(done,150));
+          }
+          const start=await startPromise;
           if (start.exceptionDetails || start.result?.value!==true) throw new Error('可选 host DNR 权限请求未启动');
           await new Promise(done=>setTimeout(done,1000));
           let settled;
