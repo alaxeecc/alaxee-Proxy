@@ -146,6 +146,8 @@ try {
       await wait(1000);await learnFetch(3+trial*2);phase=`trial-${trial}`;await inPac(true);await learnFetch(4+trial*2);
       if(trial<2){phase=`after-trial-${trial}`;await inPac(false);}
     }
+    await until(()=>evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.status==='active' && s.progress?.decisions>=1)"),'暂定直连策略');
+    await cdp.send('Target.activateTarget',{targetId:panel.target});
     await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-progress')?.textContent.includes('1 个域名暂定直连')"),'暂定直连显示');
     const prior=learnRoutes.length;
     await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-compare');p.querySelector('textarea').value='https://learn.example/';p.querySelector('button').click();return true})()",true);
