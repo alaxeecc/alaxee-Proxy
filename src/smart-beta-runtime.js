@@ -7,15 +7,17 @@
 import {buildChromeProxyConfig, proxyConfigEquals} from './core.js';
 import {createSmartBetaPolicy, buildSmartBetaPac} from './smart-beta-policy.js';
 import {createSmartBetaObserver} from './smart-beta-observer.js';
+import {compareTargets,probeComparisonTarget,validateComparisonTargets} from './smart-beta-measure.js';
 
-export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isRegularTab,now=Date.now}) {
+export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isRegularTab,now=Date.now,probe=probeComparisonTarget}) {
   if (!writer || typeof readSettings!=='function' || typeof hasPermissions!=='function' || typeof isRegularTab!=='function') throw new TypeError('invalid beta runtime dependencies');
   let generation=0, policy=null, observer=null, context=null, settings=null, expected=null, applying=false;
-  let status='off', observations=0;
+  let status='off', observations=0, comparison=null;
   const getStatus=()=>({status,active:status==='active',observations,
-    ...(status==='active' && policy ? {progress:policy.summary(context,now()),updating:applying} : {})});
+    ...(status==='active' && policy ? {progress:policy.summary(context,now()),updating:applying,comparing:comparison!==null} : {})});
   function invalidate() {
     generation++;
+    comparison?.abort();comparison=null;
     observer?.invalidate();
     observer=null;policy=null;context=null;settings=null;expected=null;applying=false;observations=0;
   }
@@ -47,7 +49,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     } catch {if(token!==generation)return {status:'cancelled'};status='recovery-required';return {status:'failed'};}
   }
   async function applyPlan(token) {
-    if (status!=='active' || token!==generation || !policy || !observer) return;
+    if (status!=='active' || token!==generation || !policy || !observer || comparison) return;
     const value={mode:'pac_script',pacScript:{data:buildSmartBetaPac(settings,policy,context,now()),mandatory:true}};
     if (expected && proxyConfigEquals(expected,value)) return;
     observer.invalidate();applying=true;
@@ -91,6 +93,39 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       return {status:'failed'};
     }
   }
+  async function compare({targets,consent}={}) {
+    // Validate before touching the browser proxy or initiating any request.
+    if(consent!==true)return {status:'consent-required'};
+    let urls;try{urls=validateComparisonTargets(targets);}catch{return {status:'invalid-targets'};}
+    if(status!=='active' || !expected || applying || comparison)return {status:'not-ready'};
+    const token=generation, controller=new AbortController(), smart=structuredClone(expected);
+    const baseline=buildChromeProxyConfig(settings);
+    const planned=urls.map(url=>policy.route(new URL(url).hostname,context,now()));
+    comparison=controller;observer.invalidate();applying=true;
+    let report=null, failure='failed', restored=false;
+    try {
+      report=await compareTargets({targets:urls,signal:controller.signal,probe,
+        switchMode:async mode=>{
+          if(token!==generation || controller.signal.aborted)return false;
+          const result=await writer.apply(mode==='baseline'?baseline:smart);
+          return token===generation && !controller.signal.aborted && ['applied','unchanged'].includes(result.status);
+        },
+        verify:async()=>token===generation && !controller.signal.aborted && (await writer.verify()).status==='owned'
+      });
+    } catch {failure=controller.signal.aborted?'cancelled':'failed';}
+    finally {
+      if(token===generation && status==='active') {
+        try {const result=await writer.apply(smart);restored=token===generation && ['applied','unchanged'].includes(result.status);}catch{}
+        if(token===generation){
+          comparison=null;applying=false;
+          if(!restored){invalidate();status='recovery-required';}
+        }
+      }
+    }
+    if(!restored)return {status:'recovery-required'};
+    return report ? {status:'completed',results:report,planned} : {status:failure};
+  }
+  function cancelComparison(){if(!comparison)return {status:'not-running'};comparison.abort();return {status:'cancelling'};}
   async function checkControl() {
     if(status!=='active') return getStatus();
     const token=generation;
@@ -112,6 +147,6 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     return observer[kind](details).catch(()=>{invalidate();status='recovery-required';return false;});
   }
   function routeForHost(host) {return status==='active' && policy ? policy.route(host,context,now()) : null;}
-  return {init,start,stop,manual,checkControl,getStatus,routeForHost,before,headers,redirect,
+  return {init,start,stop,manual,compare,cancelComparison,checkControl,getStatus,routeForHost,before,headers,redirect,
     complete:details=>finish(details,'complete'),error:details=>finish(details,'error')};
 }

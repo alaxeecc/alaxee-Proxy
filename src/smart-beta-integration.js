@@ -58,6 +58,8 @@ export function setupSmartBeta(api) {
         attach();
         return runtime.start({consent:message.consent===true,directTrialConsent:message.directTrialConsent===true});
       case 'SMART_BETA_STOP': return runtime.stop();
+      case 'SMART_BETA_COMPARE': return runtime.compare({targets:message.targets,consent:message.consent});
+      case 'SMART_BETA_COMPARE_CANCEL': return runtime.cancelComparison();
       case 'MANUAL_PROXY_WRITE': return runtime.manual(message.value);
       default: return null;
     }

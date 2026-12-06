@@ -6,13 +6,13 @@ import {buildChromeProxyConfig} from '../src/core.js';
 
 const settings={mode:'proxy',scheme:'http',host:'127.0.0.1',port:'7890',whitelist:[{host:'direct.example',includeSubdomains:false}],blacklist:[{host:'force.example',includeSubdomains:false}]};
 const event={url:'https://media.example/image?private=secret',method:'GET',tabId:1,type:'image',requestId:'x',timeStamp:100};
-function setup(){
+function setup(probe){
   const baseline=buildChromeProxyConfig(settings);let config=structuredClone(baseline),journal=null,clock=1000,permission=true;const writes=[];
   const io={readProxy:async()=>({levelOfControl:'controlled_by_this_extension',value:structuredClone(config)}),
     writeProxy:async value=>{config=structuredClone(value);writes.push(config);},readJournal:async()=>structuredClone(journal),
     writeJournal:async value=>{journal=structuredClone(value);},clearJournal:async()=>{journal=null;}};
   const writer=createSmartBetaWriter(io);
-  const runtime=createSmartBetaRuntime({writer,readSettings:async()=>settings,hasPermissions:async()=>permission,isRegularTab:async id=>id===1,now:()=>clock});
+  const runtime=createSmartBetaRuntime({writer,readSettings:async()=>settings,hasPermissions:async()=>permission,isRegularTab:async id=>id===1,now:()=>clock,...(probe?{probe}:{})});
   return {runtime,baseline,writes,get config(){return config;},set config(value){config=value;},get journal(){return journal;},tick(){clock++;},deny(){permission=false;},get clock(){return clock;}};
 }
 function route(config,host,now) {return new Function('Date',`${config.pacScript.data}\nreturn FindProxyForURL` )({now:()=>now})(`https://${host}/`,host);}
@@ -92,4 +92,39 @@ test('control change is detected without waiting for another sample',async()=>{
   const f=setup();await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
   const foreign={mode:'pac_script',pacScript:{data:'external',mandatory:true}};f.config=foreign;
   assert.equal((await f.runtime.checkControl()).status,'recovery-required');assert.deepEqual(f.config,foreign);
+});
+
+
+test('paired comparison alternates configurations, pauses learning and restores smart PAC',async()=>{
+  let f, calls=[];
+  f=setup(async url=>{calls.push({url,config:structuredClone(f.config)});return {ok:true,ms:25};});
+  await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});const smart=structuredClone(f.config);
+  const before=f.writes.length;
+  assert.equal((await f.runtime.compare({targets:['https://site.example/'],consent:false})).status,'consent-required');
+  assert.equal((await f.runtime.compare({targets:['https://site.example/?secret=1'],consent:true})).status,'invalid-targets');
+  assert.equal(f.writes.length,before);
+  const result=await f.runtime.compare({targets:['https://site.example/'],consent:true});
+  assert.equal(result.status,'completed');assert.equal(calls.length,8);
+  assert.deepEqual(calls.map(c=>JSON.stringify(c.config)===JSON.stringify(f.baseline)),[true,false,false,true,true,false,false,true]);
+  assert.deepEqual(f.config,smart);assert.equal(f.runtime.getStatus().status,'active');assert.equal(f.runtime.getStatus().comparing,false);
+  assert.equal(result.results[0].baseline.successes,4);assert.equal(result.results[0].smart.successes,4);
+  assert.equal(JSON.stringify(result).includes('site.example'),false);
+});
+
+test('stop during comparison aborts and restores baseline without late writes',async()=>{
+  let begin;const entered=new Promise(resolve=>{begin=resolve;});
+  const f=setup((_url,signal)=>new Promise(resolve=>{begin();signal.addEventListener('abort',()=>resolve({ok:false}),{once:true});}));
+  await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  const comparing=f.runtime.compare({targets:['https://site.example/'],consent:true});await entered;
+  assert.equal(f.runtime.getStatus().comparing,true);
+  assert.equal((await f.runtime.stop()).status,'off');
+  await comparing;assert.deepEqual(f.config,f.baseline);assert.equal(f.runtime.getStatus().status,'off');assert.equal(f.journal,null);
+});
+
+test('foreign proxy during comparison invalidates results and is not overwritten',async()=>{
+  let f;const foreign={mode:'pac_script',pacScript:{data:'foreign',mandatory:true}};
+  f=setup(async()=>{f.config=foreign;return {ok:true,ms:10};});
+  await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  const result=await f.runtime.compare({targets:['https://site.example/'],consent:true});
+  assert.equal(result.status,'recovery-required');assert.deepEqual(f.config,foreign);assert.equal(f.runtime.getStatus().status,'recovery-required');
 });

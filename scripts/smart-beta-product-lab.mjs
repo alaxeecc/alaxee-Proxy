@@ -9,6 +9,8 @@ import {copyFile,mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname,join,resolve} from 'node:path';
 import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
 import {resolveRuntimeFiles} from './runtime-files.mjs';
 import {buildChromeProxyConfig} from '../src/core.js';
 
@@ -37,10 +39,16 @@ try {
   await writeFile(join(extension,'manifest.json'),JSON.stringify(manifest));
   await writeFile(join(extension,'fixture.html'),'<!doctype html><title>isolated fixture</title>');
   const origin=await server('DIRECT_FIXTURE');servers.push(origin);const proxy=await server('PROXY_FIXTURE');servers.push(proxy);
-  const settings={mode:'proxy',scheme:'http',host:'127.0.0.1',port:String(proxy.address().port),localBypass:true,whitelist:[],blacklist:[]};
+  const proxySourcePorts=new Set();const comparisonRoutes=[];
+  const tls=https.createServer({cert:await readFile(join(root,'tests/fixtures/smart-routing/lab-cert.pem')),key:await readFile(join(root,'tests/fixtures/smart-routing/lab-key.pem'))},(req,res)=>{
+    comparisonRoutes.push(proxySourcePorts.has(req.socket.remotePort)?'proxy':'direct');const body='COMPARISON_FIXTURE';
+    res.writeHead(200,{'Content-Type':'text/plain','Content-Length':String(body.length),'Cache-Control':'no-store'});res.end(body);
+  });await new Promise((resolve,reject)=>{tls.once('error',reject);tls.listen(0,'127.0.0.1',resolve);});servers.push(tls);
+  proxy.on('connect',(_req,client,head)=>{const upstream=net.connect(tls.address().port,'127.0.0.1',()=>{proxySourcePorts.add(upstream.localPort);client.write('HTTP/1.1 200 Connection Established\r\n\r\n');if(head.length)upstream.write(head);upstream.pipe(client);client.pipe(upstream);});upstream.on('error',()=>client.destroy());client.on('error',()=>upstream.destroy());});
+  const settings={mode:'proxy',scheme:'http',host:'127.0.0.1',port:String(proxy.address().port),localBypass:true,whitelist:[{host:'probe.example',includeSubdomains:false},{host:'probe2.example',includeSubdomains:false}],blacklist:[]};
   const config=buildChromeProxyConfig(settings);
   const args=['--disable-gpu','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--disable-sync',
-    '--host-resolver-rules=MAP route.alaxee.test 127.0.0.1, MAP failure.alaxee.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',`--user-data-dir=${profile}`,
+    `--host-resolver-rules=MAP route.alaxee.test 127.0.0.1, MAP failure.alaxee.test 127.0.0.1, MAP probe.example 127.0.0.1:${tls.address().port}, MAP probe2.example 127.0.0.1:${tls.address().port}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`, '--ignore-certificate-errors',`--user-data-dir=${profile}`,
     `--disable-extensions-except=${extension}`,`--load-extension=${extension}`,'--remote-debugging-port=0','--remote-allow-origins=*','about:blank'];
   if(process.env.SMART_LAB_NO_SANDBOX==='1')args.push('--no-sandbox');
   const env={PATH:process.env.PATH??'/usr/bin:/bin',HOME:dir,LANG:'C',DISPLAY:process.env.DISPLAY,
@@ -105,7 +113,18 @@ try {
   if(await evaluate(fixture.session,"chrome.permissions.contains({permissions:['webRequest'],origins:['<all_urls>']})")!==true)throw new Error('重启后可选权限未保留');
   await prepare(fixture);panel=await openPanel();await enable(panel,false);const after=await samplePhase(fixture,panel,true);
   if(after.direct!==true || after.fourth!=='DIRECT_FIXTURE')throw new Error(`重启后实际可选权限未完成试验：${JSON.stringify(after)}`);
-  await httpFailureTrial(fixture);await stopPanel(panel,fixture);
-  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名样本进度与试验阶段；另一虚构域名直连收到 HTTP 503 后回代理，停止后普通代理已恢复。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
+  await httpFailureTrial(fixture);
+  const compare=await evaluate(panel.session,`(async()=>{
+    const p=document.querySelector('.smart-beta-compare');p.querySelector('textarea').value='https://probe.example/\\nhttps://probe2.example/';
+    p.querySelector('input').click();p.querySelector('button').click();
+    return true;
+  })()`,true);
+  if(compare!==true)throw new Error('对照面板未启动');
+  const report=await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-compare-result')?.textContent.includes('地址 2（') && document.querySelector('.smart-beta-compare-result')?.textContent"),'对照测试完成',45000);
+  if(!report.includes('普通 4/4 成功') || !report.includes('智能 4/4 成功'))throw new Error('对照请求未全部成功: '+report);
+  const routeCounts={proxy:comparisonRoutes.filter(x=>x==='proxy').length,direct:comparisonRoutes.filter(x=>x==='direct').length};
+  if(routeCounts.proxy!==8 || routeCounts.direct!==8)throw new Error('隔离测试实际路线不符 '+JSON.stringify(routeCounts));
+  await stopPanel(panel,fixture);
+  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名进度；另一虚构域名直连收到 HTTP 503 后回代理；两个虚构 HTTPS 地址各 8 次对照，服务端确认直连 8 次、代理 8 次；停止后普通代理已恢复。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
 } catch(error){console.error(`隔离 Edge 产品试用版可选权限对照未完成：${error.message}`);process.exitCode=1;}
 finally {cdp?.close();if(child?.pid && child.exitCode===null && child.signalCode===null){const exited=new Promise(resolve=>child.once('exit',resolve));child.kill('SIGTERM');await timeout(exited,3000,'停止超时').catch(()=>child.kill('SIGKILL'));}for(const s of servers){s.closeAllConnections();await new Promise(resolve=>s.close(resolve));}if(dir)await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200}).catch(()=>{});}

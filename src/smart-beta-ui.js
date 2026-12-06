@@ -22,7 +22,23 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   actions.append(start,stop,revoke);
   const state=make('p','读取试用状态中','microcopy');state.setAttribute('role','status');state.setAttribute('aria-live','polite');
   const progress=make('div',null,'smart-beta-progress');progress.hidden=true;
-  body.append(warning,row,actions,state,progress);panel.append(summary,body);mount.append(panel);
+  const comparePanel=make('div',null,'smart-beta-compare');
+  comparePanel.append(make('strong','多地址对照测试（手动）'));
+  comparePanel.append(make('p','仅对你控制且允许测试的 HTTPS 地址发起 GET，不带登录凭据；每个地址重复 8 次，最多 3 个地址。会交替切换整个浏览器的普通代理配置，可能影响其他页面及 InPrivate；请在独立配置中关闭其他页面。测试结果只留在当前面板。'));
+  comparePanel.append(make('p','测试地址可能收到真实 IP、DNS 或 TLS 信息；请求可能有副作用。仅输入不含密码、查询或片段的地址，不跟随跳转，超时、错误或超过 2 MB 记为失败。代理模式是浏览器配置，不证明真实出口。'));
+  const targetLabel=make('label','测试地址（每行一个，最多三个）');targetLabel.htmlFor='smart-beta-targets';
+  const targets=make('textarea');targets.id='smart-beta-targets';targets.rows=3;targets.placeholder='https://example.com/';targets.spellcheck=false;
+  const compareRow=make('label',null,'check-row');
+  const compareConsent=make('input');compareConsent.type='checkbox';
+  const compareCheck=make('span',null,'custom-check');compareCheck.setAttribute('aria-hidden','true');
+  compareRow.append(compareConsent,compareCheck,make('span','我确认测试地址安全，并接受请求和代理切换风险'));
+  const compareActions=make('div',null,'backup-actions');
+  const compareButton=make('button','开始对照测试','secondary-button');compareButton.type='button';compareButton.disabled=true;
+  const cancelButton=make('button','取消对照测试','secondary-button');cancelButton.type='button';cancelButton.disabled=true;
+  compareActions.append(compareButton,cancelButton);
+  const compareResult=make('div','先开启智能试用并确保普通代理可用，再手动开始测试。','smart-beta-compare-result');compareResult.setAttribute('role','status');
+  comparePanel.append(targetLabel,targets,compareRow,compareActions,compareResult);
+  body.append(warning,row,actions,state,progress,comparePanel);panel.append(summary,body);mount.append(panel);
   const labels={off:'试用未开启。',active:'试用已开启；图标状态可能显示未知，不代表实际网络出口。',starting:'正在开启试用。',stopping:'正在停止试用。',recovering:'正在检查上次的代理设置。',
     'recovery-required':'试用已停止或状态不确定。请检查代理设置；可点击停止重试恢复。'};
   let busy=false, alive=true, lastStatus=null, notice='';
@@ -41,6 +57,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
         make('p','仅显示本地内存中的策略估计，不含网址；不同域名及资源不能直接累计。不是实际出口、加速效果或隐私安全的证明。')
       );
     }
+    compareButton.disabled=busy || status!=='active' || result?.comparing===true;cancelButton.disabled=result?.comparing!==true;
     start.disabled=busy || status!=='off';stop.disabled=busy || !['active','starting','recovery-required'].includes(status);revoke.disabled=busy || status==='active' || status==='starting';}
   function refresh(){if(!alive)return;send({type:'SMART_BETA_STATUS'},display);}
   const timer=setInterval(refresh,2000);
@@ -64,6 +81,22 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
       });
     });}catch{busy=false;state.textContent=notice='无法请求权限，试用未开启。';start.disabled=false;}
   });
+  compareButton.addEventListener('click',()=>{
+    if(!compareConsent.checked){compareResult.textContent='请先确认对照测试的请求与代理切换风险。';return;}
+    const lines=targets.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+    compareButton.disabled=true;cancelButton.disabled=false;compareResult.textContent='对照测试进行中，请勿关闭此面板或更改代理；可点击取消。';
+    send({type:'SMART_BETA_COMPARE',targets:lines,consent:true},result=>{
+      cancelButton.disabled=true;
+      if(result?.status==='completed'){
+        const description=make('p','同一地址各 4 次普通配置和 4 次智能配置，顺序交错；不等于页面加载或真实路线。成功请求的中位数与 P90 不包含失败；失败数单独列出。');
+        const rows=result.results.map((r,i)=>make('p',`地址 ${r.target}（智能配置开始时策略：${result.planned?.[i]==='direct'?'暂定直连':'代理'}）：普通 ${r.baseline.successes}/${r.baseline.attempts} 成功，中位数 ${r.baseline.medianMs??'—'} ms，P90 ${r.baseline.p90Ms??'—'} ms；智能 ${r.smart.successes}/${r.smart.attempts} 成功，中位数 ${r.smart.medianMs??'—'} ms，P90 ${r.smart.p90Ms??'—'} ms。`));
+        compareResult.replaceChildren(description,...rows,make('p','数据量小且存在时间、连接复用、DNS 和系统 VPN 等干扰；仅用于对照这些资源，不能证明总体体验或出口。'));
+      }else compareResult.textContent=({cancelled:'测试已取消，已尝试恢复智能配置。', 'invalid-targets':'地址无效：请填 1 至 3 个不同的 HTTPS 地址，不含查询、片段、凭据或端口。', 'not-ready':'请先开启智能试用并等待配置更新完成。', 'recovery-required':'测试中断或恢复未确认，请立即停止试用并检查浏览器代理设置。'})[result?.status]??'测试未完成；已尝试恢复智能配置，请检查代理设置。';
+      refresh();
+    });
+    refresh();
+  });
+  cancelButton.addEventListener('click',()=>{send({type:'SMART_BETA_COMPARE_CANCEL'},()=>{});compareResult.textContent='正在取消并尝试恢复配置。';cancelButton.disabled=true;});
   stop.addEventListener('click',()=>{if(busy)return;notice='';busy=true;stop.disabled=true;send({type:'SMART_BETA_STOP'},result=>{busy=false;if(result?.status==='off')consent.checked=false;display(result);});});
   revoke.addEventListener('click',()=>{if(busy)return;notice='';busy=true;revoke.disabled=true;try{api.permissions.remove({permissions:['webRequest'],origins:['<all_urls>']},removed=>{const error=api.runtime.lastError;busy=false;state.textContent=notice=error || removed!==true?'撤销权限失败，请在扩展管理页检查。':'已撤销观察权限。';revoke.disabled=false;});}catch{busy=false;state.textContent=notice='撤销权限失败，请在扩展管理页检查。';}});
   refresh();
