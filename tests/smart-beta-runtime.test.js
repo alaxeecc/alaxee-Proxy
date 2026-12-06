@@ -59,7 +59,9 @@ test('startup recovers session journal only if owned and never resumes learning'
   for(let n=0;n<3;n++) await sample(f,n);
   assert.equal(route(f.config,'media.example',f.clock),'DIRECT');
   assert.equal((await f.runtime.init()).status,'off');assert.deepEqual(f.config,f.baseline);assert.equal(f.journal,null);
+  assert.equal(f.runtime.getStatus().recoveryNotice,'worker-restored');
   assert.equal(await sample(f,99),false);
+  await f.runtime.start({consent:true,directTrialConsent:true});assert.equal(f.runtime.getStatus().recoveryNotice,undefined);
 });
 
 test('stopping during delayed permission check prevents start and writes nothing',async()=>{

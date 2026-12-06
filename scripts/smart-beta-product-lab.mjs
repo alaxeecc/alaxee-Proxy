@@ -168,7 +168,21 @@ try {
   await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-compare-result')?.textContent.includes('测试已取消')"),'取消完成');
   const restored=await evaluate(fixture.session,`(async()=>{const p=await chrome.proxy.settings.get({incognito:false});const s=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});return p.value?.pacScript?.data===${JSON.stringify(smartPac)} && s.status==='active' && s.comparing===false;})()`);
   if(restored!==true)throw new Error('取消对照后智能配置未恢复');
-  await stopPanel(panel,fixture);
-  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名进度；另一虚构域名直连收到 HTTP 503 后回代理；两个虚构 HTTPS 地址各 8 次对照，服务端确认直连 8 次、代理 8 次；第三个域名经真实间隔学习（期间测试页显式保持后台运行）后，面板交错对照并由服务端确认各 4 次代理与直连，耗时报告=${learnedReport}；慢请求中途取消后智能配置已恢复；停止后普通代理已恢复。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
+  // Exercise the actual optional-permission product worker, not the fixture
+  // copy: close the panel, stop the worker, then explicitly wake it and check
+  // that the session journal restores the ordinary PAC and exposes the reason.
+  await cdp.send('Target.closeTarget',{targetId:panel.target});await wait(500);
+  await cdp.send('ServiceWorker.enable',{},fixture.session);
+  let workerStopped=false;const stopUntil=Date.now()+10000;
+  do {
+    await cdp.send('ServiceWorker.stopAllWorkers',{},fixture.session);await wait(150);
+    workerStopped=!(await cdp.send('Target.getTargets')).targetInfos.some(t=>t.type==='service_worker' && t.url===`chrome-extension://${id}/background.js`);
+  } while(!workerStopped && Date.now()<stopUntil);
+  if(!workerStopped)throw new Error('无法确认产品后台已停止');
+  const wake=await evaluate(fixture.session,`(async()=>{const s=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});const p=await chrome.proxy.settings.get({incognito:false});const j=await chrome.storage.session.get('smartBetaSessionJournal');return {s,restored:p.levelOfControl==='controlled_by_this_extension' && p.value?.pacScript?.data===${JSON.stringify(config.pacScript.data)},journalCleared:!Object.hasOwn(j,'smartBetaSessionJournal')};})()`);
+  if(wake?.s?.status!=='off'||wake.s.recoveryNotice!=='worker-restored'||wake.restored!==true||wake.journalCleared!==true)throw new Error('后台唤醒恢复未确认 '+JSON.stringify(wake));
+  panel=await openPanel();
+  await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-panel [role=status]')?.textContent.includes('后台重新启动')"),'后台恢复提示');
+  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名进度；另一虚构域名直连收到 HTTP 503 后回代理；两个虚构 HTTPS 地址各 8 次对照，服务端确认直连 8 次、代理 8 次；第三个域名经真实间隔学习（期间测试页显式保持后台运行）后，面板交错对照并由服务端确认各 4 次代理与直连，耗时报告=${learnedReport}；慢请求中途取消后智能配置已恢复；强制停止并唤醒产品后台后，普通配置恢复、会话日志清除，面板显示后台重启提示。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
 } catch(error){console.error(`隔离 Edge 产品试用版可选权限对照未完成：${error.message}`);process.exitCode=1;}
 finally {cdp?.close();if(child?.pid && child.exitCode===null && child.signalCode===null){const exited=new Promise(resolve=>child.once('exit',resolve));child.kill('SIGTERM');await timeout(exited,3000,'停止超时').catch(()=>child.kill('SIGKILL'));}for(const s of servers){s.closeAllConnections();await new Promise(resolve=>s.close(resolve));}if(dir)await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200}).catch(()=>{});}

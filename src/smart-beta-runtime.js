@@ -12,8 +12,8 @@ import {compareTargets,probeComparisonTarget,validateComparisonTargets} from './
 export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isRegularTab,now=Date.now,probe=probeComparisonTarget}) {
   if (!writer || typeof readSettings!=='function' || typeof hasPermissions!=='function' || typeof isRegularTab!=='function') throw new TypeError('invalid beta runtime dependencies');
   let generation=0, policy=null, observer=null, context=null, settings=null, expected=null, applying=false;
-  let status='off', observations=0, comparison=null;
-  const getStatus=()=>({status,active:status==='active',observations,
+  let status='off', observations=0, comparison=null, recoveryNotice=null;
+  const getStatus=()=>({status,active:status==='active',observations,...(recoveryNotice?{recoveryNotice}:{}),
     ...(status==='active' && policy ? {progress:policy.summary(context,now()),updating:applying,comparing:comparison!==null} : {})});
   function invalidate() {
     generation++;
@@ -22,16 +22,17 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     observer=null;policy=null;context=null;settings=null;expected=null;applying=false;observations=0;
   }
   async function init() {
-    invalidate();const token=generation;status='recovering';
+    invalidate();const token=generation;status='recovering';recoveryNotice=null;
     try {
       const result=await writer.recover();
       if(token!==generation) return {status:'cancelled'};
       status=['nothing','restored'].includes(result.status) ? 'off' : 'recovery-required';
+      if(result.status==='restored')recoveryNotice='worker-restored';
       return {...getStatus(),recovery:result.status};
     } catch {if(token!==generation)return {status:'cancelled'};status='recovery-required';return {...getStatus(),recovery:'failed'};}
   }
   async function stop() {
-    invalidate();const token=generation;status='stopping';
+    invalidate();const token=generation;status='stopping';recoveryNotice=null;
     try {
       const result=await writer.stop();
       if(token!==generation) return {status:'cancelled'};
@@ -40,7 +41,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     } catch {if(token!==generation)return {status:'cancelled'};status='recovery-required';return {...getStatus(),recovery:'failed'};}
   }
   async function manual(value) {
-    invalidate();const token=generation;status='stopping';
+    invalidate();const token=generation;status='stopping';recoveryNotice=null;
     try {
       const result=await writer.manual(value);
       if(token!==generation) return {status:'cancelled'};
@@ -65,7 +66,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
   async function start({consent=false,directTrialConsent=false}={}) {
     if (status!=='off') return {status:'not-ready'};
     if (consent!==true || directTrialConsent!==true) return {status:'consent-required'};
-    invalidate();const token=generation;status='starting';
+    invalidate();const token=generation;status='starting';recoveryNotice=null;
     try {
       const authorized=await hasPermissions();
       if (token!==generation) return {status:'cancelled'};
