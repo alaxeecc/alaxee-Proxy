@@ -85,6 +85,12 @@ const hostUiLab = process.env.ALAXEE_LAB_HOST_UI === "1";
 const hostUiRequiredApi = hostUiLab && process.env.ALAXEE_LAB_HOST_UI_REQUIRED_API === "1";
 const hostFirstLab = hostUiLab && process.env.ALAXEE_LAB_HOST_FIRST === "1";
 const combinedGrantLab = hostUiLab && process.env.ALAXEE_LAB_COMBINED_GRANT === "1";
+// Broader optional-host declaration only in a disposable extension/profile;
+// the host resolver still prevents access to non-fixture external hosts.
+const allHostsLab = process.env.ALAXEE_LAB_ALL_HOSTS === '1';
+if (allHostsLab && (!hostUiLab || hostUiRequiredApi || hostFirstLab || combinedGrantLab)) {
+  console.error('全部 host 对照需要独立的可选 API 与首次授权实验'); process.exit(2);
+}
 // Separate disposable-profile experiment; never reload a user's extension.
 const extensionReloadLab = hostUiLab && process.env.ALAXEE_LAB_EXTENSION_RELOAD === '1';
 // Investigate Chromium's internal request-proxy activation only. This unused
@@ -301,7 +307,7 @@ try {
     if (process.env.ALAXEE_LAB_ALTERNATE === "1") manifest.host_permissions.push('http://other.alaxee.test/*','http://127.0.0.1/*');
     if (hostUiLab) {
       manifest.host_permissions = manifest.host_permissions.filter(origin => origin !== 'http://route.alaxee.test/*');
-      manifest.optional_host_permissions = ['http://route.alaxee.test/*'];
+      manifest.optional_host_permissions = [allHostsLab ? '<all_urls>' : 'http://route.alaxee.test/*'];
     }
   }
   await writeFile(manifestPath, JSON.stringify(manifest));
@@ -491,11 +497,11 @@ try {
     if (externalPort && (!/^\d{1,5}$/.test(externalPort) || Number(externalPort) < 1 || Number(externalPort) > 65535)) throw new Error("测试代理端口无效");
     const proxyPort = externalPort ? Number(externalPort) : localProxyPort;
     if (optionalApi) {
-      console.log(`可选权限对照：同时加载无 host 权限的必需 API 测试扩展=${process.env.ALAXEE_LAB_OPTIONAL_BASELINE === "1"}；临时副本额外必需 declarativeNetRequest=${dnrControlLab}（无规则）。`);
+      console.log(`可选权限对照：同时加载无 host 权限的必需 API 测试扩展=${process.env.ALAXEE_LAB_OPTIONAL_BASELINE === "1"}；临时副本额外必需 declarativeNetRequest=${dnrControlLab}（无规则）；可选 host 范围=${allHostsLab ? '<all_urls>' : '合成域名'}。`);
       // Test only the optional webRequest API permission. Synthetic host access
       // is still required in this disposable manifest; no host-grant UI is tested.
       const permissions = { permissions: ["webRequest", ...(optionalDnrLab ? ['declarativeNetRequest'] : [])] };
-      const hostPermission = { origins: ['http://route.alaxee.test/*'] };
+      const hostPermission = { origins: [allHostsLab ? '<all_urls>' : 'http://route.alaxee.test/*'] };
       async function hasHostPermission() {
         const state = await cdp.send("Runtime.evaluate", {expression:`chrome.permissions.contains(${JSON.stringify(hostPermission)})`,awaitPromise:true,returnByValue:true},sessionId);
         if (state.exceptionDetails || typeof state.result?.value !== 'boolean') throw new Error("实验 host 权限状态无法读取");

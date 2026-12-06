@@ -365,3 +365,28 @@ jobs:
             echo "::error title=Edge optional declarative API contrast::$details"
           fi
           exit "$status"
+      # Broader declaration, but DNS/network isolation and the listener still
+      # limit this test to the synthetic local fixture. Not a product grant.
+      - name: Compare optional all-URLs host authorization
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_HOST_UI: "1"
+          ALAXEE_LAB_ALL_HOSTS: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-all-hosts.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-all-hosts.log"
+          details=$(tail -20 "$RUNNER_TEMP/edge-all-hosts.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge optional all-host permission contrast::$details"
+          else
+            echo "::error title=Edge optional all-host permission contrast::$details"
+          fi
+          exit "$status"
