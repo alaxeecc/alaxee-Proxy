@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, copyFile, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+// Exercise only the disposable worker with fake Chrome APIs. This does not
+// establish actual browser route attribution or concurrent PAC semantics.
+test('experimental worker discards requests starting during PAC write/readback', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'alaxee-worker-test-'));
+  const oldChrome = globalThis.chrome;
+  try {
+    await mkdir(join(dir, 'scripts')); await mkdir(join(dir, 'src'));
+    for (const [source, dest] of [
+      ['tests/fixtures/browser-lab/alternating-worker.js', 'worker.js'],
+      ['scripts/smart-alternating-lab.mjs', 'scripts/smart-alternating-lab.mjs'],
+      ['src/core.js', 'src/core.js'], ['src/smart-proxy-identity.js', 'src/smart-proxy-identity.js']
+    ]) await copyFile(source, join(dir, dest));
+    await writeFile(join(dir, 'package.json'), '{"type":"module"}');
+    const listeners = {};
+    const event = name => ({addListener(fn) { listeners[name] = fn; }});
+    let current, blockNext = false, releaseWrite, reachedWrite;
+    const writing = new Promise(resolve => { reachedWrite = resolve; });
+    globalThis.chrome = {
+      webRequest: {onBeforeRequest:event('start'), onBeforeRedirect:event('redirect'),
+        onHeadersReceived:event('headers'), onCompleted:event('complete'), onErrorOccurred:event('error')},
+      runtime: {id:'fixture', onMessage:event('message')},
+      proxy: {settings: {
+        async set({value}) {
+          if (blockNext) { blockNext = false; reachedWrite(); await new Promise(resolve => { releaseWrite = resolve; }); }
+          current = value;
+        },
+        async get() { return {levelOfControl:'controlled_by_this_extension', value:current}; }
+      }}
+    };
+    await import(pathToFileURL(join(dir, 'worker.js')).href);
+    const message = type => new Promise(resolve => listeners.message({type, settings:{mode:'proxy',scheme:'http',host:'127.0.0.1',port:'7890',localBypass:true}}, {id:'fixture'}, resolve));
+    assert.equal((await message('LAB_ALTERNATING_INIT')).ok, true);
+    const common = {url:'http://route.alaxee.test/lab-alternating',method:'GET',tabId:1,type:'xmlhttprequest'};
+    const start = (id, at=100) => listeners.start({...common, requestId:id, timeStamp:at});
+    const finish = (id, at=600) => {
+      listeners.headers({...common,requestId:id,responseHeaders:[{name:'Content-Length',value:'1024'}]});
+      listeners.complete({...common,requestId:id,timeStamp:at,statusCode:200,fromCache:false});
+    };
+    for (const id of ['one','two']) { start(id); finish(id); assert.equal((await message('LAB_ALTERNATING_STATE')).ok,true); }
+    blockNext = true;
+    start('three'); finish('three');
+    await writing;
+    start('during-write');
+    releaseWrite();
+    assert.equal((await message('LAB_ALTERNATING_STATE')).handled, 3);
+    finish('during-write',200);
+    const state = await message('LAB_ALTERNATING_STATE');
+    assert.equal(state.handled,3);
+    assert.equal(state.route,'direct');
+    start('after-write'); finish('after-write',200);
+    assert.equal((await message('LAB_ALTERNATING_STATE')).handled,4);
+  } finally {
+    globalThis.chrome = oldChrome;
+    await rm(dir, {recursive:true,force:true});
+  }
+});

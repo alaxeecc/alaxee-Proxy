@@ -10,6 +10,7 @@ import { exactProxyConfigEquals } from './src/smart-proxy-identity.js';
 const host = 'route.alaxee.test';
 const context = {simulationOnly:true, enabled:true, consent:true, directTrialConsent:true, epoch:'fixture-worker'};
 let lab, settings, expected, revision = 0, handled = 0, failure = null, queue = Promise.resolve();
+let applying = false;
 const starts = new Map();
 const filter = {urls:['http://route.alaxee.test/*']};
 const relevant = d => {
@@ -24,16 +25,23 @@ async function apply() {
   if (expected && exactProxyConfigEquals(value, expected)) return;
   revision++;
   starts.clear();
-  await chrome.proxy.settings.set({value,scope:'regular'});
-  const current = await chrome.proxy.settings.get({incognito:false});
-  if (current.levelOfControl !== 'controlled_by_this_extension' || !exactProxyConfigEquals(current.value,value)) throw new Error('fixture PAC ownership mismatch');
-  expected = value;
+  // Events during an asynchronous PAC write/readback have ambiguous routing.
+  // Discard them instead of assigning the model's planned route to them.
+  applying = true;
+  try {
+    await chrome.proxy.settings.set({value,scope:'regular'});
+    const current = await chrome.proxy.settings.get({incognito:false});
+    if (current.levelOfControl !== 'controlled_by_this_extension' || !exactProxyConfigEquals(current.value,value)) throw new Error('fixture PAC ownership mismatch');
+    expected = value;
+  } finally {
+    applying = false;
+  }
 }
 function enqueue(fn) {
   queue = queue.then(fn).catch(error => { failure = String(error?.message || error); });
 }
 chrome.webRequest.onBeforeRequest.addListener(d => {
-  if (!lab || !expected || !relevant(d) || d.method !== 'GET' || d.tabId < 0 || d.type !== 'xmlhttprequest') return;
+  if (!lab || !expected || applying || failure || !relevant(d) || d.method !== 'GET' || d.tabId < 0 || d.type !== 'xmlhttprequest') return;
   if (starts.size >= 100) starts.clear();
   starts.set(d.requestId,{revision, route:lab.route(host,context,Date.now()), at:d.timeStamp});
 }, filter);
