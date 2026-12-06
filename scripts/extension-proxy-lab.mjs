@@ -72,6 +72,9 @@ async function createCdp(url) {
 }
 
 const observe = process.env.ALAXEE_LAB_OBSERVE === "1";
+// This is only a capability test in a disposable profile and copied manifest.
+// The product does not request debugger permission or inspect user tabs.
+const debuggerContextLab = process.env.ALAXEE_LAB_DEBUGGER_CONTEXT === "1";
 // Investigational variant: this currently fails closed on Edge when events are
 // not observed after the optional API grant. It is not part of standard CI.
 const optionalApi = observe && process.env.ALAXEE_LAB_OPTIONAL_API === "1";
@@ -181,6 +184,7 @@ try {
   const manifestPath = join(extension, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   manifest.key = key.toString("base64");
+  if (debuggerContextLab) manifest.permissions = [...manifest.permissions, "debugger"];
   if (observe) {
     if (optionalApi) manifest.optional_permissions = [...(manifest.optional_permissions ?? []), "webRequest"];
     else manifest.permissions = [...manifest.permissions, "webRequest"];
@@ -298,6 +302,47 @@ try {
   if (result.exceptionDetails || result.result?.value?.owned !== true || result.result?.value?.active !== true ||
       result.result?.value?.detectsAlteration !== true) {
     throw new Error("浏览器代理设置读写或 PAC 完整校验不符合预期");
+  }
+  if (debuggerContextLab) {
+    // Test the extension API itself, not the outer browser CDP session. The
+    // target is a new blank tab in the disposable profile; no user page, host,
+    // URL or network request is inspected. Dispose any context if permitted.
+    const probe = await cdp.send("Runtime.evaluate", { expression:`(async () => {
+      const tab = await chrome.tabs.create({url:'about:blank', active:false});
+      const debuggee = {tabId:tab.id};
+      let attached = false;
+      const outcomes = {};
+      async function contextAttempt(target) {
+        let result;
+        try { result = await chrome.debugger.sendCommand(target, 'Target.createBrowserContext', {disposeOnDetach:true}); }
+        catch (error) { return 'create rejected: ' + String(error?.message || error); }
+        if (!result?.browserContextId) throw new Error('context result missing id');
+        await chrome.debugger.sendCommand(target, 'Target.disposeBrowserContext', {browserContextId:result.browserContextId});
+        return 'allowed-and-disposed';
+      }
+      try {
+        await chrome.debugger.attach(debuggee, '1.3');
+        attached = true;
+        outcomes.page = await contextAttempt(debuggee);
+        let browser;
+        try { browser = await chrome.debugger.sendCommand(debuggee, 'Target.attachToBrowserTarget'); }
+        catch (error) { outcomes.browser = 'attach rejected: ' + String(error?.message || error); }
+        if (browser) {
+          if (typeof browser.sessionId !== 'string') throw new Error('browser session missing id');
+          outcomes.browser = await contextAttempt({...debuggee, sessionId:browser.sessionId});
+        }
+        return outcomes;
+      } finally {
+        if (attached) await chrome.debugger.detach(debuggee).catch(() => {});
+        await chrome.tabs.remove(tab.id).catch(() => {});
+      }
+    })()`, awaitPromise:true, returnByValue:true }, sessionId);
+    const outcomes = probe.result?.value;
+    if (probe.exceptionDetails || typeof outcomes?.page !== "string" || typeof outcomes?.browser !== "string" ||
+        outcomes.page === "invalid-result" || outcomes.browser === "invalid-session" || outcomes.browser === "invalid-result") {
+      throw new Error(`调试 API 上下文实验未能完成或安全清理：${JSON.stringify(outcomes ?? probe.exceptionDetails)}`);
+    }
+    console.log(`隔离 Edge 扩展 debugger 能力对照：页面目标=${outcomes.page}；浏览器目标=${outcomes.browser}。仅实验副本有权限，没有接触真实页面。`);
   }
   if (observe) {
     // This separate test copy alone gets a narrowly-scoped synthetic hosts and the

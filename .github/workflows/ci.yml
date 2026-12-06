@@ -100,6 +100,29 @@ jobs:
           fi
           exit "$status"
 
+      # Capability comparison only: debugger is added to a disposable extension,
+      # never to the product; no user profile, site or debugging port is used.
+      - name: Test isolated extension debugger context capability
+        env:
+          ALAXEE_LAB_DEBUGGER_CONTEXT: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-debugger.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-debugger.log"
+          details=$(tail -10 "$RUNNER_TEMP/edge-debugger.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge debugger capability control::$details"
+          else
+            echo "::error title=Edge debugger capability control::$details"
+          fi
+          exit "$status"
+
       # A restart of the disposable browser tests persisted optional grants and
       # worker wake-up; it is not a workaround applied to a user's browser.
       - name: Test optional observation after isolated browser restart
