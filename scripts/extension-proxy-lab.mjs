@@ -1394,7 +1394,7 @@ try {
       // CDP's isolated browser context is not necessarily Edge's ordinary
       // InPrivate profile. Separately ask the disposable extension to open a
       // real incognito window, without enabling the extension there.
-      async function ordinaryIncognitoVisit(label) {
+      async function ordinaryIncognitoVisit(label, sampleCount=0) {
         const url=`http://route.alaxee.test:${originPort}/lab-permission?incognito-case=window-${label}`;
         const created=await cdp.send('Runtime.evaluate',{expression:`new Promise(resolve=>chrome.windows.create({url:${JSON.stringify(url)},incognito:true,type:'popup'},win=>{
           const error=chrome.runtime.lastError; resolve({error:error?.message ?? null,id:win?.id ?? null,incognito:win?.incognito ?? null,resultType:typeof win});
@@ -1423,7 +1423,19 @@ try {
             if (!['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(body)) await new Promise(done=>setTimeout(done,100));
           } while(!['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(body) && Date.now()<loadedUntil);
           if (!['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(body)) throw new Error('普通隐私窗口测试页面未完成');
-          return {body,apiResult};
+          const samples=[];
+          for (let i=0;i<sampleCount;i++) {
+            const result=await cdp.send('Runtime.evaluate',{expression:`fetch('/lab-alternating?private-sample=${i}',{cache:'no-store'}).then(r=>r.text()).catch(()=>'FAILED')`,awaitPromise:true,returnByValue:true},targetSession);
+            if (result.exceptionDetails || !['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(result.result?.value)) throw new Error('隐私窗口样本请求未完成');
+            samples.push(result.result.value);
+            const waitUntil=Date.now()+1500;
+            do {
+              const state=await autoMessage({type:'LAB_ALTERNATING_STATE'});
+              if (state.handled>=i+1) break;
+              await new Promise(done=>setTimeout(done,50));
+            } while(Date.now()<waitUntil);
+          }
+          return {body,apiResult,samples};
         } finally {
           // The disposable extension may not be permitted to inspect this
           // window. CDP closes only the exact test target it just created.
@@ -1447,6 +1459,24 @@ try {
         console.log(`隔离 Edge 普通隐私窗口路线对照：扩展允许隐私窗口=${incognitoSetup.result.value}；常规代理时=${actualIncognitoProxy.body}、直连试验时=${actualIncognitoTrial.body ?? actualIncognitoTrial.error}，累计监听事件=${events}，窗口 API 结果=${JSON.stringify(actualIncognitoProxy.apiResult)}；仅临时浏览器和本机合成请求。`);
       } else {
         console.log(`隔离 Edge 普通隐私窗口对照：${actualIncognitoProxy.error}，窗口 API 结果=${JSON.stringify(actualIncognitoProxy.apiResult)}；未判断路线。`);
+      }
+      if (inPrivateEnabledLab && actualIncognitoProxy.body) {
+        const listener=await cdp.send('Runtime.evaluate',{expression:`(() => {
+          globalThis.privateSampleEvents=[];
+          chrome.webRequest.onBeforeRequest.addListener(d=>{
+            if (!new URL(d.url).searchParams.has('private-sample')) return;
+            const item={tabId:d.tabId,incognito:null}; privateSampleEvents.push(item);
+            if (d.tabId>=0) chrome.tabs.get(d.tabId).then(tab=>{item.incognito=tab.incognito;},()=>{});
+          },{urls:['http://route.alaxee.test/*']}); return true;
+        })()`,returnByValue:true},sessionId);
+        if (listener.exceptionDetails || listener.result?.value!==true) throw new Error('隐私窗口样本观察器未就绪');
+        await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
+        const privateLearning=await ordinaryIncognitoVisit('learning',3);
+        if (!privateLearning.body || privateLearning.samples?.length!==3) throw new Error('隐私窗口样本对照未完成');
+        const learningState=await autoMessage({type:'LAB_ALTERNATING_STATE'});
+        const sampleEvents=(await cdp.send('Runtime.evaluate',{expression:'privateSampleEvents',returnByValue:true},sessionId)).result?.value;
+        if (!Array.isArray(sampleEvents) || sampleEvents.length>3) throw new Error('隐私窗口样本对照事件数异常');
+        console.log(`隔离 Edge 隐私窗口样本对照：三条本机请求响应=${JSON.stringify(privateLearning.samples)}，观察事件=${JSON.stringify(sampleEvents)}，实验后台计入=${learningState.handled}，普通配置路线=${learningState.route}。仅临时扩展，不代表产品实现。`);
       }
       // Invert the artificial delay and start with fresh simulated memory. A
       // genuine comparison must not simply promote every successful direct path.
