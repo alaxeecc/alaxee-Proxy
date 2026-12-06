@@ -247,3 +247,16 @@ test('abandoning an expired or unauthorised trial cannot create a direct decisio
   assert.equal(lab.route(host,context,base+100+TRIAL_MS),'proxy');
   assert.equal(lab.abandonTrial(host,{...context,consent:false},base+101+TRIAL_MS),false);
 });
+
+test('short synthetic trial expires in both simulated plan and PAC without new events', () => {
+  for (const value of [0,999,-1,TRIAL_MS+1,NaN,1.5]) assert.throws(()=>createAlternatingLab({trialDurationMs:value}));
+  const lab=createAlternatingLab({trialDurationMs:8000}); baseline(lab);
+  assert.equal(lab.startTrial(host,context,base+100),true);
+  const pac=buildAlternatingLabPac(settings,lab,context,base+101);
+  assert.equal(evaluate(pac,host,base+8099),'DIRECT');
+  assert.equal(evaluate(pac,host,base+8100),'PROXY 127.0.0.1:7890');
+  assert.equal(lab.route(host,context,base+8100),'proxy');
+  assert.equal(lab.observe(sample('proxy'),context,base+8101),true);
+  assert.equal(lab.startTrial(host,context,base+8102),false, 'expired unobserved trial cools down');
+  assert.equal(lab.startTrial(host,context,base+8100+COOLDOWN_MS),true);
+});

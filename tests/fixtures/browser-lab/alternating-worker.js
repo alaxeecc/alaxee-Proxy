@@ -95,7 +95,7 @@ chrome.runtime.onMessage.addListener((message,sender,respond) => {
   if (sender.id !== chrome.runtime.id || !['LAB_ALTERNATING_INIT','LAB_ALTERNATING_STATE','LAB_ALTERNATING_STOP'].includes(message?.type)) return;
   enqueue(async () => {
     if (message.type === 'LAB_ALTERNATING_INIT') {
-      settings = message.settings; lab = createAlternatingLab({trialIntervalMs:1}); expected = null;
+      settings = message.settings; lab = createAlternatingLab({trialIntervalMs:1, ...(message.shortTrial === true ? {trialDurationMs:8000} : {})}); expected = null;
       revision = 0; handled = 0; discarded = 0; failure = null; starts.clear(); redirected.clear(); await apply();
     } else if (message.type === 'LAB_ALTERNATING_STOP') {
       lab = null; expected = null; starts.clear(); redirected.clear();

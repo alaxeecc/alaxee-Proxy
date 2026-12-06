@@ -1376,9 +1376,6 @@ try {
       // The synthetic loopback page installs its own fixture service worker.
       // Unlike the extension worker, it can synthesize replies without a
       // network request; only synthetic domains are ever requested here.
-      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
-      for (let i=1;i<=3;i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
-      if ((await autoMessage({type:'LAB_ALTERNATING_STATE'})).route!=='direct') throw new Error('页面 service worker 对照未进入直连试验');
       const swPage=await cdp.send('Target.createTarget',{url:`http://127.0.0.1:${originPort}/lab-sw-page`});
       const swSession=(await cdp.send('Target.attachToTarget',{targetId:swPage.targetId,flatten:true})).sessionId;
       let swPageReady=false;
@@ -1398,6 +1395,12 @@ try {
         if (!controlled) await new Promise(done=>setTimeout(done,100));
       } while(!controlled && Date.now()<controlledUntil);
       if (!controlled) throw new Error('页面 service worker 未取得对测试页面的控制');
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings,shortTrial:true});
+      for (let i=1;i<=3;i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
+      if ((await autoMessage({type:'LAB_ALTERNATING_STATE'})).route!=='direct') throw new Error('页面 service worker 对照未进入直连试验');
+      const expiryWaitUntil=Date.now()+8250;
+      const savePac=await cdp.send('Runtime.evaluate',{expression:"chrome.proxy.settings.get({incognito:false}).then(v=>{globalThis.swTrialPac=v.value; return v.levelOfControl})",awaitPromise:true,returnByValue:true},sessionId);
+      if (savePac.exceptionDetails || savePac.result?.value!=='controlled_by_this_extension') throw new Error('无观察试验未确认 PAC 控制权');
       const swProxyBefore=alternatingProxy, swDirectBefore=alternatingDirect;
       const swEventsBefore=(await cdp.send('Runtime.evaluate',{expression:'alternatingEvents.length',returnByValue:true},sessionId)).result?.value;
       for(let i=0;i<3;i++) {
@@ -1413,6 +1416,19 @@ try {
       if (swUnregister.exceptionDetails || swUnregister.result?.value!==true) throw new Error('页面 service worker 夹具清理失败');
       await cdp.send('Target.closeTarget',{targetId:swPage.targetId});
       console.log(`隔离 Edge 页面 service worker 对照：直连试验期间三次请求由本机页面 worker 合成响应、服务器未收到；页面监听器事件=${swEventsAfter-swEventsBefore}，实验后台新增计入=${swState.handled-3}，结束路线=${swState.route}。仅测试夹具，不能推断全部网站。`);
+      if (swEventsAfter===swEventsBefore && swState.handled===3 && swState.route==='direct') {
+        // Do not message the worker or write the PAC while its short trial
+        // expires. Its embedded deadline must itself route the next request
+        // to the proxy; a completed proxy event then enforces cooldown.
+        await new Promise(done=>setTimeout(done,Math.max(0,expiryWaitUntil-Date.now())));
+        const unchanged=await cdp.send('Runtime.evaluate',{expression:'chrome.proxy.settings.get({incognito:false}).then(s=>labCore.isOwnedProxyConfig(s,swTrialPac))',awaitPromise:true,returnByValue:true},sessionId);
+        if (unchanged.exceptionDetails || unchanged.result?.value!==true) throw new Error('无观察试验到期前 PAC 被改写');
+        const afterSilentExpiry=await autoRequest('/lab-alternating','PROXY_FIXTURE',4);
+        if (afterSilentExpiry.route!=='proxy') throw new Error('无观察试验到期后未冷却，或请求未走代理');
+        console.log('隔离 Edge 无观察到期对照：直连试验中页面 worker 响应不产生扩展事件；后台无写入，短期 PAC 到期后独立请求走代理且未立即重复试验。');
+      } else {
+        console.log('隔离 Edge 无观察到期对照：页面 worker 事件表现不同，未执行无事件到期分支。');
+      }
       // Hold one request at the proxy while three independent requests trigger
       // an automatic switch to direct. The old completion must be discarded.
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});

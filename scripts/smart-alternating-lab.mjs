@@ -40,8 +40,9 @@ function permitted(context) {
 }
 
 /** Synthetic plan state only; route changes always concern future requests. */
-export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS } = {}) {
+export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS, trialDurationMs = TRIAL_MS } = {}) {
   if (!Number.isSafeInteger(trialIntervalMs) || trialIntervalMs < 1 || trialIntervalMs > INTERVAL_MS) throw new Error('invalid simulation interval');
+  if (!Number.isSafeInteger(trialDurationMs) || trialDurationMs < 1000 || trialDurationMs > TRIAL_MS) throw new Error('invalid simulation duration');
   const records = new Map();
   let epoch = null;
   let lastTime = 0;
@@ -64,6 +65,10 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS } = {}) {
       if (!group.proxy.length && !group.direct.length) record.groups.delete(key);
     }
     if (record.route === 'direct' && now >= record.expiresAt) {
+      // A trial with no usable terminal event must not immediately repeat on
+      // the first later proxy observation. Established decisions instead age
+      // out for normal re-evaluation.
+      if (record.trial) { record.cooldownUntil = now + COOLDOWN_MS; record.trialCount = 0; }
       record.route = 'proxy'; record.expiresAt = 0; record.trial = false;
     }
   }
@@ -173,7 +178,7 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS } = {}) {
     if (record.route !== 'proxy' || record.cooldownUntil > now ||
         (record.lastTrialAt !== null && now - record.lastTrialAt < trialIntervalMs) ||
         ![...record.groups.values()].some(g => g.proxy.length >= MIN_SAMPLES)) return false;
-    record.route = 'direct'; record.trial = true; record.lastTrialAt = now; record.expiresAt = now + TRIAL_MS;
+    record.route = 'direct'; record.trial = true; record.lastTrialAt = now; record.expiresAt = now + trialDurationMs;
     record.trialCount++;
     return true;
   }
