@@ -282,6 +282,8 @@ test("unvalidated smart-routing collectors and recovery code are not shipped in 
     "smart-recovery-journal.js", "smart-routing-policy.js", "smart-proxy-identity.js", "smart-controller.js"];
   for (const file of experiments) assert.ok(!files.includes(`src/${file}`), `${file} must stay in the lab`);
   assert.ok(!packagedManifest.permissions.includes("webRequest"));
+  assert.ok(!packagedManifest.permissions.includes("debugger"));
+  assert.ok(!(packagedManifest.optional_permissions ?? []).includes("debugger"));
   assert.deepEqual(packagedManifest.host_permissions ?? [], []);
   assert.ok(!(packagedManifest.optional_permissions ?? []).includes("webRequest"));
   assert.deepEqual(packagedManifest.optional_host_permissions ?? [], []);
