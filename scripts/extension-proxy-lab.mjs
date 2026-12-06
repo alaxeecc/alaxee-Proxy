@@ -151,6 +151,10 @@ async function startFixture(label) {
       res.setTimeout(10000, () => res.destroy());
     } else if (["route.alaxee.test", "other.alaxee.test"].includes(hostname) && url.pathname === "/lab-alternating") {
       if (label === "DIRECT_FIXTURE") alternatingDirect++; else alternatingProxy++;
+      if (url.searchParams.get('redirect') === '1') {
+        res.writeHead(302, {'Location':'/lab-alternating?redirect-final=1', 'Cache-Control':'no-store', 'Access-Control-Allow-Origin':'*'});
+        res.end(); return;
+      }
       if (url.searchParams.get('no-length') === '1') {
         res.writeHead(200, {'Content-Type':'text/plain', 'Cache-Control':'no-store', 'Access-Control-Allow-Origin':'*'});
         res.write(label.slice(0,4)); setTimeout(() => res.end(label.slice(4)),30); return;
@@ -1247,6 +1251,22 @@ try {
       const afterNoLength=await autoRequest('/lab-alternating','PROXY_FIXTURE',4);
       if (afterNoLength.route !== 'proxy') throw new Error('不可比较样本冷却失效');
       console.log('隔离 Edge 不可比较样本对照：直连响应不提供长度时，临时后台不计样本、退出试验并冷却，随后独立请求走代理。');
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
+      for(let i=1;i<=3;i++) {
+        const response=await cdp.send('Runtime.evaluate',{expression:`fetch('/lab-alternating?redirect=1&n=${i}',{cache:'no-store'}).then(r=>r.text())`,awaitPromise:true,returnByValue:true},autoSession);
+        if (response.exceptionDetails || response.result?.value !== 'PROXY_FIXTURE') throw new Error('重定向夹具请求失败');
+        const until=Date.now()+5000;
+        let state;
+        do {
+          state=await autoMessage({type:'LAB_ALTERNATING_STATE'});
+          if (state.discarded === i) break;
+          await new Promise(done=>setTimeout(done,50));
+        } while(Date.now()<until);
+        if (state.discarded !== i || state.handled !== 0 || state.route !== 'proxy') throw new Error('重定向目标被误计入独立样本');
+      }
+      for(let i=1;i<=3;i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
+      if ((await autoMessage({type:'LAB_ALTERNATING_STATE'})).route !== 'direct') throw new Error('丢弃重定向后正常独立请求未形成基线');
+      console.log('隔离 Edge 重定向对照：三条同域重定向链终态均不计入样本，之后独立的普通请求仍可形成基线。');
       // Hold one request at the proxy while three independent requests trigger
       // an automatic switch to direct. The old completion must be discarded.
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});

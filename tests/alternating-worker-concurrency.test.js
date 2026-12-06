@@ -43,6 +43,10 @@ test('experimental worker discards requests starting during PAC write/readback',
       listeners.headers({...common,requestId:id,responseHeaders:[{name:'Content-Length',value:'1024'}]});
       listeners.complete({...common,requestId:id,timeStamp:at,statusCode:200,fromCache:false});
     };
+    // Redirects reuse the same request id; their destination must not turn
+    // into a fresh independent observation, even after a global PAC write.
+    start('redirected');
+    listeners.redirect({...common,requestId:'redirected'});
     for (const id of ['one','two']) { start(id); finish(id); assert.equal((await message('LAB_ALTERNATING_STATE')).ok,true); }
     blockNext = true;
     start('three'); finish('three');
@@ -50,6 +54,8 @@ test('experimental worker discards requests starting during PAC write/readback',
     start('during-write');
     releaseWrite();
     assert.equal((await message('LAB_ALTERNATING_STATE')).handled, 3);
+    start('redirected'); finish('redirected',200);
+    assert.equal((await message('LAB_ALTERNATING_STATE')).handled,3);
     finish('during-write',200);
     const state = await message('LAB_ALTERNATING_STATE');
     assert.equal(state.handled,3);

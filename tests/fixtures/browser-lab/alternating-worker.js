@@ -13,6 +13,9 @@ const context = {simulationOnly:true, enabled:true, consent:true, directTrialCon
 let lab, settings, expected, revision = 0, handled = 0, discarded = 0, failure = null, queue = Promise.resolve();
 let applying = false;
 const starts = new Map();
+// Redirect chains reuse a requestId. Keep a tombstone until their terminal
+// event so the destination cannot be mistaken for an independent request.
+const redirected = new Set();
 const filter = {urls:['http://route.alaxee.test/*','http://other.alaxee.test/*']};
 const relevantHost = d => {
   try { const url = new URL(d.url); return hosts.has(url.hostname) &&
@@ -43,11 +46,18 @@ function enqueue(fn) {
 }
 chrome.webRequest.onBeforeRequest.addListener(d => {
   const requestHost = relevantHost(d);
-  if (!lab || !expected || applying || failure || !requestHost || d.method !== 'GET' || d.tabId < 0 || !['xmlhttprequest','script','image'].includes(d.type)) return;
+  if (!lab || !expected || applying || failure || redirected.has(d.requestId) || !requestHost || d.method !== 'GET' || d.tabId < 0 || !['xmlhttprequest','script','image'].includes(d.type)) return;
   if (starts.size >= 100) starts.clear();
   starts.set(d.requestId,{revision, host:requestHost, route:lab.route(requestHost,context,Date.now()), at:d.timeStamp});
 }, filter);
-chrome.webRequest.onBeforeRedirect.addListener(d => starts.delete(d.requestId), filter);
+chrome.webRequest.onBeforeRedirect.addListener(d => {
+  starts.delete(d.requestId);
+  if (!lab || failure) return;
+  // Some destinations fall outside the fixture filter, so no terminal event
+  // may arrive. Fail closed instead of evicting a still-live redirect marker.
+  if (!redirected.has(d.requestId) && redirected.size >= 100) { failure = 'fixture redirect limit'; return; }
+  redirected.add(d.requestId);
+}, filter);
 chrome.webRequest.onHeadersReceived.addListener(d => {
   const start = starts.get(d.requestId);
   if (!start || relevantHost(d) !== start.host) return;
@@ -56,6 +66,7 @@ chrome.webRequest.onHeadersReceived.addListener(d => {
   start.bytes = typeof value === 'string' && /^(?:0|[1-9]\d{0,8})$/.test(value) ? Number(value) : null;
 }, filter, ['responseHeaders']);
 function finish(d, result) {
+  if (redirected.delete(d.requestId)) { starts.delete(d.requestId); if (lab) discarded++; return; }
   const requestHost = relevantHost(d);
   if (!requestHost) return;
   const start = starts.get(d.requestId);
@@ -85,9 +96,9 @@ chrome.runtime.onMessage.addListener((message,sender,respond) => {
   enqueue(async () => {
     if (message.type === 'LAB_ALTERNATING_INIT') {
       settings = message.settings; lab = createAlternatingLab({trialIntervalMs:1}); expected = null;
-      revision = 0; handled = 0; discarded = 0; failure = null; starts.clear(); await apply();
+      revision = 0; handled = 0; discarded = 0; failure = null; starts.clear(); redirected.clear(); await apply();
     } else if (message.type === 'LAB_ALTERNATING_STOP') {
-      lab = null; expected = null; starts.clear();
+      lab = null; expected = null; starts.clear(); redirected.clear();
     }
   });
   const queriedHost = hosts.has(message.host) ? message.host : host;
