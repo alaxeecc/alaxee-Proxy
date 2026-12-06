@@ -2749,18 +2749,20 @@ try {
         async function changeAccess(allowed) {
           const updated=await cdp.send('Runtime.evaluate',{expression:`chrome.developerPrivate.updateExtensionConfiguration({extensionId:${JSON.stringify(extensionId)},incognitoAccess:${allowed}}).then(()=>true)`,awaitPromise:true,returnByValue:true},management);
           if (updated.exceptionDetails || updated.result?.value!==true) throw new Error('管理 API 更新隐私授权失败');
-          const fixture=await cdp.send('Target.createTarget',{url:`chrome-extension://${extensionId}/lab.html`});
-          ({sessionId}=await cdp.send('Target.attachToTarget',{targetId:fixture.targetId,flatten:true}));
-          pageTargetForLifecycle=fixture.targetId;
-          let verified=false; const deadline=Date.now()+20000;
+          let verified=false, lastState=null; const deadline=Date.now()+25000;
           do {
+            const fixture=await cdp.send('Target.createTarget',{url:`chrome-extension://${extensionId}/lab.html`});
+            const candidate=(await cdp.send('Target.attachToTarget',{targetId:fixture.targetId,flatten:true})).sessionId;
             try {
-              const result=await cdp.send('Runtime.evaluate',{expression:"new Promise(resolve=>{if (!globalThis.labCore || !chrome?.extension?.isAllowedIncognitoAccess) return resolve(null); chrome.extension.isAllowedIncognitoAccess(resolve);})",awaitPromise:true,returnByValue:true},sessionId);
-              verified=result.result?.value===allowed;
-            } catch(error) {if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error;}
-            if (!verified) await new Promise(done=>setTimeout(done,100));
+              await new Promise(done=>setTimeout(done,250));
+              const result=await cdp.send('Runtime.evaluate',{expression:"new Promise(resolve=>{if (!globalThis.labCore || !chrome?.extension?.isAllowedIncognitoAccess) return resolve({url:location.href,ready:false}); chrome.extension.isAllowedIncognitoAccess(allowed=>resolve({url:location.href,ready:true,allowed}));})",awaitPromise:true,returnByValue:true},candidate);
+              lastState=result.result?.value;
+              verified=lastState?.ready===true && lastState.allowed===allowed;
+            } catch(error) {if (!/Cannot find default execution context|Execution context was destroyed|No session with given id/.test(error.message)) throw error;}
+            if (verified) {sessionId=candidate;pageTargetForLifecycle=fixture.targetId;}
+            else {await cdp.send('Target.closeTarget',{targetId:fixture.targetId}).catch(()=>{});await new Promise(done=>setTimeout(done,150));}
           } while(!verified && Date.now()<deadline);
-          if (!verified) throw new Error('管理 API 更新后隐私授权未确认');
+          if (!verified) throw new Error(`管理 API 更新后隐私授权未确认：${JSON.stringify(lastState)}`);
         }
         await changeAccess(false);
         const deniedState=await cdp.send('Runtime.evaluate',{expression:"(async()=>{const r=await chrome.proxy.settings.get({incognito:false});const p=await chrome.proxy.settings.get({incognito:true});return {regularMode:r.value?.mode,regularLevel:r.levelOfControl,privateMode:p.value?.mode,privateLevel:p.levelOfControl,specific:p.incognitoSpecific};})()",awaitPromise:true,returnByValue:true},sessionId);
