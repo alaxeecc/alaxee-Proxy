@@ -82,8 +82,6 @@ jobs:
       - name: Compare webRequest events for local fixture routes
         env:
           ALAXEE_LAB_OBSERVE: "1"
-          ALAXEE_LAB_OPTIONAL_API: "1"
-          ALAXEE_LAB_OPTIONAL_BASELINE: "1"
           ALAXEE_LAB_HEADED: "1"
           SMART_LAB_NO_SANDBOX: "1"
         run: |
@@ -101,3 +99,14 @@ jobs:
             echo "::error title=Edge observation lab::$details"
           fi
           exit "$status"
+
+      # Separate experiment: the helper has no host permissions or listeners.
+      # This control does not establish that the standalone optional grant works.
+      - name: Compare optional observation API with inert control extension
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_OPTIONAL_BASELINE: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge

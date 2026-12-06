@@ -199,7 +199,7 @@ try {
   } while (!worker && Date.now() < deadline);
   if (!worker) throw new Error("浏览器未加载扩展后台；不能将该实验记为通过");
   const { targetId } = await cdp.send("Target.createTarget", { url: `chrome-extension://${extensionId}/lab.html` });
-  let { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   const pageDeadline = Date.now() + 35000;
   let ready = false, diagnostics;
   do {
@@ -258,6 +258,7 @@ try {
     if (externalPort && (!/^\d{1,5}$/.test(externalPort) || Number(externalPort) < 1 || Number(externalPort) > 65535)) throw new Error("测试代理端口无效");
     const proxyPort = externalPort ? Number(externalPort) : localProxyPort;
     if (optionalApi) {
+      console.log(`可选权限对照：同时加载无 host 权限的必需 API 测试扩展=${process.env.ALAXEE_LAB_OPTIONAL_BASELINE === "1"}。`);
       // Test only the optional webRequest API permission. Synthetic host access
       // is still required in this disposable manifest; no host-grant UI is tested.
       const permissions = { permissions: ["webRequest"] };
@@ -269,30 +270,6 @@ try {
       async function grant() {
         const result = await cdp.send("Runtime.evaluate", { expression: `chrome.permissions.request(${JSON.stringify(permissions)})`, userGesture: true, awaitPromise: true, returnByValue: true }, sessionId);
         if (result.exceptionDetails || result.result?.value !== true || !await hasPermission()) throw new Error("隔离测试的可选观察权限未授予");
-      }
-      async function reloadLabPage() {
-        // Reload the entire disposable extension, not merely its page. Some
-        // Chromium builds don't enable webRequest event interception after a
-        // runtime permission grant until extension reload.
-        await cdp.send("Runtime.evaluate", {expression:"chrome.runtime.reload()",returnByValue:true}, sessionId)
-          .catch((error) => { if (!/Target closed|Execution context was destroyed|Session with given id not found|Cannot find context|Runtime.evaluate 超时/.test(error.message)) throw error; });
-        const deadline = Date.now() + 20000;
-        let ready = false;
-        do {
-          const fresh = await cdp.send("Target.createTarget", {url:`chrome-extension://${extensionId}/lab.html`});
-          const attached = await cdp.send("Target.attachToTarget", {targetId:fresh.targetId, flatten:true});
-          const pageDeadline = Math.min(deadline, Date.now() + 4000);
-          do {
-            try {
-              const state = await cdp.send("Runtime.evaluate", {expression:"!!globalThis.labCore && !!chrome?.webRequest?.onCompleted",returnByValue:true}, attached.sessionId);
-              ready = state.result?.value === true;
-            } catch (error) { if (!/Cannot find default execution context|Execution context was destroyed|Target closed|Session with given id not found/.test(error.message)) throw error; }
-            if (!ready) await new Promise((done) => setTimeout(done, 150));
-          } while (!ready && Date.now() < pageDeadline);
-          if (ready) { sessionId = attached.sessionId; break; }
-          await cdp.send("Target.closeTarget", {targetId:fresh.targetId}).catch(() => {});
-        } while (Date.now() < deadline);
-        if (!ready) throw new Error("可选权限后实验扩展未重载");
       }
       if (await hasPermission()) throw new Error("可选观察权限不应默认授予");
       await grant();
@@ -348,7 +325,7 @@ try {
       while (await count() < 1 && Date.now() < regrantLimit) await new Promise((done) => setTimeout(done, 100));
       const finalCount = await count();
       if (finalCount !== 1) throw new Error(`重新授权后测试事件数不符：${finalCount}`);
-      console.log("隔离 Edge：可选 webRequest 权限默认未授予，授予后可观察，撤销后不再收到事件，重新授予后恢复；虚构域名 host 权限为实验必需权限，未测试授予提示。");
+      console.log("隔离 Edge 可选权限实验：授予后可观察、撤销后不再收到事件、重新授予后恢复；仅该实验的虚构域名 host 权限为必需权限，未测试 host 授权提示。");
     }
     const setup = await cdp.send("Runtime.evaluate", {
       expression: `(() => {
