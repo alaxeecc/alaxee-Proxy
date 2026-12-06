@@ -531,6 +531,38 @@ try {
           throw new Error("必需 API 对照未收到预期的授权后事件");
         }
         console.log(`隔离 Edge 首次可选 host UI（webRequest=${hostUiRequiredApi ? '必需' : '可选'}）：拒绝、接受、撤销和重新授权状态均按预期；原监听器分别观察到拒绝=${deniedEvents}、接受=${acceptedEvents}、撤销=${removedEvents}、重新授权=${regrantedEvents} 个本机合成完成事件；授权后新增监听器对照中原监听器=${earlyAfterLate}、新增监听器=${lateAfterGrant}。仅该浏览器和有界观察窗口。`);
+        if (!hostUiRequiredApi) {
+          // Experiment only: restart this disposable browser with the same
+          // profile after the actual host UI grant. Never restart a user browser.
+          const exited = new Promise(done => child.once('exit',done));
+          cdp.close(); child.kill('SIGTERM');
+          await timeout(exited,10000,'首次 host 授权对照浏览器未退出');
+          child = spawn(binary,args,browserOptions);
+          cdp = await createCdp(await devtoolsUrl(child));
+          const page = await cdp.send('Target.createTarget',{url:`chrome-extension://${extensionId}/lab.html`});
+          ({sessionId} = await cdp.send('Target.attachToTarget',{targetId:page.targetId,flatten:true}));
+          let pageReady = false;
+          const readyUntil = Date.now() + 35000;
+          do {
+            try { const state = await cdp.send('Runtime.evaluate',{expression:'!!globalThis.labCore && !!chrome?.webRequest',returnByValue:true},sessionId); pageReady = state.result?.value === true; }
+            catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+            if (!pageReady) await new Promise(done => setTimeout(done,150));
+          } while (!pageReady && Date.now() < readyUntil);
+          if (!pageReady || !await hasPermission() || !await hasHostPermission()) throw new Error('隔离浏览器重启后授权状态或测试页面未就绪');
+          const reset = await cdp.send('Runtime.evaluate',{expression:`(async () => {
+            await chrome.proxy.settings.set({value:${JSON.stringify(fixtureConfig)},scope:'regular'});
+            globalThis.hostUiEvents = [];
+            globalThis.hostUiListener = d => {
+              const url = new URL(d.url);
+              if (url.pathname === '/lab-permission') hostUiEvents.push({fixtureCase:url.searchParams.get('case'),status:d.statusCode});
+            };
+            chrome.webRequest.onCompleted.addListener(hostUiListener,{urls:['http://route.alaxee.test/*']});
+            return chrome.webRequest.onCompleted.hasListener(hostUiListener);
+          })()`,awaitPromise:true,returnByValue:true},sessionId);
+          if (reset.exceptionDetails || reset.result?.value !== true) throw new Error('隔离浏览器重启后监听器未就绪');
+          const afterRestart = await hostUiVisit('after-restart');
+          console.log(`隔离 Edge 首次 UI 授权后的生命周期对照：仅重启临时浏览器并保留其临时配置，权限仍存在；重启后独立本机请求的完成事件数=${afterRestart}。不能以此要求用户重启浏览器。`);
+        }
       } else {
       if (process.env.ALAXEE_LAB_RESTART_AFTER_GRANT === "1") {
         // Test-only browser restart with the same disposable profile. This is
