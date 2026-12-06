@@ -92,8 +92,11 @@ const extensionReloadLab = hostUiLab && process.env.ALAXEE_LAB_EXTENSION_RELOAD 
 const dnrControlLab = hostUiLab && process.env.ALAXEE_LAB_DNR_CONTROL === '1';
 // Test-only optional DNR, combined with optional webRequest and a synthetic
 // host. Never included in the production manifest or suggested to the user.
-const optionalDnrLab = process.env.ALAXEE_LAB_OPTIONAL_DNR === '1';
-if (optionalDnrLab && (!combinedGrantLab || dnrControlLab || hostUiRequiredApi)) {
+const optionalDnrStandard = process.env.ALAXEE_LAB_OPTIONAL_DNR === '1';
+const optionalDnrHost = process.env.ALAXEE_LAB_OPTIONAL_DNR_HOST === '1';
+const optionalDnrLab = optionalDnrStandard || optionalDnrHost;
+const optionalDnrPermission = optionalDnrHost ? 'declarativeNetRequestWithHostAccess' : 'declarativeNetRequest';
+if ((optionalDnrStandard && optionalDnrHost) || (optionalDnrLab && (!combinedGrantLab || dnrControlLab || hostUiRequiredApi))) {
   console.error('可选 DNR 对照需要单独的组合授权实验'); process.exit(2);
 }
 if ((hostFirstLab && hostUiRequiredApi) || (combinedGrantLab && (hostUiRequiredApi || hostFirstLab))) {
@@ -296,7 +299,7 @@ try {
     if (optionalApi && !hostUiRequiredApi) manifest.optional_permissions = [...(manifest.optional_permissions ?? []), "webRequest"];
     else manifest.permissions = [...manifest.permissions, "webRequest"];
     if (dnrControlLab) manifest.permissions.push('declarativeNetRequest');
-    if (optionalDnrLab) manifest.optional_permissions.push('declarativeNetRequest');
+    if (optionalDnrLab) manifest.optional_permissions.push(optionalDnrPermission);
     manifest.host_permissions = ["http://route.alaxee.test/*", "http://page.alaxee.test/*", "http://asset.alaxee.test/*", "http://redirect.alaxee.test/*", "https://secure.alaxee.test/*"];
     if (process.env.ALAXEE_LAB_ALTERNATE === "1") manifest.host_permissions.push('http://other.alaxee.test/*','http://127.0.0.1/*');
     if (hostUiLab) {
@@ -494,7 +497,7 @@ try {
       console.log(`可选权限对照：同时加载无 host 权限的必需 API 测试扩展=${process.env.ALAXEE_LAB_OPTIONAL_BASELINE === "1"}；临时副本额外必需 declarativeNetRequest=${dnrControlLab}（无规则）。`);
       // Test only the optional webRequest API permission. Synthetic host access
       // is still required in this disposable manifest; no host-grant UI is tested.
-      const permissions = { permissions: ["webRequest", ...(optionalDnrLab ? ['declarativeNetRequest'] : [])] };
+      const permissions = { permissions: ["webRequest", ...(optionalDnrLab ? [optionalDnrPermission] : [])] };
       const hostPermission = { origins: ['http://route.alaxee.test/*'] };
       async function hasHostPermission() {
         const state = await cdp.send("Runtime.evaluate", {expression:`chrome.permissions.contains(${JSON.stringify(hostPermission)})`,awaitPromise:true,returnByValue:true},sessionId);
@@ -540,7 +543,7 @@ try {
           if (optionalDnrLab && !expected && decision.result?.value === 'error: Only permissions specified in the manifest may be requested.') {
             // Distinguish the additional API permission from a malformed host or
             // webRequest request. Both API names are in the copied manifest.
-            const startDnr=await cdp.send('Runtime.evaluate',{expression:"globalThis.fixtureDnrDecision=chrome.permissions.request({permissions:['declarativeNetRequest']}).catch(e=>'error: '+String(e?.message||e)); true",userGesture:true,returnByValue:true},sessionId);
+            const startDnr=await cdp.send('Runtime.evaluate',{expression:`globalThis.fixtureDnrDecision=chrome.permissions.request({permissions:[${JSON.stringify(optionalDnrPermission)}]}).catch(e=>'error: '+String(e?.message||e)); true`,userGesture:true,returnByValue:true},sessionId);
             if (startDnr.exceptionDetails || startDnr.result?.value!==true) throw new Error('可选 DNR 单独对照未启动');
             await new Promise(done=>setTimeout(done,1000));
             const escape=spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),'Escape'],{encoding:'utf8',timeout:5000,env:process.env});
@@ -548,8 +551,8 @@ try {
             const dnr=await cdp.send('Runtime.evaluate',{expression:'globalThis.fixtureDnrDecision',awaitPromise:true,returnByValue:true},sessionId);
             const web=await cdp.send('Runtime.evaluate',{expression:"chrome.permissions.request({permissions:['webRequest']}).then(async ok=>({ok,has:await chrome.permissions.contains({permissions:['webRequest']}),declared:chrome.runtime.getManifest().optional_permissions}))",userGesture:true,awaitPromise:true,returnByValue:true},sessionId);
             if (dnr.exceptionDetails || dnr.result?.value !== 'error: Only permissions specified in the manifest may be requested.' || web.exceptionDetails ||
-                web.result?.value?.ok!==true || web.result?.value?.has!==true || !web.result?.value?.declared?.includes('declarativeNetRequest')) throw new Error('可选 DNR 单独对照无法区分请求问题');
-            throw new OptionalDnrUnavailable('临时清单列出可选 declarativeNetRequest，但 Edge 单独请求时拒绝；同一临时扩展可单独获得可选 webRequest，未安装规则。');
+                web.result?.value?.ok!==true || web.result?.value?.has!==true || !web.result?.value?.declared?.includes(optionalDnrPermission)) throw new Error('可选 DNR 单独对照无法区分请求问题');
+            throw new OptionalDnrUnavailable(`临时清单列出可选 ${optionalDnrPermission}，但 Edge 单独请求时拒绝；同一临时扩展可单独获得可选 webRequest，未安装规则。`);
           }
           if (decision.exceptionDetails || decision.result?.value !== expected || await hasHostPermission() !== expected ||
               (combinedGrantLab && await hasPermission() !== expected)) throw new Error(`host 授权提示结果不符：按键=${key}，结果=${JSON.stringify(decision.result?.value)}`);
