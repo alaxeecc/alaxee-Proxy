@@ -83,7 +83,10 @@ const hostTransitionLab = process.env.ALAXEE_LAB_OPTIONAL_HOST_TRANSITION === "1
 const hostUiLab = process.env.ALAXEE_LAB_HOST_UI === "1";
 const hostUiRequiredApi = hostUiLab && process.env.ALAXEE_LAB_HOST_UI_REQUIRED_API === "1";
 const hostFirstLab = hostUiLab && process.env.ALAXEE_LAB_HOST_FIRST === "1";
-if (hostFirstLab && hostUiRequiredApi) { console.error("host 优先对照必须使用可选 API"); process.exit(2); }
+const combinedGrantLab = hostUiLab && process.env.ALAXEE_LAB_COMBINED_GRANT === "1";
+if ((hostFirstLab && hostUiRequiredApi) || (combinedGrantLab && (hostUiRequiredApi || hostFirstLab))) {
+  console.error("权限顺序对照必须独立使用可选 API"); process.exit(2);
+}
 if (hostUiLab && (!optionalApi || hostTransitionLab || process.env.ALAXEE_LAB_RESTART_AFTER_GRANT === "1" || process.env.ALAXEE_LAB_HEADED !== "1" || !process.env.DISPLAY)) {
   console.error("首次 host 授权实验需要独立有显示的隔离浏览器"); process.exit(2);
 }
@@ -451,7 +454,7 @@ try {
         if (!await hasPermission()) throw new Error("必需 API 对照权限未生效");
       } else {
         if (await hasPermission()) throw new Error("可选观察权限不应默认授予");
-        if (!hostFirstLab) await grant();
+        if (!hostFirstLab && !combinedGrantLab) await grant();
       }
       if (hostUiLab) {
         if (await hasHostPermission()) throw new Error("首次授权对照中的可选 host 不应预先获准");
@@ -459,7 +462,8 @@ try {
           // Keep the promise in the disposable extension page so the harness
           // can send a key to its Xvfb browser UI while the dialog is open.
           await cdp.send("Target.activateTarget", {targetId});
-          const start = await cdp.send("Runtime.evaluate", {expression:`globalThis.fixtureHostDecision = chrome.permissions.request(${JSON.stringify(hostPermission)}).catch(() => 'error'); true`,userGesture:true,returnByValue:true},sessionId);
+          const requested = combinedGrantLab ? {...permissions,...hostPermission} : hostPermission;
+          const start = await cdp.send("Runtime.evaluate", {expression:`globalThis.fixtureHostDecision = chrome.permissions.request(${JSON.stringify(requested)}).catch(() => 'error'); true`,userGesture:true,returnByValue:true},sessionId);
           if (start.exceptionDetails || start.result?.value !== true) throw new Error("host 授权提示未发起");
           await new Promise(done => setTimeout(done,1000));
           const keys = expected ? ['Tab',key] : [key];
@@ -469,13 +473,16 @@ try {
             await new Promise(done => setTimeout(done,150));
           }
           const decision = await cdp.send("Runtime.evaluate", {expression:'globalThis.fixtureHostDecision',awaitPromise:true,returnByValue:true},sessionId);
-          if (decision.exceptionDetails || decision.result?.value !== expected || await hasHostPermission() !== expected) throw new Error(`host 授权提示结果不符：按键=${key}，结果=${JSON.stringify(decision.result?.value)}`);
+          if (decision.exceptionDetails || decision.result?.value !== expected || await hasHostPermission() !== expected ||
+              (combinedGrantLab && await hasPermission() !== expected)) throw new Error(`host 授权提示结果不符：按键=${key}，结果=${JSON.stringify(decision.result?.value)}`);
         }
-        if (hostFirstLab) {
+        if (hostFirstLab || combinedGrantLab) {
           await promptAndKey('Escape',false);
           await promptAndKey('Return',true);
-          if (await hasPermission()) throw new Error('host 优先对照中观察 API 不应提前获准');
-          await grant();
+          if (hostFirstLab) {
+            if (await hasPermission()) throw new Error('host 优先对照中观察 API 不应提前获准');
+            await grant();
+          }
         }
         const fixtureConfig = buildChromeProxyConfig({mode:'proxy',scheme:'http',host:'127.0.0.1',port:String(proxyPort),
           whitelist:[{host:'route.alaxee.test',includeSubdomains:false}],blacklist:[]});
@@ -510,7 +517,7 @@ try {
           return result.result.value;
         }
         let deniedEvents = null;
-        if (!hostFirstLab) {
+        if (!hostFirstLab && !combinedGrantLab) {
           await promptAndKey('Escape',false);
           deniedEvents = await hostUiVisit('denied');
           if (deniedEvents !== 0) throw new Error("未授权 host 的对照请求被错误观察");
@@ -547,7 +554,7 @@ try {
         if (hostUiRequiredApi && [acceptedEvents,earlyAfterLate,lateAfterGrant,regrantedEvents].some(count => count !== 1)) {
           throw new Error("必需 API 对照未收到预期的授权后事件");
         }
-        console.log(`隔离 Edge 首次可选 host UI（webRequest=${hostUiRequiredApi ? '必需' : '可选'}，顺序=${hostFirstLab ? 'host先' : 'API先'}）：拒绝、接受、撤销和重新授权状态均按预期；原监听器分别观察到拒绝=${deniedEvents === null ? '未测试' : deniedEvents}、接受=${acceptedEvents}、撤销=${removedEvents}、重新授权=${regrantedEvents} 个本机合成完成事件；授权后新增监听器对照中原监听器=${earlyAfterLate}、新增监听器=${lateAfterGrant}。仅该浏览器和有界观察窗口。`);
+        console.log(`隔离 Edge 首次可选 host UI（webRequest=${hostUiRequiredApi ? '必需' : '可选'}，顺序=${combinedGrantLab ? '同时请求' : hostFirstLab ? 'host先' : 'API先'}）：拒绝、接受、撤销和重新授权状态均按预期；原监听器分别观察到拒绝=${deniedEvents === null ? '未测试' : deniedEvents}、接受=${acceptedEvents}、撤销=${removedEvents}、重新授权=${regrantedEvents} 个本机合成完成事件；授权后新增监听器对照中原监听器=${earlyAfterLate}、新增监听器=${lateAfterGrant}。仅该浏览器和有界观察窗口。`);
         // Reinitialize only the extension worker, not the browser. Its fixture
         // synchronously registers a narrowly scoped listener on startup after
         // both permissions have been granted. This tests a distinct ordering.

@@ -250,3 +250,28 @@ jobs:
             echo "::error title=Edge host-first permission contrast::$details"
           fi
           exit "$status"
+
+      # Request the optional API and synthetic host together in one user prompt.
+      - name: Compare combined optional permissions request
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_HOST_UI: "1"
+          ALAXEE_LAB_COMBINED_GRANT: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-combined.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-combined.log"
+          details=$(tail -15 "$RUNNER_TEMP/edge-combined.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge combined permission contrast::$details"
+          else
+            echo "::error title=Edge combined permission contrast::$details"
+          fi
+          exit "$status"
