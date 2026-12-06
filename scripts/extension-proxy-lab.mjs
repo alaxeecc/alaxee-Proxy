@@ -86,6 +86,9 @@ const hostFirstLab = hostUiLab && process.env.ALAXEE_LAB_HOST_FIRST === "1";
 const combinedGrantLab = hostUiLab && process.env.ALAXEE_LAB_COMBINED_GRANT === "1";
 // Separate disposable-profile experiment; never reload a user's extension.
 const extensionReloadLab = hostUiLab && process.env.ALAXEE_LAB_EXTENSION_RELOAD === '1';
+// Investigate Chromium's internal request-proxy activation only. This unused
+// required API permission belongs solely to the disposable test manifest.
+const dnrControlLab = hostUiLab && process.env.ALAXEE_LAB_DNR_CONTROL === '1';
 if ((hostFirstLab && hostUiRequiredApi) || (combinedGrantLab && (hostUiRequiredApi || hostFirstLab))) {
   console.error("权限顺序对照必须独立使用可选 API"); process.exit(2);
 }
@@ -268,6 +271,7 @@ try {
   if (observe) {
     if (optionalApi && !hostUiRequiredApi) manifest.optional_permissions = [...(manifest.optional_permissions ?? []), "webRequest"];
     else manifest.permissions = [...manifest.permissions, "webRequest"];
+    if (dnrControlLab) manifest.permissions.push('declarativeNetRequest');
     manifest.host_permissions = ["http://route.alaxee.test/*", "http://page.alaxee.test/*", "http://asset.alaxee.test/*", "http://redirect.alaxee.test/*", "https://secure.alaxee.test/*"];
     if (process.env.ALAXEE_LAB_ALTERNATE === "1") manifest.host_permissions.push('http://other.alaxee.test/*');
     if (hostUiLab) {
@@ -462,7 +466,7 @@ try {
     if (externalPort && (!/^\d{1,5}$/.test(externalPort) || Number(externalPort) < 1 || Number(externalPort) > 65535)) throw new Error("测试代理端口无效");
     const proxyPort = externalPort ? Number(externalPort) : localProxyPort;
     if (optionalApi) {
-      console.log(`可选权限对照：同时加载无 host 权限的必需 API 测试扩展=${process.env.ALAXEE_LAB_OPTIONAL_BASELINE === "1"}。`);
+      console.log(`可选权限对照：同时加载无 host 权限的必需 API 测试扩展=${process.env.ALAXEE_LAB_OPTIONAL_BASELINE === "1"}；临时副本额外必需 declarativeNetRequest=${dnrControlLab}（无规则）。`);
       // Test only the optional webRequest API permission. Synthetic host access
       // is still required in this disposable manifest; no host-grant UI is tested.
       const permissions = { permissions: ["webRequest"] };

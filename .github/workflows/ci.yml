@@ -226,6 +226,33 @@ jobs:
           fi
           exit "$status"
 
+      # Investigate internal request interception activation using an unused
+      # required DNR permission, exclusively in a disposable extension. No DNR
+      # rules are installed; this is not a proposed product permission.
+      - name: Compare unused declarative API permission control
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_DNR_CONTROL: "1"
+          ALAXEE_LAB_HOST_UI: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-dnr-control.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-dnr-control.log"
+          details=$(tail -15 "$RUNNER_TEMP/edge-dnr-control.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge unused declarative API contrast::$details"
+          else
+            echo "::error title=Edge unused declarative API contrast::$details"
+          fi
+          exit "$status"
+
       # Contrast only in a second disposable extension: required webRequest API,
       # with the same first-time optional host UI sequence as above.
       - name: Compare host permission UI with required observation API
