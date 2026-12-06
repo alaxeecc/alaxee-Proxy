@@ -1283,6 +1283,34 @@ try {
       if (afterHeld.discarded !== switched.discarded + 1 || afterHeld.handled !== 3 || afterHeld.route !== 'direct') throw new Error("切换后旧请求未被实验后台正确丢弃");
       await autoRequest('/lab-alternating','DIRECT_FIXTURE',4);
       console.log("隔离 Edge 并发对照：代理请求挂起时，其他请求促使临时后台切换直连；旧代理请求完成事件可见但未计入，独立后续请求走直连。仅合成 HTTP，不证明全部竞态安全。");
+      // A PAC is global, so a change for the second resource host must also
+      // invalidate a pending sample for the first host even though its route
+      // itself did not change. This is conservative and can lose good data.
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:multiSettings});
+      alternatingHeldResponse = null; alternatingHeldProxy = 0; alternatingHeldDirect = 0;
+      const crossHeld = await cdp.send('Runtime.evaluate',{expression:"globalThis.crossHeldResult = fetch('/lab-alternating?hold=1',{cache:'no-store'}).then(r=>r.text()).catch(()=>'FAILED'); true",returnByValue:true},autoSession);
+      if (crossHeld.exceptionDetails) throw new Error('跨域并发旧请求启动失败');
+      const crossUntil = Date.now()+5000;
+      while (!alternatingHeldResponse && Date.now()<crossUntil) await new Promise(done=>setTimeout(done,50));
+      if (!alternatingHeldResponse || alternatingHeldProxy !== 1 || alternatingHeldDirect !== 0) throw new Error('跨域并发旧请求未到代理夹具');
+      for (let i=1;i<=3;i++) await autoRequest(otherPath,'PROXY_FIXTURE',i,otherHost);
+      const crossSwitch = await autoMessage({type:'LAB_ALTERNATING_STATE',host:otherHost});
+      if (crossSwitch.route !== 'direct' || (await autoMessage({type:'LAB_ALTERNATING_STATE',host:firstHost})).route !== 'proxy') throw new Error('跨域并发试验状态不符');
+      alternatingHeldResponse.writeHead(200, {'Content-Type':'text/plain', 'Content-Length':'13', 'Cache-Control':'no-store'});
+      alternatingHeldResponse.end('PROXY_FIXTURE');
+      const crossResult=await cdp.send('Runtime.evaluate',{expression:'globalThis.crossHeldResult',awaitPromise:true,returnByValue:true},autoSession);
+      if (crossResult.exceptionDetails || crossResult.result?.value !== 'PROXY_FIXTURE') throw new Error('跨域并发旧请求未完成');
+      let crossAfter;
+      const crossWait=Date.now()+5000;
+      do {
+        crossAfter=await autoMessage({type:'LAB_ALTERNATING_STATE',host:otherHost});
+        if (crossAfter.discarded > crossSwitch.discarded) break;
+        await new Promise(done=>setTimeout(done,50));
+      } while(Date.now()<crossWait);
+      if (crossAfter.discarded !== crossSwitch.discarded+1 || crossAfter.handled !== 3 || crossAfter.route !== 'direct') throw new Error('跨域 PAC 更新后的旧样本未被丢弃');
+      if ((await autoRequest(firstPath,'PROXY_FIXTURE',4,firstHost)).route !== 'proxy') throw new Error('跨域更新错误改变首域路线');
+      await autoRequest(otherPath,'DIRECT_FIXTURE',5,otherHost);
+      console.log('隔离 Edge 跨域并发对照：另一域的路线更新改变全局 PAC 后，首域旧请求的完成事件被保守丢弃，后续两个独立请求仍按各自域名走代理与直连。');
       // Deliberately expose the disposable worker's restart gap: stop it during
       // a direct trial, then check both the actual fixture route and the fresh
       // worker's lost in-memory state. No user profile or real domain is used.
