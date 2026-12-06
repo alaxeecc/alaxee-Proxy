@@ -368,9 +368,13 @@ try {
     await copyFile(join(root, "scripts/smart-alternating-lab.mjs"), join(extension, "scripts/smart-alternating-lab.mjs"));
     await copyFile(join(root, "src/smart-proxy-identity.js"), join(extension, "src/smart-proxy-identity.js"));
     await copyFile(join(root, "tests/fixtures/browser-lab/alternating-worker.js"), join(extension, "alternating-worker.js"));
+    if (process.env.ALAXEE_LAB_SMART_BETA === '1') {
+      for (const name of ['smart-beta-policy.js','smart-beta-observer.js']) await copyFile(join(root,'src',name),join(extension,'src',name));
+      await copyFile(join(root,'tests/fixtures/browser-lab/smart-beta-worker.js'),join(extension,'smart-beta-worker.js'));
+    }
     await copyFile(join(root, "tests/fixtures/browser-lab/restart-recovery-worker.js"), join(extension, "restart-recovery-worker.js"));
     const backgroundPath = join(extension, "background.js");
-    await writeFile(backgroundPath, `${await readFile(backgroundPath, "utf8")}\nimport "./alternating-worker.js";\nimport "./restart-recovery-worker.js";\n`);
+    await writeFile(backgroundPath, `${await readFile(backgroundPath, "utf8")}\nimport "./alternating-worker.js";\nimport "./restart-recovery-worker.js";\n${process.env.ALAXEE_LAB_SMART_BETA === '1' ? 'import "./smart-beta-worker.js";\n' : ''}`);
   }
   if (hostUiLab) {
     // Disposable only: check listener registration after a worker-only wake.
@@ -2650,6 +2654,34 @@ try {
       await cdp.send("Target.closeTarget", {targetId:coverageTarget});
       if (!coverageReady || unpermittedAssetHits !== 1 || coverageResult.result?.value?.length !== 0) throw new Error(`权限覆盖对照不符：图片加载=${coverageReady}，代理命中=${unpermittedAssetHits}，观察事件=${coverageResult.result?.value?.length ?? '未知'}`);
       console.log("隔离 Edge 权限覆盖对照：已授权的图片域名被未授权页面加载并到达代理，但扩展未收到该图片的完成事件；没有事件不表示没有请求。");
+    }
+    if (process.env.ALAXEE_LAB_SMART_BETA === '1') {
+      // Only fixture host and loopback servers. Stop the older lab worker so
+      // two independent experiments never write proxy settings concurrently.
+      const prepare=await cdp.send('Runtime.evaluate',{expression:`(async()=>{
+        await chrome.runtime.sendMessage({type:'LAB_ALTERNATING_STOP'});
+        await chrome.proxy.settings.set({value:${JSON.stringify(proxyConfig)},scope:'regular'});
+        return chrome.runtime.sendMessage({type:'BETA_FIXTURE_START',settings:${JSON.stringify(routeSettings)}});
+      })()`,awaitPromise:true,returnByValue:true},sessionId);
+      if(prepare.exceptionDetails || prepare.result?.value?.ok!==true) throw new Error(`试用版隔离对照启动失败：${JSON.stringify(prepare.result?.value)}`);
+      const target=await cdp.send('Target.createTarget',{url:`http://route.alaxee.test:${originPort}/lab-post-page?beta=page`});
+      const betaSession=(await cdp.send('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
+      try {
+        const deadline=Date.now()+20000; let ready=false;
+        do {try {ready=(await cdp.send('Runtime.evaluate',{expression:"document.readyState==='complete' && location.hostname==='route.alaxee.test'",returnByValue:true},betaSession)).result?.value===true;}catch(error){if(!/Cannot find default execution context|Execution context was destroyed/.test(error.message))throw error;}if(!ready)await new Promise(done=>setTimeout(done,100));}while(!ready && Date.now()<deadline);
+        if(!ready)throw new Error('试用版隔离对照页面未就绪');
+        const observed=[];
+        for(let i=1;i<=4;i++) {
+          const response=await cdp.send('Runtime.evaluate',{expression:`fetch('/lab-alternating?beta=1&n=${i}',{cache:'no-store'}).then(r=>r.text())`,awaitPromise:true,returnByValue:true},betaSession);
+          if(response.exceptionDetails || !['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(response.result?.value)) throw new Error(`试用版隔离请求失败：${i}`);
+          let state;const limit=Date.now()+10000;
+          do {state=(await cdp.send('Runtime.evaluate',{expression:"chrome.runtime.sendMessage({type:'BETA_FIXTURE_STATE'})",awaitPromise:true,returnByValue:true},sessionId)).result?.value;if(!state?.ok)throw new Error(`试用版隔离后台失败：${JSON.stringify(state)}`);if(state.handled<i)await new Promise(done=>setTimeout(done,100));}while(state.handled<i && Date.now()<limit);
+          if(state.handled!==i)throw new Error(`试用版隔离样本未观察：${JSON.stringify(state)}`);
+          observed.push({response:response.result.value,route:state.route});
+        }
+        if(JSON.stringify(observed)!==JSON.stringify([{response:'PROXY_FIXTURE',route:'proxy'},{response:'PROXY_FIXTURE',route:'proxy'},{response:'PROXY_FIXTURE',route:'direct'},{response:'DIRECT_FIXTURE',route:'proxy'}])) throw new Error(`试用版隔离路线不符：${JSON.stringify(observed)}`);
+        console.log(`隔离 Edge 试用版基础对照：实际策略与观察适配器仅用于固定虚构域名；三次代理样本后启动直连试验，第四次请求直连后回代理，结果=${JSON.stringify(observed)}。未接入产品，不证明真实网站归因。`);
+      } finally {await cdp.send('Target.closeTarget',{targetId:target.targetId}).catch(()=>{});await cdp.send('Runtime.evaluate',{expression:"chrome.runtime.sendMessage({type:'BETA_FIXTURE_STOP'})",awaitPromise:true},sessionId).catch(()=>{});}
     }
     await cdp.send("Runtime.evaluate", { expression: "chrome.proxy.settings.clear({scope:'regular'})", awaitPromise: true }, sessionId);
     if (inPrivateEnabledLab) {
