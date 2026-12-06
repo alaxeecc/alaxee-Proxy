@@ -476,3 +476,31 @@ jobs:
             echo "::error title=Edge InPrivate access contrast::$details"
           fi
           exit "$status"
+
+  edge-smart-beta-optional-lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test beta UI with optional permissions in isolated Edge
+        env:
+          ALAXEE_PRODUCT_BETA_LAB: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/smart-beta-product-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-beta-product.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-beta-product.log"
+          details=$(tail -5 "$RUNNER_TEMP/edge-beta-product.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge beta optional permission control::$details"
+          else
+            echo "::error title=Edge beta optional permission control::$details"
+          fi
+          exit "$status"
