@@ -265,27 +265,24 @@ try {
         const deadline = Date.now() + 20000;
         let ready = false;
         do {
-          const infos = await cdp.send("Target.getTargets");
-          if (infos.targetInfos.some((item) => item.type === "service_worker" && item.url === `chrome-extension://${extensionId}/background.js`)) {
-            const fresh = await cdp.send("Target.createTarget", {url:`chrome-extension://${extensionId}/lab.html`});
-            const attached = await cdp.send("Target.attachToTarget", {targetId:fresh.targetId, flatten:true});
-            sessionId = attached.sessionId;
-            const pageDeadline = Date.now() + 10000;
-            do {
-              try {
-                const state = await cdp.send("Runtime.evaluate", {expression:"!!globalThis.labCore && !!chrome?.webRequest?.onCompleted",returnByValue:true}, sessionId);
-                ready = state.result?.value === true;
-              } catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
-              if (!ready) await new Promise((done) => setTimeout(done, 150));
-            } while (!ready && Date.now() < pageDeadline);
-            break;
-          }
-          await new Promise((done) => setTimeout(done, 150));
+          const fresh = await cdp.send("Target.createTarget", {url:`chrome-extension://${extensionId}/lab.html`});
+          const attached = await cdp.send("Target.attachToTarget", {targetId:fresh.targetId, flatten:true});
+          const pageDeadline = Math.min(deadline, Date.now() + 4000);
+          do {
+            try {
+              const state = await cdp.send("Runtime.evaluate", {expression:"!!globalThis.labCore && !!chrome?.webRequest?.onCompleted",returnByValue:true}, attached.sessionId);
+              ready = state.result?.value === true;
+            } catch (error) { if (!/Cannot find default execution context|Execution context was destroyed|Target closed|Session with given id not found/.test(error.message)) throw error; }
+            if (!ready) await new Promise((done) => setTimeout(done, 150));
+          } while (!ready && Date.now() < pageDeadline);
+          if (ready) { sessionId = attached.sessionId; break; }
+          await cdp.send("Target.closeTarget", {targetId:fresh.targetId}).catch(() => {});
         } while (Date.now() < deadline);
         if (!ready) throw new Error("可选权限后实验扩展未重载");
       }
       if (await hasPermission()) throw new Error("可选观察权限不应默认授予");
       await grant();
+      await reloadLabPage();
       const setupPermission = await cdp.send("Runtime.evaluate", { expression: `(() => {
         globalThis.permissionEvents = [];
         globalThis.permissionListener = d => { if (new URL(d.url).pathname === '/lab-permission') permissionEvents.push(d.statusCode); };
