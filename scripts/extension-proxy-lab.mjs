@@ -780,11 +780,11 @@ try {
         const result = await cdp.send("Runtime.evaluate", {expression:`(async () => globalThis.labCore.isOwnedProxyConfig(await chrome.proxy.settings.get({incognito:false}), ${JSON.stringify(value)}))()`,awaitPromise:true,returnByValue:true},sessionId);
         return result.result?.value === true;
       }
-      async function armTrialRecovery() {
+      async function armTrialRecovery(gate = null) {
         await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
         for (let i=1; i<=3; i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
         if ((await autoMessage({type:'LAB_ALTERNATING_STATE'})).route !== 'direct') throw new Error("恢复对照未进入直连试验");
-        if (await recoveryMessage({type:'LAB_RECOVERY_ARM',expected:await currentProxy(),fallback:proxyConfig}) !== 'armed') throw new Error("恢复对照未保存意图");
+        if (await recoveryMessage({type:'LAB_RECOVERY_ARM',expected:await currentProxy(),fallback:proxyConfig,gate}) !== 'armed') throw new Error("恢复对照未保存意图");
       }
       // This fixture arms AFTER the write solely to test startup behavior; it
       // is not a crash-safe write-ahead journal and cannot protect that gap.
@@ -793,6 +793,39 @@ try {
       if (await recoveryMessage({type:'LAB_RECOVERY_STATE'}) !== 'restored' || !await configMatches(proxyConfig)) throw new Error("重启后相同配置未保守恢复代理");
       const afterRestore = await cdp.send("Runtime.evaluate", {expression:"fetch('/lab-alternating',{cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true},autoSession);
       if (afterRestore.exceptionDetails || afterRestore.result?.value !== 'PROXY_FIXTURE') throw new Error("恢复后的独立请求没有走代理");
+      async function waitRecoveryGate(point) {
+        const until = Date.now() + 5000;
+        do {
+          const state = await recoveryMessage({type:'LAB_RECOVERY_PEEK'});
+          if (state === `waiting-${point}`) return;
+          if (state !== 'checking') throw new Error(`恢复对照未进入预期等待窗口：${state}`);
+          await new Promise(done => setTimeout(done,50));
+        } while (Date.now() < until);
+        throw new Error("恢复对照等待窗口超时");
+      }
+      // Intentionally pause the async recovery before its read. This forces a
+      // slow startup rather than claiming that ordinary startup is always slow.
+      await armTrialRecovery('before-read');
+      await stopFixtureWorker();
+      const wakeFetch = await cdp.send("Runtime.evaluate", {expression:"fetch('/lab-alternating',{cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true},autoSession);
+      if (wakeFetch.exceptionDetails || wakeFetch.result?.value !== 'DIRECT_FIXTURE') throw new Error("启动等待窗口的请求没有使用旧直连配置");
+      // Verify the worker has actually awakened before a message can wake it.
+      const wakeTargets = await cdp.send("Target.getTargets");
+      if (!wakeTargets.targetInfos.some(target => target.type === 'service_worker' && target.url === `chrome-extension://${extensionId}/background.js`)) throw new Error("合成请求没有唤醒实验后台");
+      await waitRecoveryGate('before-read');
+      if (await recoveryMessage({type:'LAB_RECOVERY_RELEASE'}) !== 'released' || await recoveryMessage({type:'LAB_RECOVERY_STATE'}) !== 'restored') throw new Error("启动等待窗口后未恢复代理");
+      const laterFetch = await cdp.send("Runtime.evaluate", {expression:"fetch('/lab-alternating',{cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true},autoSession);
+      if (laterFetch.exceptionDetails || laterFetch.result?.value !== 'PROXY_FIXTURE') throw new Error("启动恢复后请求未走代理");
+      console.log("隔离 Edge 唤醒时序对照：人为暂停后台启动恢复，唤醒请求仍按旧直连 PAC 完成；恢复完成后独立请求走代理。不代表正常启动总有同样延迟。");
+      // Force a write between the ownership check and the recovery write. This
+      // documents the lack of browser compare-and-set, not a safe solution.
+      await armTrialRecovery('after-check');
+      await stopFixtureWorker();
+      await waitRecoveryGate('after-check');
+      const racingWrite = await cdp.send("Runtime.evaluate", {expression:`chrome.proxy.settings.set({value:${JSON.stringify(directConfig)},scope:'regular'})`,awaitPromise:true},sessionId);
+      if (racingWrite.exceptionDetails || !await configMatches(directConfig)) throw new Error("恢复竞争对照未写入不同配置");
+      if (await recoveryMessage({type:'LAB_RECOVERY_RELEASE'}) !== 'released' || await recoveryMessage({type:'LAB_RECOVERY_STATE'}) !== 'restored' || !await configMatches(proxyConfig)) throw new Error("恢复竞争对照未重现覆盖");
+      console.log("隔离 Edge 恢复竞争对照：检查后、恢复写入前人为插入另一配置，实验恢复覆盖了该配置；检查与写入不具备原子性，不能用于产品。");
       // Simulate a user/other writer replacing the PAC before shutdown. Startup
       // must report conflict and leave that unrelated exact configuration alone.
       await armTrialRecovery();
