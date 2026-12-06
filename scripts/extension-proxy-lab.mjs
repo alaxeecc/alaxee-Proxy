@@ -1078,10 +1078,13 @@ try {
       const proxyContinues = await autoRequest('/lab-alternating?scenario=proxy-faster','PROXY_FIXTURE',9);
       if (proxyContinues.route !== 'proxy') throw new Error("较慢直连路线没有进入冷却");
       // One initiating page requests resources from two fixed synthetic hosts.
-      // Their controlled latency ordering is opposite. Neither conventional
-      // list participates; the worker must plan each resource host separately.
-      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
+      // Their controlled latency ordering is opposite. Conventional rules are
+      // intentionally opposite to the winners, so inheriting either fails.
       const firstHost = 'route.alaxee.test', otherHost = 'other.alaxee.test';
+      const multiSettings = {...routeSettings,
+        blacklist:[{host:firstHost,includeSubdomains:false}],
+        whitelist:[{host:otherHost,includeSubdomains:false}]};
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:multiSettings});
       const firstPath = '/lab-alternating';
       const otherPath = `http://${otherHost}:${originPort}/lab-alternating?scenario=proxy-faster`;
       const multiSteps = [
@@ -1111,7 +1114,13 @@ try {
         const otherState = await autoMessage({type:'LAB_ALTERNATING_STATE',host:otherHost});
         if (firstState.route !== expectedFirst || otherState.route !== expectedOther) throw new Error(`跨域资源实验路线不符：步骤=${i+1}，首域=${firstState.route}，另一域=${otherState.route}`);
       }
-      console.log("隔离 Edge 跨域资源交替对照：同一测试页面分别请求两个虚构域名，后台独立学习并按相反的人工延迟选择直连和代理；仅串行合成 HTTP，不证明真实流量可用。");
+      const firstFailure = await autoRequest('/lab-alternating-fail','FAILED',19,firstHost);
+      const otherAfterFailure = await autoMessage({type:'LAB_ALTERNATING_STATE',host:otherHost});
+      if (firstFailure.route !== 'proxy' || otherAfterFailure.route !== 'proxy') throw new Error('一个资源域名直连失败后，两域路线状态不符');
+      await autoRequest(firstPath,'PROXY_FIXTURE',20,firstHost);
+      const otherAfterFirstFailure = await autoRequest(otherPath,'PROXY_FIXTURE',21,otherHost);
+      if (otherAfterFirstFailure.route !== 'proxy') throw new Error('首域失败改变了另一域的冷却状态');
+      console.log("隔离 Edge 跨域资源交替对照：同一测试页面分别请求两个虚构域名，后台独立学习并按相反的人工延迟选择直连和代理；首域直连失败后另一域保持原决策。仅串行合成 HTTP，不证明真实流量可用。");
       // Hold one request at the proxy while three independent requests trigger
       // an automatic switch to direct. The old completion must be discarded.
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
