@@ -285,6 +285,8 @@ try {
         closedPortServer.listen(0, "127.0.0.1", () => resolvePort(closedPortServer.address().port));
       });
       await new Promise((resolveClose, reject) => closedPortServer.close((error) => error ? reject(error) : resolveClose()));
+      const initial = await cdp.send("Runtime.evaluate", { expression: `(async () => { await chrome.proxy.settings.set({value:${JSON.stringify(directConfig)},scope:'regular'}); return true; })()`, awaitPromise: true, returnByValue: true }, sessionId);
+      if (initial.exceptionDetails || initial.result?.value !== true) throw new Error("直连回退测试页面配置失败");
       const { targetId: fallbackTarget } = await cdp.send("Target.createTarget", { url: `http://route.alaxee.test:${originPort}/lab-direct` });
       const { sessionId: fallbackSession } = await cdp.send("Target.attachToTarget", { targetId: fallbackTarget, flatten: true });
       let ready = false;
