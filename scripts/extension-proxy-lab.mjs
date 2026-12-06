@@ -285,7 +285,8 @@ try {
       await reloadLabPage();
       const setupPermission = await cdp.send("Runtime.evaluate", { expression: `(() => {
         globalThis.permissionEvents = [];
-        globalThis.permissionListener = d => { if (new URL(d.url).pathname === '/lab-permission') permissionEvents.push(d.statusCode); };
+        globalThis.permissionAllEvents = [];
+        globalThis.permissionListener = d => { permissionAllEvents.push({path:new URL(d.url).pathname, status:d.statusCode}); if (new URL(d.url).pathname === '/lab-permission') permissionEvents.push(d.statusCode); };
         chrome.webRequest.onCompleted.addListener(permissionListener, {urls:['http://route.alaxee.test/*']});
         return true;
       })()`, returnByValue: true }, sessionId);
@@ -318,7 +319,7 @@ try {
       while (await count() < 1 && Date.now() < limit) await new Promise((done) => setTimeout(done, 100));
       const firstCount = await count();
       if (firstCount !== 1) {
-        const diagnostic = await cdp.send("Runtime.evaluate", { expression:`(async () => ({api:await chrome.permissions.contains({permissions:['webRequest']}), host:await chrome.permissions.contains({origins:['http://route.alaxee.test/*']}), listener:chrome.webRequest.onCompleted.hasListener(permissionListener)}))()`,awaitPromise:true,returnByValue:true }, sessionId);
+        const diagnostic = await cdp.send("Runtime.evaluate", { expression:`(async () => ({api:await chrome.permissions.contains({permissions:['webRequest']}), host:await chrome.permissions.contains({origins:['http://route.alaxee.test/*']}), listener:chrome.webRequest.onCompleted.hasListener(permissionListener), events:permissionAllEvents}))()`,awaitPromise:true,returnByValue:true }, sessionId);
         throw new Error(`授予权限后测试事件数不符：${firstCount}，状态=${JSON.stringify(diagnostic.result?.value)}`);
       }
       const removed = await cdp.send("Runtime.evaluate", { expression:`chrome.permissions.remove(${JSON.stringify(permissions)})`, awaitPromise:true, returnByValue:true }, sessionId);
