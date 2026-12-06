@@ -1,0 +1,89 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createSmartBetaRuntime} from '../src/smart-beta-runtime.js';
+import {createSmartBetaWriter} from '../src/smart-beta-writer.js';
+import {buildChromeProxyConfig} from '../src/core.js';
+
+const settings={mode:'proxy',scheme:'http',host:'127.0.0.1',port:'7890',whitelist:[{host:'direct.example',includeSubdomains:false}],blacklist:[{host:'force.example',includeSubdomains:false}]};
+const event={url:'https://media.example/image?private=secret',method:'GET',tabId:1,type:'image',requestId:'x',timeStamp:100};
+function setup(){
+  const baseline=buildChromeProxyConfig(settings);let config=structuredClone(baseline),journal=null,clock=1000,permission=true;const writes=[];
+  const io={readProxy:async()=>({levelOfControl:'controlled_by_this_extension',value:structuredClone(config)}),
+    writeProxy:async value=>{config=structuredClone(value);writes.push(config);},readJournal:async()=>structuredClone(journal),
+    writeJournal:async value=>{journal=structuredClone(value);},clearJournal:async()=>{journal=null;}};
+  const writer=createSmartBetaWriter(io);
+  const runtime=createSmartBetaRuntime({writer,readSettings:async()=>settings,hasPermissions:async()=>permission,isRegularTab:async id=>id===1,now:()=>clock});
+  return {runtime,baseline,writes,get config(){return config;},set config(value){config=value;},get journal(){return journal;},tick(){clock++;},deny(){permission=false;},get clock(){return clock;}};
+}
+function route(config,host,now) {return new Function('Date',`${config.pacScript.data}\nreturn FindProxyForURL` )({now:()=>now})(`https://${host}/`,host);}
+async function sample(f,n,tabId=1) {
+  const d={...event,requestId:String(n),tabId}; f.runtime.before(d);
+  f.runtime.headers({...d,responseHeaders:[{name:'Content-Length',value:'1024'}]});f.tick();
+  return f.runtime.complete({...d,timeStamp:600,statusCode:200,fromCache:false});
+}
+
+test('start requires consent and permission and does not touch settings on denial',async()=>{
+  const f=setup();assert.equal((await f.runtime.init()).status,'off');
+  assert.equal((await f.runtime.start()).status,'consent-required');f.deny();
+  assert.equal((await f.runtime.start({consent:true,directTrialConsent:true})).status,'permission-required');
+  assert.equal(f.writes.length,0);assert.deepEqual(f.config,f.baseline);assert.equal(f.journal,null);
+});
+
+test('beta mode applies proxy-first PAC, learns on independent events and restores conventional rules',async()=>{
+  const f=setup();await f.runtime.init();
+  assert.equal((await f.runtime.start({consent:true,directTrialConsent:true})).status,'started');
+  assert.equal(route(f.config,'direct.example',f.clock),'PROXY 127.0.0.1:7890');
+  assert.equal(await sample(f,1),true);assert.equal(await sample(f,2),true);assert.equal(await sample(f,3),true);
+  assert.equal(route(f.config,'media.example',f.clock),'DIRECT');
+  assert.equal(await sample(f,4),true);assert.equal(route(f.config,'media.example',f.clock),'PROXY 127.0.0.1:7890');
+  const stopped=await f.runtime.stop(); assert.equal(stopped.status,'off');assert.deepEqual(f.config,f.baseline);assert.equal(f.journal,null);
+  assert.equal(route(f.config,'direct.example',f.clock),'DIRECT');
+});
+
+test('private samples do not learn and manual mode supersedes the beta',async()=>{
+  const f=setup();await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  for(let n=0;n<4;n++) assert.equal(await sample(f,n,2),false);
+  assert.equal(route(f.config,'media.example',f.clock),'PROXY 127.0.0.1:7890');
+  assert.equal((await f.runtime.manual({mode:'direct'})).status,'applied');
+  assert.deepEqual(f.config,{mode:'direct'});assert.equal(f.runtime.getStatus().status,'off');assert.equal(f.journal,null);
+});
+
+test('foreign configuration at stop produces conflict without overwriting it',async()=>{
+  const f=setup();await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  const foreign={mode:'pac_script',pacScript:{data:'foreign PAC',mandatory:true}};f.config=foreign;
+  const result=await f.runtime.stop();assert.equal(result.status,'recovery-required');assert.equal(result.recovery,'conflict');assert.deepEqual(f.config,foreign);
+});
+
+test('startup recovers session journal only if owned and never resumes learning',async()=>{
+  const f=setup();await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  for(let n=0;n<3;n++) await sample(f,n);
+  assert.equal(route(f.config,'media.example',f.clock),'DIRECT');
+  assert.equal((await f.runtime.init()).status,'off');assert.deepEqual(f.config,f.baseline);assert.equal(f.journal,null);
+  assert.equal(await sample(f,99),false);
+});
+
+test('stopping during delayed permission check prevents start and writes nothing',async()=>{
+  const f=setup();let release;const wait=new Promise(resolve=>{release=resolve;});
+  const writer={recover:async()=>({status:'nothing'}),stop:async()=>({status:'nothing'}),start:async()=>{throw new Error('unexpected start');}};
+  const runtime=createSmartBetaRuntime({writer,readSettings:async()=>settings,hasPermissions:()=>wait,isRegularTab:async()=>true});
+  await runtime.init();const starting=runtime.start({consent:true,directTrialConsent:true});await runtime.stop();release(true);
+  assert.equal((await starting).status,'cancelled');assert.equal(runtime.getStatus().status,'off');assert.equal(f.writes.length,0);
+});
+
+test('superseded initialization cannot change the status of a later operation',async()=>{
+  let release, entered;const waiting=new Promise(resolve=>{release=resolve;}),started=new Promise(resolve=>{entered=resolve;});
+  const writer={recover:async()=>{entered();await waiting;return {status:'restored'};},manual:async()=>({status:'unconfirmed'})};
+  const runtime=createSmartBetaRuntime({writer,readSettings:async()=>settings,hasPermissions:async()=>true,isRegularTab:async()=>true});
+  const init=runtime.init();await started;
+  assert.equal((await runtime.manual({mode:'direct'})).status,'unconfirmed');
+  release();assert.equal((await init).status,'cancelled');
+  assert.equal(runtime.getStatus().status,'recovery-required');
+});
+
+test('automatic plan detects a foreign proxy configuration and stops without overwriting it',async()=>{
+  const f=setup();await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  await sample(f,1);await sample(f,2);
+  const foreign={mode:'pac_script',pacScript:{data:'external',mandatory:true}};f.config=foreign;
+  await sample(f,3);
+  assert.deepEqual(f.config,foreign);assert.equal(f.runtime.getStatus().status,'recovery-required');
+});

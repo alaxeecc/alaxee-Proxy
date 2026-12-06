@@ -369,7 +369,7 @@ try {
     await copyFile(join(root, "src/smart-proxy-identity.js"), join(extension, "src/smart-proxy-identity.js"));
     await copyFile(join(root, "tests/fixtures/browser-lab/alternating-worker.js"), join(extension, "alternating-worker.js"));
     if (process.env.ALAXEE_LAB_SMART_BETA === '1') {
-      for (const name of ['smart-beta-policy.js','smart-beta-observer.js','smart-beta-writer.js']) await copyFile(join(root,'src',name),join(extension,'src',name));
+      for (const name of ['smart-beta-policy.js','smart-beta-observer.js','smart-beta-writer.js','smart-beta-runtime.js']) await copyFile(join(root,'src',name),join(extension,'src',name));
       await copyFile(join(root,'tests/fixtures/browser-lab/smart-beta-worker.js'),join(extension,'smart-beta-worker.js'));
     }
     await copyFile(join(root, "tests/fixtures/browser-lab/restart-recovery-worker.js"), join(extension, "restart-recovery-worker.js"));
