@@ -741,7 +741,30 @@ try {
       if (afterHeld.discarded !== switched.discarded + 1 || afterHeld.handled !== 3 || afterHeld.route !== 'direct') throw new Error("切换后旧请求未被实验后台正确丢弃");
       await autoRequest('/lab-alternating','DIRECT_FIXTURE',4);
       console.log("隔离 Edge 并发对照：代理请求挂起时，其他请求促使临时后台切换直连；旧代理请求完成事件可见但未计入，独立后续请求走直连。仅合成 HTTP，不证明全部竞态安全。");
+      // Deliberately expose the disposable worker's restart gap: stop it during
+      // a direct trial, then check both the actual fixture route and the fresh
+      // worker's lost in-memory state. No user profile or real domain is used.
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
+      for (let i=1; i<=3; i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
+      if ((await autoMessage({type:'LAB_ALTERNATING_STATE'})).route !== 'direct') throw new Error("重启对照未进入直连试验");
+      await cdp.send("ServiceWorker.enable", {}, sessionId);
+      await cdp.send("ServiceWorker.stopAllWorkers", {}, sessionId);
+      let workerStopped = false;
+      const workerStopUntil = Date.now() + 10000;
+      do {
+        const targets = await cdp.send("Target.getTargets");
+        workerStopped = !targets.targetInfos.some(target => target.type === 'service_worker' && target.url === `chrome-extension://${extensionId}/background.js`);
+        if (!workerStopped) await new Promise(done => setTimeout(done,100));
+      } while (!workerStopped && Date.now() < workerStopUntil);
+      if (!workerStopped) throw new Error("重启对照未确认后台停止");
+      const restartedFetch = await cdp.send("Runtime.evaluate", {expression:"fetch('/lab-alternating',{cache:'no-store'}).then(r=>r.text()).catch(()=>'FAILED')",awaitPromise:true,returnByValue:true},autoSession);
+      if (restartedFetch.exceptionDetails || restartedFetch.result?.value !== 'DIRECT_FIXTURE') throw new Error("重启对照的独立请求没有按保留的直连 PAC 执行");
+      const restarted = await autoMessage({type:'LAB_ALTERNATING_STATE'});
+      if (restarted.route !== null || restarted.handled !== 0) throw new Error("重启对照未重现临时后台内存状态丢失");
+      console.log("隔离 Edge 后台重启风险对照：直连试验时停止实验后台，后续请求仍走保留的直连 PAC，而唤醒后的后台状态已丢失；不能将该实验后台用于产品。");
       await autoMessage({type:'LAB_ALTERNATING_STOP'});
+      const restoreProxy = await cdp.send("Runtime.evaluate", {expression:`chrome.proxy.settings.set({value:${JSON.stringify(proxyConfig)},scope:'regular'})`,awaitPromise:true},sessionId);
+      if (restoreProxy.exceptionDetails) throw new Error("重启对照清理代理设置失败");
       await cdp.send("Target.closeTarget", {targetId:autoTarget});
       console.log("隔离 Edge 临时扩展后台自动交替：后台自行读取合成事件、安排试用并切换 PAC；选择人为更快的直连，失败后独立后续请求交给代理；反转延迟后保持代理。仅虚构域名，不代表生产可用。");
     }
