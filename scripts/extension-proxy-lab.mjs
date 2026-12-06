@@ -155,11 +155,23 @@ try {
   // service workers cannot use dynamic import(). It is not part of the package.
   await writeFile(join(extension, "lab.html"), '<!doctype html><script type="module" src="lab.js"></script>');
   await writeFile(join(extension, "lab.js"), 'import * as core from "./src/core.js"; globalThis.labCore = core;');
+  let labExtensions = extension;
+  if (optionalApi && process.env.ALAXEE_LAB_OPTIONAL_BASELINE === "1") {
+    // Experimental control only: a second inert extension requests the API but
+    // has no host access or listener. It never ships with the product.
+    const helper = join(dir, "api-control");
+    await mkdir(helper, { recursive:true });
+    await writeFile(join(helper, "manifest.json"), JSON.stringify({ manifest_version:3,
+      name:"Alaxee isolated API control", version:"1.0.0", permissions:["webRequest"],
+      background:{service_worker:"worker.js"} }));
+    await writeFile(join(helper, "worker.js"), "// inert test-only extension\n");
+    labExtensions += `,${helper}`;
+  }
   const args = ["--disable-gpu", "--no-first-run", "--disable-background-networking",
     "--disable-component-update", "--disable-sync", "--no-default-browser-check",
     observe ? "--host-resolver-rules=MAP route.alaxee.test. 127.0.0.1, MAP route.alaxee.test 127.0.0.1, MAP page.alaxee.test 127.0.0.1, MAP asset.alaxee.test 127.0.0.1, MAP redirect.alaxee.test 127.0.0.1, MAP secure.alaxee.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" :
       "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-    `--user-data-dir=${profile}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
+    `--user-data-dir=${profile}`, `--disable-extensions-except=${labExtensions}`, `--load-extension=${labExtensions}`,
     "--remote-debugging-port=0", "--remote-allow-origins=*", "about:blank"];
   if (observe) {
     // The fixture certificate is public and deliberately untrusted outside this
