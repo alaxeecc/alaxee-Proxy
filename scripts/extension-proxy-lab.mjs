@@ -92,6 +92,7 @@ let inFlightFailureResponse, inFlightFailureDirect = 0, inFlightFailureProxy = 0
 let unpermittedAssetHits = 0;
 let alternatingDirect = 0, alternatingProxy = 0, alternatingFailureDirect = 0, alternatingFailureProxy = 0;
 let alternatingHeldResponse, alternatingHeldProxy = 0, alternatingHeldDirect = 0;
+let permissionDropDirect = 0, permissionDropProxy = 0;
 const aliasHosts = {};
 const pixel = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
 async function startFixture(label) {
@@ -166,6 +167,13 @@ async function startFixture(label) {
         res.writeHead(200, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
         res.end(label);
       }
+    } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-permission-drop") {
+      if (label === "DIRECT_FIXTURE") permissionDropDirect++; else permissionDropProxy++;
+      // A partial response followed by a close produces a terminal fetch error;
+      // the fixture never initiates or replays requests itself.
+      res.writeHead(200, {"Content-Length":"20", "Cache-Control":"no-store"});
+      res.write("partial");
+      setTimeout(() => res.destroy(), 30);
     } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-recovery-fail") {
       if (label === "DIRECT_FIXTURE") recoveryDirectFailures++; else recoveryProxyFailures++;
       req.socket.destroy();
@@ -434,6 +442,8 @@ try {
         globalThis.permissionAllEvents = [];
         globalThis.permissionListener = d => { permissionAllEvents.push({path:new URL(d.url).pathname, status:d.statusCode}); if (new URL(d.url).pathname === '/lab-permission') permissionEvents.push(d.statusCode); };
         chrome.webRequest.onCompleted.addListener(permissionListener, {urls:['http://route.alaxee.test/*']});
+        globalThis.permissionErrors = [];
+        chrome.webRequest.onErrorOccurred.addListener(d => { if (new URL(d.url).pathname === '/lab-permission-drop') permissionErrors.push(true); }, {urls:['http://route.alaxee.test/*']});
         return true;
       })()`, returnByValue: true }, sessionId);
       if (setupPermission.exceptionDetails || setupPermission.result?.value !== true) throw new Error("可选权限事件监听器未就绪");
@@ -473,6 +483,28 @@ try {
       await visit();
       await new Promise((done) => setTimeout(done, 500));
       if (await count() !== 1) throw new Error("撤销权限后仍收到测试事件");
+      // Revocation alone does not change the already installed proxy setting.
+      // Exercise a failed direct fetch and a separate later request, without
+      // installing any recovery handler or replaying the failed request.
+      const {targetId: revokedTarget} = await cdp.send("Target.createTarget", {url:`http://route.alaxee.test:${originPort}/lab-permission`});
+      const {sessionId: revokedSession} = await cdp.send("Target.attachToTarget", {targetId:revokedTarget,flatten:true});
+      let revokedReady = false;
+      const revokedUntil = Date.now() + 20000;
+      do {
+        try { const page = await cdp.send("Runtime.evaluate", {expression:"document.readyState === 'complete' && document.body?.innerText === 'DIRECT_FIXTURE'",returnByValue:true},revokedSession); revokedReady = page.result?.value === true; }
+        catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+        if (!revokedReady) await new Promise(done => setTimeout(done,100));
+      } while (!revokedReady && Date.now() < revokedUntil);
+      if (!revokedReady) throw new Error("权限撤销对照页面未走直连或未就绪");
+      const failure = await cdp.send("Runtime.evaluate", {expression:"fetch('/lab-permission-drop',{cache:'no-store'}).then(r=>r.text()).then(()=>'unexpected',()=> 'failed')",awaitPromise:true,returnByValue:true},revokedSession);
+      if (failure.exceptionDetails || failure.result?.value !== 'failed' || permissionDropDirect < 1 || permissionDropProxy !== 0) throw new Error("权限撤销对照未发生预期的直连请求失败");
+      const next = await cdp.send("Runtime.evaluate", {expression:"fetch('/lab-permission',{cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true},revokedSession);
+      if (next.exceptionDetails || next.result?.value !== 'DIRECT_FIXTURE') throw new Error("权限撤销后独立请求未按原配置走直连");
+      await new Promise(done => setTimeout(done,500));
+      const revokedState = await cdp.send("Runtime.evaluate", {expression:`(async () => ({errors:permissionErrors.length, owned:globalThis.labCore.isOwnedProxyConfig(await chrome.proxy.settings.get({incognito:false}), ${JSON.stringify(config)})}))()`,awaitPromise:true,returnByValue:true},sessionId);
+      if (revokedState.exceptionDetails || revokedState.result?.value?.errors !== 0 || revokedState.result?.value?.owned !== true || await count() !== 1) throw new Error("权限撤销对照的事件或配置状态不符");
+      await cdp.send("Target.closeTarget", {targetId:revokedTarget});
+      console.log("隔离 Edge 权限撤销风险对照：撤销可选观察 API 后，原直连 PAC 仍生效；合成直连失败未被监听，独立后续请求仍直连。实验未安装恢复逻辑，仅虚构域名。");
       await grant();
       const restoreListener = await cdp.send("Runtime.evaluate", { expression:`(() => { chrome.webRequest.onCompleted.removeListener(permissionListener); globalThis.permissionEvents = []; globalThis.permissionListener = d => { if (new URL(d.url).pathname === '/lab-permission') permissionEvents.push(d.statusCode); }; chrome.webRequest.onCompleted.addListener(permissionListener, {urls:['http://route.alaxee.test/*']}); return true; })()`,returnByValue:true }, sessionId);
       if (restoreListener.exceptionDetails || restoreListener.result?.value !== true) throw new Error("重新授权后监听器未就绪");
