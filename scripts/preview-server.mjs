@@ -64,7 +64,7 @@ function injectShim(html) {
     .replace(/(href|src)="(?!https?:|\/|data:|#)([^"]+)"/g, (_match, attr, value) => `${attr}="/src/${value}"`);
   return absolute.replace(
     '<script type="module"',
-    '<script src="/preview/chrome-shim.js"></script>\n  <script type="module"'
+    '<script src="/preview/chrome-shim.js"></script>\n  <script src="/preview/reload.js"></script>\n  <script type="module"'
   );
 }
 

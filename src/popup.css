@@ -875,6 +875,64 @@ html.full-page .mode-panel, html.full-page .site-panel, html.full-page .rules-pa
    the system asks for less, remove all of it rather than shortening it - a 100ms
    version of a 320ms slide is still a slide. Colour transitions stay, because they
    carry state (a route turning amber) and do not move anything. */
+/* A calmer, more recognisable hierarchy: route selection is the focal surface;
+   utilities stay white and the navigation reads as navigation, not another card. */
+.app-shell {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 12%, var(--bg)) 0, var(--bg) 235px);
+}
+.view-nav {
+  padding: 0;
+  gap: 20px;
+  border: 0;
+  border-bottom: 1px solid var(--line-strong);
+  border-radius: 0;
+  background: transparent;
+}
+.view-nav-button {
+  position: relative;
+  min-height: 36px;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+}
+.view-nav-button[aria-current="page"] {
+  background: transparent;
+  box-shadow: none;
+  color: var(--accent-strong);
+}
+.view-nav-button[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  height: 2px;
+  left: 18%; right: 18%; bottom: -1px;
+  border-radius: 2px;
+  background: var(--accent-strong);
+}
+.mode-panel {
+  padding: 14px;
+  border-color: color-mix(in srgb, var(--accent) 18%, var(--line));
+  background: linear-gradient(140deg, color-mix(in srgb, var(--accent) 15%, var(--surface)), color-mix(in srgb, var(--accent-grad-end) 10%, var(--surface)) 72%);
+  box-shadow: 0 10px 25px -18px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+.mode-panel::before { display: none; }
+.mode-panel .section-heading { margin-bottom: 11px; }
+.mode-panel .section-heading h1 { font-size: 18px; }
+.mode-panel .subtle-label { background: color-mix(in srgb, var(--surface) 65%, transparent); }
+.mode-button { min-height: 56px; padding: 8px; background: color-mix(in srgb, var(--surface) 55%, transparent); }
+.mode-button[aria-pressed="true"] {
+  background: var(--surface);
+  border-color: var(--accent);
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.endpoint-line { background: color-mix(in srgb, var(--surface) 55%, transparent); border-color: transparent; }
+.site-panel { border-radius: 16px; }
+.config-panel, .bypass-panel { border-radius: 16px; }
+.current-site-card { border: 1px solid var(--line); background: var(--surface-soft); }
+.site-actions .secondary-button { min-height: 36px; }
+html.full-page .view-nav { border-radius: 0; background: transparent; }
+html.full-page .mode-panel { padding: 22px; }
+
 @media (prefers-reduced-motion: reduce) {
   .mode-panel, .config-panel, .site-panel, .list-panel,
   .rules-panel, .sync-panel, .backup-panel, .bypass-panel {
