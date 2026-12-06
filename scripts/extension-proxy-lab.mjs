@@ -83,6 +83,7 @@ let dir, child, cdp;
 const servers = [];
 let proxiedAssetCount = 0, directAssetCount = 0, postBodies = 0, directFallbackHits = 0;
 let recoveryDirectFailures = 0, recoveryProxyFailures = 0, recoveryNextDirect = 0, recoveryNextProxy = 0;
+let inFlightResponse, inFlightDirect = 0, inFlightProxy = 0;
 const aliasHosts = {};
 const pixel = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
 async function startFixture(label) {
@@ -100,6 +101,18 @@ async function startFixture(label) {
       if (label === "PROXY_FIXTURE") proxiedAssetCount++; else directAssetCount++;
       res.writeHead(200, { "Content-Type": "image/gif", "Cache-Control": "no-store" });
       res.end(pixel);
+    } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-inflight") {
+      if (label === "DIRECT_FIXTURE") {
+        inFlightDirect++;
+        // Hold the response until the test changes PAC. A bounded fallback
+        // prevents a failed test from leaving a fixture request open forever.
+        inFlightResponse = res;
+        res.setTimeout(10000, () => res.destroy());
+      } else {
+        inFlightProxy++;
+        res.writeHead(200, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
+        res.end(label);
+      }
     } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-recovery-fail") {
       if (label === "DIRECT_FIXTURE") recoveryDirectFailures++; else recoveryProxyFailures++;
       req.socket.destroy();
@@ -438,6 +451,56 @@ try {
     const proxyConfig = buildChromeProxyConfig(routeSettings);
     const direct = await executeRoute("direct", directConfig, "DIRECT_FIXTURE");
     const proxy = await executeRoute("proxy", proxyConfig, "PROXY_FIXTURE");
+    if (!externalPort) {
+      // A request is accepted on the direct fixture, then the PAC is changed
+      // while its response is held. A completion event and a proxy snapshot
+      // taken after that change must not be treated as evidence that this
+      // already-started request used the current PAC's proxy route.
+      const listener = await cdp.send("Runtime.evaluate", { expression: `(() => {
+        globalThis.inflightEvents = [];
+        chrome.webRequest.onCompleted.addListener(d => {
+          if (new URL(d.url).pathname === '/lab-inflight') inflightEvents.push({status:d.statusCode, fromCache:d.fromCache});
+        }, {urls:['http://route.alaxee.test/*']});
+        return true;
+      })()`, returnByValue:true }, sessionId);
+      if (listener.exceptionDetails || listener.result?.value !== true) throw new Error("在途请求观察器未就绪");
+      async function setInflightConfig(value) {
+        const result = await cdp.send("Runtime.evaluate", {expression:`(async () => { await chrome.proxy.settings.set({value:${JSON.stringify(value)},scope:'regular'}); return globalThis.labCore.isOwnedProxyConfig(await chrome.proxy.settings.get({incognito:false}), ${JSON.stringify(value)}); })()`,awaitPromise:true,returnByValue:true}, sessionId);
+        if (result.exceptionDetails || result.result?.value !== true) throw new Error("在途请求测试代理配置未生效");
+      }
+      await setInflightConfig(directConfig);
+      const {targetId: inflightTarget} = await cdp.send("Target.createTarget", {url:`http://route.alaxee.test:${originPort}/lab-post-page`});
+      const {sessionId: inflightSession} = await cdp.send("Target.attachToTarget", {targetId:inflightTarget,flatten:true});
+      let inflightReady = false;
+      const readyUntil = Date.now() + 20000;
+      do {
+        try { const page = await cdp.send("Runtime.evaluate", {expression:"document.readyState === 'complete' && document.body?.innerText === 'DIRECT_FIXTURE'",returnByValue:true}, inflightSession); inflightReady = page.result?.value === true; }
+        catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+        if (!inflightReady) await new Promise((done) => setTimeout(done,100));
+      } while (!inflightReady && Date.now() < readyUntil);
+      if (!inflightReady) throw new Error("在途请求测试页面未就绪");
+      const started = await cdp.send("Runtime.evaluate", {expression:`(() => { globalThis.inflightResult = 'pending'; fetch('/lab-inflight', {cache:'no-store'}).then(r => r.text()).then(t => {inflightResult=t}, () => {inflightResult='failed'}); return true; })()`,returnByValue:true}, inflightSession);
+      if (started.exceptionDetails || started.result?.value !== true) throw new Error("在途请求未发起");
+      const requestUntil = Date.now() + 5000;
+      while (!inFlightResponse && Date.now() < requestUntil) await new Promise((done) => setTimeout(done,100));
+      if (!inFlightResponse || inFlightDirect !== 1 || inFlightProxy !== 0) throw new Error("在途请求未到达直连测试服务");
+      await setInflightConfig(proxyConfig);
+      inFlightResponse.writeHead(200, {"Content-Type":"text/plain", "Cache-Control":"no-store"});
+      inFlightResponse.end("DIRECT_FIXTURE");
+      let body, events;
+      const finishUntil = Date.now() + 5000;
+      do {
+        body = (await cdp.send("Runtime.evaluate", {expression:"globalThis.inflightResult",returnByValue:true}, inflightSession)).result?.value;
+        events = (await cdp.send("Runtime.evaluate", {expression:"globalThis.inflightEvents",returnByValue:true}, sessionId)).result?.value;
+        if (body !== "pending" && events?.length) break;
+        await new Promise((done) => setTimeout(done,100));
+      } while (Date.now() < finishUntil);
+      await cdp.send("Target.closeTarget", {targetId:inflightTarget});
+      if (body !== "DIRECT_FIXTURE" || inFlightDirect !== 1 || inFlightProxy !== 0 || events?.length !== 1 || events[0].status !== 200 || events[0].fromCache !== false) {
+        throw new Error(`在途请求对照结果不符：正文=${body}，直连=${inFlightDirect}，代理=${inFlightProxy}，完成事件=${events?.length ?? 0}`);
+      }
+      console.log("隔离 Edge 在途对照：请求已到直连服务后切换为代理 PAC，完成事件仍属于原直连响应；终态时的当前 PAC 不能单独证明该请求的路线。");
+    }
     if (!externalPort) {
       // A free local port becomes an intentionally unreachable proxy endpoint.
       // No external proxy, DNS, or target is involved.
