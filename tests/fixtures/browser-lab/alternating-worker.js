@@ -8,7 +8,7 @@ import { buildChromeProxyConfig } from './src/core.js';
 import { exactProxyConfigEquals } from './src/smart-proxy-identity.js';
 
 const host = 'route.alaxee.test';
-const hosts = new Set([host,'other.alaxee.test']);
+const hosts = new Set([host,'other.alaxee.test','secure.alaxee.test']);
 const context = {simulationOnly:true, enabled:true, consent:true, directTrialConsent:true, epoch:'fixture-worker'};
 let lab, settings, expected, revision = 0, handled = 0, discarded = 0, failure = null, queue = Promise.resolve();
 let applying = false, includeFixtureWorker = false;
@@ -27,10 +27,10 @@ function fixtureWorkerRequest(d) {
 // Redirect chains reuse a requestId. Keep a tombstone until their terminal
 // event so the destination cannot be mistaken for an independent request.
 const redirected = new Set();
-const filter = {urls:['http://route.alaxee.test/*','http://other.alaxee.test/*']};
+const filter = {urls:['http://route.alaxee.test/*','http://other.alaxee.test/*','https://secure.alaxee.test/*']};
 const relevantHost = d => {
   try { const url = new URL(d.url); return hosts.has(url.hostname) &&
-    (url.pathname === '/lab-alternating' || url.pathname === '/lab-alternating-fail' || url.pathname === '/lab-resource.js' || url.pathname === '/lab-resource.gif' || url.pathname === '/lab-resource.css' || url.pathname === '/lab-resource-frame') ? url.hostname : null; }
+    (url.pathname === '/lab-alternating' || url.pathname === '/lab-alternating-fail' || url.pathname === '/lab-resource.js' || url.pathname === '/lab-resource.gif' || url.pathname === '/lab-resource.css' || url.pathname === '/lab-resource-frame' || url.pathname === '/lab-secure-alternating') ? url.hostname : null; }
   catch { return null; }
 };
 async function apply() {

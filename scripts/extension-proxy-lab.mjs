@@ -13,6 +13,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import http from "node:http";
 import https from "node:https";
+import net from "node:net";
 import { createHash, generateKeyPairSync, X509Certificate } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1484,6 +1485,71 @@ try {
       }
       await cdp.send('Target.closeTarget',{targetId:resourcePage.targetId});
       console.log('隔离 Edge 子页面对照：父页面加载另一虚构域名的 iframe，临时后台按子页面域名及 sub_frame 类型独立学习，父页面域名保持代理。');
+      // HTTPS test endpoints represent separate controlled routes, while a tiny
+      // CONNECT proxy permits only the exact synthetic host and local port.
+      // TLS trust is limited to the public fixture key in this profile only.
+      const tlsCert=await readFile(new URL('../tests/fixtures/smart-routing/lab-cert.pem',import.meta.url));
+      const tlsKey=await readFile(new URL('../tests/fixtures/smart-routing/lab-key.pem',import.meta.url));
+      async function tlsFixture(label) {
+        const server=https.createServer({key:tlsKey,cert:tlsCert},(req,res)=>{
+          const path=new URL(req.url,'https://secure.alaxee.test').pathname;
+          if (path==='/lab-secure-page' && label==='DIRECT_FIXTURE') {
+            res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store'}); res.end('<!doctype html><body>SECURE_FIXTURE_PAGE</body>'); return;
+          }
+          if (path!=='/lab-secure-alternating' || req.method!=='GET') {res.writeHead(403);res.end();return;}
+          setTimeout(()=>{if (!res.destroyed) {res.writeHead(200,{'Content-Type':'text/plain','Content-Length':String(Buffer.byteLength(label)),'Cache-Control':'no-store'});res.end(label);}},label==='DIRECT_FIXTURE'?30:280);
+        });
+        servers.push(server);
+        return await new Promise((resolvePort,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',()=>resolvePort(server.address().port));});
+      }
+      const secureDirectPort=await tlsFixture('DIRECT_FIXTURE');
+      const secureProxyPort=await tlsFixture('PROXY_FIXTURE');
+      const tunnelSockets=new Set();
+      let secureTunnels=0;
+      const tunnel=http.createServer((req,res)=>{res.writeHead(403);res.end();});
+      tunnel.on('connect',(req,socket,head)=>{
+        tunnelSockets.add(socket); socket.on('close',()=>tunnelSockets.delete(socket));
+        if (req.url!==`secure.alaxee.test:${secureDirectPort}` || head.length) {socket.destroy();return;}
+        secureTunnels++;
+        const upstream=net.connect({host:'127.0.0.1',port:secureProxyPort});
+        tunnelSockets.add(upstream); upstream.on('close',()=>tunnelSockets.delete(upstream));
+        socket.on('error',()=>upstream.destroy()); upstream.on('error',()=>socket.destroy());
+        upstream.once('connect',()=>{socket.write('HTTP/1.1 200 Connection Established\r\n\r\n'); socket.pipe(upstream); upstream.pipe(socket);});
+      });
+      servers.push(tunnel);
+      const tunnelPort=await new Promise((resolvePort,reject)=>{tunnel.once('error',reject);tunnel.listen(0,'127.0.0.1',()=>resolvePort(tunnel.address().port));});
+      try {
+        const tlsSettings={...routeSettings,port:String(tunnelPort)};
+        const tlsDirect=buildChromeProxyConfig({...tlsSettings,whitelist:[{host:'secure.alaxee.test',includeSubdomains:false}]});
+        const install=await cdp.send('Runtime.evaluate',{expression:`chrome.proxy.settings.set({value:${JSON.stringify(tlsDirect)},scope:'regular'})`,awaitPromise:true,returnByValue:true},sessionId);
+        if (install.exceptionDetails) throw new Error('HTTPS 页面直连设置失败');
+        const tlsPage=await cdp.send('Target.createTarget',{url:`https://secure.alaxee.test:${secureDirectPort}/lab-secure-page`});
+        const tlsSession=(await cdp.send('Target.attachToTarget',{targetId:tlsPage.targetId,flatten:true})).sessionId;
+        let ready=false;
+        const readyUntil=Date.now()+20000;
+        do {
+          try {ready=(await cdp.send('Runtime.evaluate',{expression:"document.readyState==='complete' && document.body?.innerText==='SECURE_FIXTURE_PAGE'",returnByValue:true},tlsSession)).result?.value===true;}
+          catch(error) {if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error;}
+          if (!ready) await new Promise(done=>setTimeout(done,100));
+        } while(!ready && Date.now()<readyUntil);
+        if (!ready) throw new Error('HTTPS 测试页面未就绪');
+        await autoMessage({type:'LAB_ALTERNATING_INIT',settings:tlsSettings});
+        for (let i=0;i<resourceSequence.length;i++) {
+          const response=await cdp.send('Runtime.evaluate',{expression:`fetch('/lab-secure-alternating?sample=${i}',{cache:'no-store'}).then(r=>r.text())`,awaitPromise:true,returnByValue:true},tlsSession);
+          if (response.exceptionDetails || response.result?.value!==resourceSequence[i][0]) throw new Error(`HTTPS 路线不符：步骤=${i+1}，实际=${response.result?.value}`);
+          let state;
+          const until=Date.now()+5000;
+          do {
+            state=await autoMessage({type:'LAB_ALTERNATING_STATE',host:'secure.alaxee.test'});
+            if (state.handled===i+1) break;
+            await new Promise(done=>setTimeout(done,50));
+          } while(Date.now()<until);
+          if (state.handled!==i+1 || state.route!==resourceSequence[i][1]) throw new Error(`HTTPS 样本学习不符：步骤=${i+1}，计数=${state.handled}，路线=${state.route}`);
+        }
+        if (!secureTunnels) throw new Error('HTTPS 代理对照没有建立 CONNECT 隧道');
+        await cdp.send('Target.closeTarget',{targetId:tlsPage.targetId});
+        console.log(`隔离 Edge HTTPS 交替对照：独立请求经本机 CONNECT 隧道或直连两台测试 TLS 服务，按虚构域名比较，CONNECT 数=${secureTunnels}；仅测试证书例外和本机合成响应。`);
+      } finally { for (const socket of tunnelSockets) socket.destroy(); }
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
       for (let i=1;i<=3;i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
       const noLength = await cdp.send('Runtime.evaluate',{expression:"fetch('/lab-alternating?no-length=1',{cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true},autoSession);
