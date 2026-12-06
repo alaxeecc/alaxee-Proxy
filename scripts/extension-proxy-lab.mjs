@@ -10,7 +10,7 @@
  * fixtures and a disposable local TLS fixture; it does not test real routes
  * or the behavior of real proxy services.
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import http from "node:http";
 import https from "node:https";
 import { createHash, generateKeyPairSync, X509Certificate } from "node:crypto";
@@ -80,6 +80,10 @@ const debuggerContextLab = process.env.ALAXEE_LAB_DEBUGGER_CONTEXT === "1";
 // not observed after the optional API grant. It is not part of standard CI.
 const optionalApi = observe && process.env.ALAXEE_LAB_OPTIONAL_API === "1";
 const hostTransitionLab = process.env.ALAXEE_LAB_OPTIONAL_HOST_TRANSITION === "1";
+const hostUiLab = process.env.ALAXEE_LAB_HOST_UI === "1";
+if (hostUiLab && (!optionalApi || hostTransitionLab || process.env.ALAXEE_LAB_RESTART_AFTER_GRANT === "1" || process.env.ALAXEE_LAB_HEADED !== "1" || !process.env.DISPLAY)) {
+  console.error("首次 host 授权实验需要独立有显示的隔离浏览器"); process.exit(2);
+}
 if (hostTransitionLab && (!optionalApi || process.env.ALAXEE_LAB_RESTART_AFTER_GRANT !== "1")) {
   console.error("可选 host 迁移实验必须启用可选 API 和隔离浏览器重启"); process.exit(2);
 }
@@ -228,6 +232,10 @@ try {
     if (optionalApi) manifest.optional_permissions = [...(manifest.optional_permissions ?? []), "webRequest"];
     else manifest.permissions = [...manifest.permissions, "webRequest"];
     manifest.host_permissions = ["http://route.alaxee.test/*", "http://page.alaxee.test/*", "http://asset.alaxee.test/*", "http://redirect.alaxee.test/*", "https://secure.alaxee.test/*"];
+    if (hostUiLab) {
+      manifest.host_permissions = manifest.host_permissions.filter(origin => origin !== 'http://route.alaxee.test/*');
+      manifest.optional_host_permissions = ['http://route.alaxee.test/*'];
+    }
   }
   await writeFile(manifestPath, JSON.stringify(manifest));
   // A temporary extension page uses a static module import; MV3 extension
@@ -432,6 +440,28 @@ try {
       }
       if (await hasPermission()) throw new Error("可选观察权限不应默认授予");
       await grant();
+      if (hostUiLab) {
+        if (await hasHostPermission()) throw new Error("首次授权对照中的可选 host 不应预先获准");
+        async function promptAndKey(key, expected) {
+          // Keep the promise in the disposable extension page so the harness
+          // can send a key to its Xvfb browser UI while the dialog is open.
+          const start = await cdp.send("Runtime.evaluate", {expression:`globalThis.fixtureHostDecision = chrome.permissions.request(${JSON.stringify(hostPermission)}).catch(() => 'error'); true`,userGesture:true,returnByValue:true},sessionId);
+          if (start.exceptionDetails || start.result?.value !== true) throw new Error("host 授权提示未发起");
+          await new Promise(done => setTimeout(done,1000));
+          const keypress = spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),key],{encoding:'utf8',timeout:5000,env:process.env});
+          if (keypress.status !== 0) throw new Error(`隔离授权提示按键失败：${keypress.stderr}`);
+          const decision = await cdp.send("Runtime.evaluate", {expression:'globalThis.fixtureHostDecision',awaitPromise:true,returnByValue:true},sessionId);
+          if (decision.exceptionDetails || decision.result?.value !== expected || await hasHostPermission() !== expected) throw new Error(`host 授权提示结果不符：按键=${key}，结果=${JSON.stringify(decision.result?.value)}`);
+        }
+        await promptAndKey('Escape',false);
+        await promptAndKey('Return',true);
+        const removal = await cdp.send("Runtime.evaluate", {expression:`chrome.permissions.remove(${JSON.stringify(hostPermission)})`,awaitPromise:true,returnByValue:true},sessionId);
+        if (removal.exceptionDetails || removal.result?.value !== true || await hasHostPermission()) throw new Error("首次授权对照未成功撤销 host");
+        // Chromium documents that a permission previously granted and removed
+        // by the extension may be re-requested without showing a second prompt.
+        await grantHost();
+        console.log("隔离 Edge 首次可选 host UI：拒绝后权限未获准，再次请求并接受后获准；扩展撤销后重新请求成功。仅虚构域名和临时配置。");
+      } else {
       if (process.env.ALAXEE_LAB_RESTART_AFTER_GRANT === "1") {
         // Test-only browser restart with the same disposable profile. This is
         // not a product workaround and must not touch a user's browser.
@@ -673,8 +703,9 @@ try {
         }
       }
       console.log(hostTransitionLab ? "隔离 Edge 可选 API 对照完成；host 权限来自临时配置迁移，未测试首次授权提示。" : "隔离 Edge 可选权限实验：授予后可观察、撤销后不再收到事件、重新授予后恢复；仅该实验的虚构域名 host 权限为必需权限，未测试 host 授权提示。");
+      }
     }
-    if (!hostTransitionLab) {
+    if (!hostTransitionLab && !hostUiLab) {
     const setup = await cdp.send("Runtime.evaluate", {
       expression: `(() => {
         globalThis.labEvents = [];
