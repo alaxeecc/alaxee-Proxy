@@ -89,6 +89,12 @@ const extensionReloadLab = hostUiLab && process.env.ALAXEE_LAB_EXTENSION_RELOAD 
 // Investigate Chromium's internal request-proxy activation only. This unused
 // required API permission belongs solely to the disposable test manifest.
 const dnrControlLab = hostUiLab && process.env.ALAXEE_LAB_DNR_CONTROL === '1';
+// Test-only optional DNR, combined with optional webRequest and a synthetic
+// host. Never included in the production manifest or suggested to the user.
+const optionalDnrLab = process.env.ALAXEE_LAB_OPTIONAL_DNR === '1';
+if (optionalDnrLab && (!combinedGrantLab || dnrControlLab || hostUiRequiredApi)) {
+  console.error('可选 DNR 对照需要单独的组合授权实验'); process.exit(2);
+}
 if ((hostFirstLab && hostUiRequiredApi) || (combinedGrantLab && (hostUiRequiredApi || hostFirstLab))) {
   console.error("权限顺序对照必须独立使用可选 API"); process.exit(2);
 }
@@ -289,6 +295,7 @@ try {
     if (optionalApi && !hostUiRequiredApi) manifest.optional_permissions = [...(manifest.optional_permissions ?? []), "webRequest"];
     else manifest.permissions = [...manifest.permissions, "webRequest"];
     if (dnrControlLab) manifest.permissions.push('declarativeNetRequest');
+    if (optionalDnrLab) manifest.optional_permissions.push('declarativeNetRequest');
     manifest.host_permissions = ["http://route.alaxee.test/*", "http://page.alaxee.test/*", "http://asset.alaxee.test/*", "http://redirect.alaxee.test/*", "https://secure.alaxee.test/*"];
     if (process.env.ALAXEE_LAB_ALTERNATE === "1") manifest.host_permissions.push('http://other.alaxee.test/*','http://127.0.0.1/*');
     if (hostUiLab) {
@@ -486,7 +493,7 @@ try {
       console.log(`可选权限对照：同时加载无 host 权限的必需 API 测试扩展=${process.env.ALAXEE_LAB_OPTIONAL_BASELINE === "1"}；临时副本额外必需 declarativeNetRequest=${dnrControlLab}（无规则）。`);
       // Test only the optional webRequest API permission. Synthetic host access
       // is still required in this disposable manifest; no host-grant UI is tested.
-      const permissions = { permissions: ["webRequest"] };
+      const permissions = { permissions: ["webRequest", ...(optionalDnrLab ? ['declarativeNetRequest'] : [])] };
       const hostPermission = { origins: ['http://route.alaxee.test/*'] };
       async function hasHostPermission() {
         const state = await cdp.send("Runtime.evaluate", {expression:`chrome.permissions.contains(${JSON.stringify(hostPermission)})`,awaitPromise:true,returnByValue:true},sessionId);
@@ -539,6 +546,17 @@ try {
             if (await hasPermission()) throw new Error('host 优先对照中观察 API 不应提前获准');
             await grant();
           }
+        }
+        if (optionalDnrLab) {
+          // Add one inert, exact synthetic rule solely to test whether a newly
+          // activated optional DNR ruleset changes event delivery. No request to
+          // the rule's never-used host is made; remove it before cleanup.
+          const installRule=await cdp.send('Runtime.evaluate',{expression:`(async()=>{
+            await chrome.declarativeNetRequest.updateDynamicRules({addRules:[{id:1,priority:1,action:{type:'allow'},condition:{urlFilter:'||never.alaxee.test^',resourceTypes:['xmlhttprequest']}}],removeRuleIds:[1]});
+            return (await chrome.declarativeNetRequest.getDynamicRules()).some(rule=>rule.id===1);
+          })()`,awaitPromise:true,returnByValue:true},sessionId);
+          if (installRule.exceptionDetails || installRule.result?.value!==true) throw new Error('可选 DNR 合成规则未安装');
+          console.log('隔离可选 DNR 对照：组合授权后仅安装一个从不请求的虚构域名 allow 规则。');
         }
         const fixtureConfig = buildChromeProxyConfig({mode:'proxy',scheme:'http',host:'127.0.0.1',port:String(proxyPort),
           whitelist:[{host:'route.alaxee.test',includeSubdomains:false}],blacklist:[]});
@@ -672,6 +690,10 @@ try {
           const afterReload=await hostUiVisit('after-extension-reload');
           if (hostUiRequiredApi && afterReload !== 1) throw new Error('必需 API 扩展重载对照未收到事件');
           console.log(`隔离 Edge 扩展重载对照：仅重载临时扩展并保留临时配置，webRequest=${hostUiRequiredApi ? '必需' : '可选'}，权限仍存在；重载后的独立本机请求完成事件数=${afterReload}；未重启浏览器，不代表可用于真实配置。`);
+        }
+        if (optionalDnrLab) {
+          const clearRule=await cdp.send('Runtime.evaluate',{expression:"(async()=>{await chrome.declarativeNetRequest.updateDynamicRules({removeRuleIds:[1]});return (await chrome.declarativeNetRequest.getDynamicRules()).length;})()",awaitPromise:true,returnByValue:true},sessionId);
+          if (clearRule.exceptionDetails || clearRule.result?.value!==0) throw new Error('可选 DNR 合成规则未清理');
         }
         let statefulClockConfig;
         if (hostFirstLab) {

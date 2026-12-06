@@ -330,3 +330,38 @@ jobs:
             echo "::error title=Edge combined permission contrast::$details"
           fi
           exit "$status"
+
+  # Additional permission is confined to this disposable diagnostic only.
+  # It is neither used nor requested by the packaged extension.
+  edge-optional-dnr-lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Compare optional observation with an inert optional ruleset
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_HOST_UI: "1"
+          ALAXEE_LAB_COMBINED_GRANT: "1"
+          ALAXEE_LAB_OPTIONAL_DNR: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-optional-dnr.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-optional-dnr.log"
+          details=$(tail -20 "$RUNNER_TEMP/edge-optional-dnr.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge optional declarative API contrast::$details"
+          else
+            echo "::error title=Edge optional declarative API contrast::$details"
+          fi
+          exit "$status"
