@@ -1318,6 +1318,43 @@ try {
       if (autoFailed.route !== 'proxy') throw new Error("后台自动交替失败后未恢复代理");
       const afterFailure = await autoRequest('/lab-alternating','PROXY_FIXTURE',10);
       if (afterFailure.route !== 'proxy') throw new Error("后台自动交替失败后冷却失效");
+      // The extension is not enabled in the disposable incognito context. Check
+      // whether regular-profile PAC changes still affect its requests: avoiding
+      // observation is not necessarily the same as avoiding route changes.
+      const incognitoSetup=await cdp.send('Runtime.evaluate',{expression:`new Promise(resolve=>chrome.extension.isAllowedIncognitoAccess(allowed=>{
+        globalThis.incognitoFixtureEvents=[];
+        chrome.webRequest.onCompleted.addListener(d=>{
+          if (new URL(d.url).searchParams.has('incognito-case')) incognitoFixtureEvents.push({tabId:d.tabId,type:d.type});
+        },{urls:['http://route.alaxee.test/*']}); resolve(allowed);
+      }))`,awaitPromise:true,returnByValue:true},sessionId);
+      if (incognitoSetup.exceptionDetails || typeof incognitoSetup.result?.value!=='boolean') throw new Error('隐私窗口对照未能确认扩展授权状态');
+      const incognitoContext=await cdp.send('Target.createBrowserContext',{disposeOnDetach:true});
+      if (typeof incognitoContext.browserContextId!=='string') throw new Error('隔离隐私窗口上下文未创建');
+      try {
+        async function incognitoVisit(label) {
+          const target=await cdp.send('Target.createTarget',{url:`http://route.alaxee.test:${originPort}/lab-permission?incognito-case=${label}`,browserContextId:incognitoContext.browserContextId});
+          const targetSession=(await cdp.send('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
+          let body;
+          const until=Date.now()+20000;
+          do {
+            try {body=(await cdp.send('Runtime.evaluate',{expression:"document.readyState==='complete' ? document.body?.innerText : null",returnByValue:true},targetSession)).result?.value;}
+            catch(error) {if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error;}
+            if (!['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(body)) await new Promise(done=>setTimeout(done,100));
+          } while(!['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(body) && Date.now()<until);
+          await cdp.send('Target.closeTarget',{targetId:target.targetId});
+          if (!['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(body)) throw new Error(`隔离隐私窗口请求未完成：${label}`);
+          return body;
+        }
+        await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
+        const incognitoProxy=await incognitoVisit('proxy');
+        for (let i=1;i<=3;i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
+        if ((await autoMessage({type:'LAB_ALTERNATING_STATE'})).route!=='direct') throw new Error('隐私窗口对照未进入直连试验');
+        const incognitoTrial=await incognitoVisit('trial');
+        await new Promise(done=>setTimeout(done,500));
+        const events=(await cdp.send('Runtime.evaluate',{expression:'incognitoFixtureEvents',returnByValue:true},sessionId)).result?.value;
+        if (!Array.isArray(events) || events.length>2) throw new Error('隐私窗口对照事件数异常');
+        console.log(`隔离 Edge 隐私窗口路线对照：扩展允许隐私窗口=${incognitoSetup.result.value}；常规代理时隐私窗口=${incognitoProxy}、常规直连试验时隐私窗口=${incognitoTrial}，监听事件=${events.length}。仅临时浏览器和本机合成请求。`);
+      } finally { await cdp.send('Target.disposeBrowserContext',{browserContextId:incognitoContext.browserContextId}); }
       // Invert the artificial delay and start with fresh simulated memory. A
       // genuine comparison must not simply promote every successful direct path.
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
