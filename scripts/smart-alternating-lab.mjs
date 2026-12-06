@@ -53,6 +53,11 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS } = {}) {
     return true;
   }
   function clean(record, now) {
+    for (const [type, outcomes] of record.outcomes) {
+      outcomes.proxy = outcomes.proxy.filter(s => s.at <= now && now - s.at < SAMPLE_AGE_MS);
+      outcomes.direct = outcomes.direct.filter(s => s.at <= now && now - s.at < SAMPLE_AGE_MS);
+      if (!outcomes.proxy.length && !outcomes.direct.length) record.outcomes.delete(type);
+    }
     for (const [key, group] of record.groups) {
       group.proxy = group.proxy.filter(s => s.at <= now && now - s.at < SAMPLE_AGE_MS);
       group.direct = group.direct.filter(s => s.at <= now && now - s.at < SAMPLE_AGE_MS);
@@ -63,11 +68,26 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS } = {}) {
     }
   }
   function directIsBetter(record) {
-    const comparable = [...record.groups.values()].filter(g => g.proxy.length >= MIN_SAMPLES && g.direct.length >= MIN_SAMPLES);
-    return comparable.length > 0 && comparable.every(g => {
+    const comparable = [...record.groups.entries()].filter(([,g]) => g.proxy.length >= MIN_SAMPLES && g.direct.length >= MIN_SAMPLES);
+    return comparable.length > 0 && comparable.every(([key,g]) => {
+      const outcomes = record.outcomes.get(key.split(':',1)[0]);
+      if (!outcomes || outcomes.proxy.length < MIN_SAMPLES || outcomes.direct.length < MIN_SAMPLES) return false;
+      const proxySuccess = outcomes.proxy.filter(s => s.success).length;
+      const directSuccess = outcomes.direct.filter(s => s.success).length;
+      const difference = directSuccess * outcomes.proxy.length - proxySuccess * outcomes.direct.length;
       const p = median(g.proxy.map(s => s.ms)), d = median(g.direct.map(s => s.ms));
-      return d <= p * 0.8 && p - d >= 100;
+      // Never prefer the less reliable route. A substantial reliability gain
+      // can outweigh moderate slowness, but not an extreme latency regression.
+      return difference >= 0 && ((d <= p * 0.8 && p - d >= 100) ||
+        (5 * difference >= outcomes.proxy.length * outcomes.direct.length && d <= p * 3));
     });
+  }
+  function recordOutcome(record, sample, now) {
+    let outcomes = record.outcomes.get(sample.type);
+    if (!outcomes) { outcomes = {proxy:[],direct:[]}; record.outcomes.set(sample.type,outcomes); }
+    const list = outcomes[sample.route];
+    list.push({at:now,success:sample.result === 'success'});
+    if (list.length > MAX_SAMPLES) list.shift();
   }
   function route(host, context, now) {
     if (!activate(context, now) || !hostValid(host)) return 'proxy';
@@ -85,12 +105,13 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS } = {}) {
     if (!record) {
       // Never evict an active cooldown to create space for another host.
       if (records.size >= LIMIT || sample.route !== 'proxy') return false;
-      record = { route:'proxy', trial:false, expiresAt:0, lastTrialAt:null, cooldownUntil:0, trialCount:0, groups:new Map() };
+      record = { route:'proxy', trial:false, expiresAt:0, lastTrialAt:null, cooldownUntil:0, trialCount:0, groups:new Map(), outcomes:new Map() };
       records.set(sample.host, record);
     }
     clean(record, now);
     if (sample.route !== record.route) return false;
     if (sample.result === 'failure') {
+      recordOutcome(record, sample, now);
       if (sample.route === 'direct') {
         record.route = 'proxy'; record.trial = false; record.expiresAt = 0;
         record.cooldownUntil = now + COOLDOWN_MS;
@@ -108,6 +129,7 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS } = {}) {
       if (record.groups.size >= MAX_GROUPS) return false;
       group = {proxy:[], direct:[]}; record.groups.set(key, group);
     }
+    recordOutcome(record, sample, now);
     group[sample.route].push({at:now, ms:sample.durationMs});
     if (group[sample.route].length > MAX_SAMPLES) group[sample.route].shift();
     if (sample.route === 'direct' && record.trial) {

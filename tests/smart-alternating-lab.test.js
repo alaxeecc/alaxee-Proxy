@@ -149,3 +149,43 @@ test('the number of size groups per domain is bounded', () => {
   // Existing groups remain useful after the cap is reached.
   assert.equal(lab.observe(sample('proxy',{bytes:1}),context,base+13),true);
 });
+
+test('a much more reliable direct route may win despite moderate slowness', () => {
+  const lab=createAlternatingLab(); baseline(lab);
+  for(let n=0;n<2;n++) assert.equal(lab.observe(sample('proxy',{result:'failure'}),context,base+3+n),true);
+  for(let n=0;n<3;n++) trial(lab,base+100+n*INTERVAL_MS,{durationMs:700});
+  assert.equal(lab.route(host,context,base+101+2*INTERVAL_MS),'direct');
+});
+
+test('reliability evidence from a different type does not choose a slower route', () => {
+  const lab=createAlternatingLab(); baseline(lab);
+  for(let n=0;n<3;n++) assert.equal(lab.observe(sample('proxy',{type:'script',result:'failure'}),context,base+3+n),true);
+  for(let n=0;n<3;n++) trial(lab,base+100+n*INTERVAL_MS,{durationMs:700});
+  assert.equal(lab.route(host,context,base+101+2*INTERVAL_MS),'proxy');
+});
+
+test('recent direct failure makes later fast trials less reliable than a perfect proxy', () => {
+  const lab=createAlternatingLab(); baseline(lab);
+  assert.equal(lab.startTrial(host,context,base+100),true);
+  assert.equal(lab.observe(sample('direct',{result:'failure'}),context,base+101),true);
+  const restart=base+102+COOLDOWN_MS;
+  for(let n=0;n<3;n++) assert.equal(lab.observe(sample('proxy'),context,restart+n),true);
+  for(let n=0;n<3;n++) trial(lab,restart+100+n*INTERVAL_MS);
+  assert.equal(lab.route(host,context,restart+101+2*INTERVAL_MS),'proxy');
+});
+
+test('old proxy failures fall out of the bounded reliability window', () => {
+  const lab=createAlternatingLab(); baseline(lab);
+  assert.equal(lab.observe(sample('proxy',{result:'failure'}),context,base+3),true);
+  assert.equal(lab.observe(sample('proxy',{result:'failure'}),context,base+4),true);
+  for(let n=0;n<8;n++) assert.equal(lab.observe(sample('proxy'),context,base+5+n),true);
+  for(let n=0;n<3;n++) trial(lab,base+100+n*INTERVAL_MS,{durationMs:700});
+  assert.equal(lab.route(host,context,base+101+2*INTERVAL_MS),'proxy');
+});
+
+test('a large reliability gain does not select an extremely slow direct route', () => {
+  const lab=createAlternatingLab(); baseline(lab);
+  for(let n=0;n<3;n++) assert.equal(lab.observe(sample('proxy',{result:'failure'}),context,base+3+n),true);
+  for(let n=0;n<3;n++) trial(lab,base+100+n*INTERVAL_MS,{durationMs:2000});
+  assert.equal(lab.route(host,context,base+101+2*INTERVAL_MS),'proxy');
+});

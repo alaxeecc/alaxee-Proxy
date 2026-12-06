@@ -137,11 +137,18 @@ async function startFixture(label) {
       res.setTimeout(10000, () => res.destroy());
     } else if (["route.alaxee.test", "other.alaxee.test"].includes(hostname) && url.pathname === "/lab-alternating") {
       if (label === "DIRECT_FIXTURE") alternatingDirect++; else alternatingProxy++;
+      if (label === 'PROXY_FIXTURE' && url.searchParams.get('proxy-failure') === '1') {
+        res.writeHead(200, {"Content-Length":"20", "Cache-Control":"no-store", "Access-Control-Allow-Origin":"*"});
+        res.write('partial'); setTimeout(() => res.destroy(),30); return;
+      }
       // Fixed artificial delay models two different controlled routes, not real
       // internet latency; the unique marker identifies the fixture independently.
+      const scenario = url.searchParams.get('scenario');
+      const delay = scenario === 'reliability' ? (label === 'PROXY_FIXTURE' ? 140 : 260) :
+        ((scenario === 'proxy-faster') === (label === 'PROXY_FIXTURE') ? 30 : 280);
       setTimeout(() => {
         if (!res.destroyed) { res.writeHead(200, {"Content-Type":"text/plain", "Content-Length":String(Buffer.byteLength(label)), "Cache-Control":"no-store", "Access-Control-Allow-Origin":"*"}); res.end(label); }
-      }, (url.searchParams.get("scenario") === "proxy-faster") === (label === "PROXY_FIXTURE") ? 30 : 280);
+      }, delay);
     } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-alternating-fail") {
       if (label === "DIRECT_FIXTURE") {
         alternatingFailureDirect++;
@@ -1121,6 +1128,30 @@ try {
       const otherAfterFirstFailure = await autoRequest(otherPath,'PROXY_FIXTURE',21,otherHost);
       if (otherAfterFirstFailure.route !== 'proxy') throw new Error('首域失败改变了另一域的冷却状态');
       console.log("隔离 Edge 跨域资源交替对照：同一测试页面分别请求两个虚构域名，后台独立学习并按相反的人工延迟选择直连和代理；首域直连失败后另一域保持原决策。仅串行合成 HTTP，不证明真实流量可用。");
+      // Simulated outcome rates are not proof of real reliability. Here the
+      // proxy succeeds faster but loses two responses; direct is moderately
+      // slower and succeeds on all three distinct trial requests.
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
+      const reliabilityPath = '/lab-alternating?scenario=reliability';
+      const reliabilitySequence = [
+        [reliabilityPath,'PROXY_FIXTURE','proxy'],
+        [reliabilityPath,'PROXY_FIXTURE','proxy'],
+        [reliabilityPath+'&proxy-failure=1','FAILED','proxy'],
+        [reliabilityPath+'&proxy-failure=1','FAILED','proxy'],
+        [reliabilityPath,'PROXY_FIXTURE','direct'],
+        [reliabilityPath,'DIRECT_FIXTURE','proxy'],
+        [reliabilityPath,'PROXY_FIXTURE','direct'],
+        [reliabilityPath,'DIRECT_FIXTURE','proxy'],
+        [reliabilityPath,'PROXY_FIXTURE','direct'],
+        [reliabilityPath,'DIRECT_FIXTURE','direct'],
+        [reliabilityPath,'DIRECT_FIXTURE','direct']
+      ];
+      for (let i=0;i<reliabilitySequence.length;i++) {
+        const [path,body,route] = reliabilitySequence[i];
+        const state = await autoRequest(path,body,i+1);
+        if (state.route !== route) throw new Error(`成功率对照路线不符：步骤=${i+1}，实际=${state.route}`);
+      }
+      console.log('隔离 Edge 成功率对照：本机代理较快但两次中断，临时后台比较有限合成样本后选中较慢且成功的直连；仅测试夹具，不代表真实成功率或可靠归因。');
       // Hold one request at the proxy while three independent requests trigger
       // an automatic switch to direct. The old completion must be discarded.
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
