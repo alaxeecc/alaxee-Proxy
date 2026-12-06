@@ -571,6 +571,28 @@ test("direct fallback is opt-in and never overrides forced-proxy rules", () => {
   assert.notEqual(readPacFingerprint(buildPacScript(settings)), readPacFingerprint(buildPacScript(withDirect)));
 });
 
+test("forced subdomains and overlapping direct rules cannot fall back to DIRECT", () => {
+  const settings = { ...BASE, mode: "proxy", failoverDirect: true,
+    blacklist: [{ host: "example.com", includeSubdomains: true }],
+    whitelist: [{ host: "example.com", includeSubdomains: true }] };
+  const find = new Function(`${buildPacScript(settings)}\nreturn FindProxyForURL;`)();
+  for (const host of ["example.com", "cdn.example.com"]) {
+    assert.equal(find(`https://${host}/`, host), "PROXY 127.0.0.1:7890");
+    assert.equal(resolveTabRoute(`https://${host}/`, stateFor(settings), settings), "proxy");
+  }
+  assert.equal(find("https://otherexample.com/", "otherexample.com"), "PROXY 127.0.0.1:7890; DIRECT");
+});
+
+test("a previously installed permissive PAC is not mistaken for the new forced-proxy behavior", () => {
+  const settings = { ...BASE, failoverDirect: true, blacklist: [{ host: "example.com", includeSubdomains: false }] };
+  const config = buildChromeProxyConfig(settings);
+  const stale = structuredClone(config);
+  stale.pacScript.data = stale.pacScript.data.replace('var ALAXEE_PROXY = "PROXY 127.0.0.1:7890";',
+    'var ALAXEE_PROXY = "PROXY 127.0.0.1:7890; DIRECT";');
+  assert.notEqual(stale.pacScript.data, config.pacScript.data);
+  assert.equal(resolveTabRoute("https://example.com/", { levelOfControl: "controlled_by_this_extension", value: stale }, settings), "unknown");
+});
+
 test("proxy no-op detection requires exact PAC source, mandatory flag and extension ownership", async () => {
   const { isOwnedProxyConfig } = await import("../src/core.js");
   const expected = buildChromeProxyConfig({ mode: "proxy", host: "127.0.0.1", port: "7890", scheme: "http", whitelist: [], blacklist: [] });
