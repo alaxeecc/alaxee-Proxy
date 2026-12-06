@@ -24,7 +24,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const progress=make('div',null,'smart-beta-progress');progress.hidden=true;
   const comparePanel=make('div',null,'smart-beta-compare');
   comparePanel.append(make('strong','多地址对照测试（手动）'));
-  comparePanel.append(make('p','仅对你控制且允许测试的 HTTPS 地址发起 GET，不带登录凭据；每个地址重复 8 次，最多 3 个地址。会交替切换整个浏览器的普通代理配置，可能影响其他页面及 InPrivate；请在独立配置中关闭其他页面。测试结果只留在当前面板。'));
+  comparePanel.append(make('p','仅对你控制且允许测试的 HTTPS 地址发起 GET，不带登录凭据；每个地址计划发起 8 次请求，最多 3 个地址；浏览器或代理可能自行重试。会交替切换整个浏览器的普通代理配置，可能影响其他页面及 InPrivate；请在独立配置中关闭其他页面。测试结果只留在当前面板。'));
   comparePanel.append(make('p','测试地址可能收到真实 IP、DNS 或 TLS 信息；请求可能有副作用。仅输入不含密码、查询或片段的地址，不跟随跳转，超时、错误或超过 2 MB 记为失败。代理模式是浏览器配置，不证明真实出口。'));
   const targetLabel=make('label','测试地址（每行一个，最多三个）');targetLabel.htmlFor='smart-beta-targets';
   const targets=make('textarea');targets.id='smart-beta-targets';targets.rows=3;targets.placeholder='https://example.com/';targets.spellcheck=false;
@@ -61,7 +61,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     start.disabled=busy || status!=='off';stop.disabled=busy || !['active','starting','recovery-required'].includes(status);revoke.disabled=busy || status==='active' || status==='starting';}
   function refresh(){if(!alive)return;send({type:'SMART_BETA_STATUS'},display);}
   const timer=setInterval(refresh,2000);
-  window.addEventListener('pagehide',()=>{alive=false;clearInterval(timer);},{once:true});
+  window.addEventListener('pagehide',()=>{alive=false;clearInterval(timer);if(lastStatus==='active')send({type:'SMART_BETA_COMPARE_CANCEL'},()=>{});},{once:true});
   start.addEventListener('click',()=>{
     if(busy)return;
     notice='';
@@ -90,7 +90,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
       if(result?.status==='completed'){
         const description=make('p','同一地址各 4 次普通配置和 4 次智能配置，顺序交错；不等于页面加载或真实路线。成功请求的中位数与 P90 不包含失败；失败数单独列出。');
         const rows=result.results.map((r,i)=>make('p',`地址 ${r.target}（智能配置开始时策略：${result.planned?.[i]==='direct'?'暂定直连':'代理'}）：普通 ${r.baseline.successes}/${r.baseline.attempts} 成功，中位数 ${r.baseline.medianMs??'—'} ms，P90 ${r.baseline.p90Ms??'—'} ms；智能 ${r.smart.successes}/${r.smart.attempts} 成功，中位数 ${r.smart.medianMs??'—'} ms，P90 ${r.smart.p90Ms??'—'} ms。`));
-        compareResult.replaceChildren(description,...rows,make('p','数据量小且存在时间、连接复用、DNS 和系统 VPN 等干扰；仅用于对照这些资源，不能证明总体体验或出口。'));
+        compareResult.replaceChildren(description,...rows,make('p','样本仅各 4 次，P90 即最大值；结果可能受时间、连接复用、DNS 和系统 VPN 等干扰。策略是代理时两组可能没有路线差异；仅用于对照这些资源，不能证明总体体验或出口。'));
       }else compareResult.textContent=({cancelled:'测试已取消，已尝试恢复智能配置。', 'invalid-targets':'地址无效：请填 1 至 3 个不同的 HTTPS 地址，不含查询、片段、凭据或端口。', 'not-ready':'请先开启智能试用并等待配置更新完成。', 'recovery-required':'测试中断或恢复未确认，请立即停止试用并检查浏览器代理设置。'})[result?.status]??'测试未完成；已尝试恢复智能配置，请检查代理设置。';
       refresh();
     });

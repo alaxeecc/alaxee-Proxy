@@ -41,7 +41,7 @@ try {
   const origin=await server('DIRECT_FIXTURE');servers.push(origin);const proxy=await server('PROXY_FIXTURE');servers.push(proxy);
   const proxySourcePorts=new Set();const comparisonRoutes=[];
   const tls=https.createServer({cert:await readFile(join(root,'tests/fixtures/smart-routing/lab-cert.pem')),key:await readFile(join(root,'tests/fixtures/smart-routing/lab-key.pem'))},(req,res)=>{
-    comparisonRoutes.push(proxySourcePorts.has(req.socket.remotePort)?'proxy':'direct');const body='COMPARISON_FIXTURE';
+    if(['probe.example','probe2.example'].includes(req.headers.host))comparisonRoutes.push(proxySourcePorts.has(req.socket.remotePort)?'proxy':'direct');const body='COMPARISON_FIXTURE';
     res.writeHead(200,{'Content-Type':'text/plain','Content-Length':String(body.length),'Cache-Control':'no-store'});res.end(body);
   });await new Promise((resolve,reject)=>{tls.once('error',reject);tls.listen(0,'127.0.0.1',resolve);});servers.push(tls);
   proxy.on('connect',(_req,client,head)=>{const upstream=net.connect(tls.address().port,'127.0.0.1',()=>{proxySourcePorts.add(upstream.localPort);client.write('HTTP/1.1 200 Connection Established\r\n\r\n');if(head.length)upstream.write(head);upstream.pipe(client);client.pipe(upstream);});upstream.on('error',()=>client.destroy());client.on('error',()=>upstream.destroy());});
