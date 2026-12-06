@@ -9,7 +9,7 @@ const settings = {mode:'direct', scheme:'http', host:'127.0.0.1', port:'7890', l
   whitelist:[{host:'other.example.com',includeSubdomains:false}],
   blacklist:[{host:'example.com',includeSubdomains:true}]};
 const sample = (route, extra={}) => ({host, route, type:'image', result:'success', durationMs:route === 'direct' ? 100 : 500,
-  stable:true, redirected:false, fromCache:false, ...extra});
+  bytes:1024, stable:true, redirected:false, fromCache:false, ...extra});
 function baseline(lab) { for (let n=0; n<3; n++) assert.equal(lab.observe(sample('proxy'),context,base+n),true); }
 function trial(lab, time, extra={}) {
   assert.equal(lab.startTrial(host,context,time),true);
@@ -124,4 +124,19 @@ test('a late failure from an old route cannot change the current simulated plan'
   assert.equal(lab.route(host,context,now+1),'direct');
   assert.equal(lab.route(host,context,now+TRIAL_MS),'proxy');
   assert.equal(lab.observe(sample('direct',{result:'failure'}),context,now+TRIAL_MS+1),false);
+});
+
+
+test('responses of different sizes are not compared even for the same resource type', () => {
+  const lab=createAlternatingLab(); baseline(lab);
+  for(let n=0;n<3;n++) trial(lab,base+100+n*INTERVAL_MS,{bytes:1024*1024});
+  assert.equal(lab.route(host,context,base+101+2*INTERVAL_MS),'proxy');
+});
+
+test('missing, zero, malformed or oversized content lengths do not create samples', () => {
+  const lab=createAlternatingLab();
+  for(const bytes of [undefined,0,-1,NaN,1.5,32*1024*1024+1,'1024']) {
+    assert.equal(lab.observe(sample('proxy',{bytes}),context,base),false);
+  }
+  assert.equal(lab.size,0);
 });

@@ -38,6 +38,13 @@ chrome.webRequest.onBeforeRequest.addListener(d => {
   starts.set(d.requestId,{revision, route:lab.route(host,context,Date.now()), at:d.timeStamp});
 }, filter);
 chrome.webRequest.onBeforeRedirect.addListener(d => starts.delete(d.requestId), filter);
+chrome.webRequest.onHeadersReceived.addListener(d => {
+  const start = starts.get(d.requestId);
+  if (!start || !relevant(d)) return;
+  const lengths = (d.responseHeaders || []).filter(h => h.name.toLowerCase() === 'content-length');
+  const value = lengths.length === 1 ? lengths[0].value : null;
+  start.bytes = typeof value === 'string' && /^(?:0|[1-9]\d{0,8})$/.test(value) ? Number(value) : null;
+}, filter, ['responseHeaders']);
 function finish(d, result) {
   if (!relevant(d)) return;
   const start = starts.get(d.requestId);
@@ -49,7 +56,7 @@ function finish(d, result) {
     if (current.levelOfControl !== 'controlled_by_this_extension' || !exactProxyConfigEquals(current.value,expected)) throw new Error('fixture PAC changed');
     if (result === 'success' && (d.fromCache !== false || d.statusCode < 200 || d.statusCode >= 300)) return;
     const accepted = lab.observe({host,route:start.route,type:d.type,result,
-      durationMs:d.timeStamp-start.at, stable:true, redirected:false, fromCache:false},context,Date.now());
+      durationMs:d.timeStamp-start.at, bytes:start.bytes, stable:true, redirected:false, fromCache:false},context,Date.now());
     if (!accepted) return;
     handled++;
     if (result === 'success' && start.route === 'proxy') lab.startTrial(host,context,Date.now());

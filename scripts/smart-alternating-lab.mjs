@@ -14,6 +14,11 @@ export const DECISION_MS = 60 * 60 * 1000;
 export const SAMPLE_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_SAMPLES = 8;
 const MIN_SAMPLES = 3;
+const MAX_SAMPLE_BYTES = 32 * 1024 * 1024;
+// 9 resource types × 26 size buckets × bounded samples remains finite.
+function sizeBucket(size) {
+  return Number.isSafeInteger(size) && size > 0 && size <= MAX_SAMPLE_BYTES ? Math.floor(Math.log2(size)) : null;
+}
 const TYPES = new Set(['main_frame', 'sub_frame', 'image', 'script', 'stylesheet', 'font', 'xmlhttprequest', 'media', 'other']);
 const timeValid = n => Number.isSafeInteger(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER - SAMPLE_AGE_MS;
 function hostValid(value) {
@@ -73,7 +78,7 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS } = {}) {
     if (!activate(context, now) || !sample || !hostValid(sample.host) || !TYPES.has(sample.type) ||
         !['proxy', 'direct'].includes(sample.route) || sample.stable !== true ||
         sample.redirected !== false || sample.fromCache !== false || !['success', 'failure'].includes(sample.result) ||
-        (sample.result === 'success' && (!Number.isFinite(sample.durationMs) || sample.durationMs <= 0 || sample.durationMs > 30000))) return false;
+        (sample.result === 'success' && (!Number.isFinite(sample.durationMs) || sample.durationMs <= 0 || sample.durationMs > 30000 || sizeBucket(sample.bytes) === null))) return false;
     let record = records.get(sample.host);
     if (!record) {
       // Never evict an active cooldown to create space for another host.
@@ -92,8 +97,12 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS } = {}) {
       }
       return true;
     }
-    let group = record.groups.get(sample.type);
-    if (!group) { group = {proxy:[], direct:[]}; record.groups.set(sample.type, group); }
+    // Rough size buckets prevent e.g. tiny icons being compared with multi-MB
+    // images, while storing neither URL nor raw response headers. Same bucket
+    // still does not prove two resources have equal server processing time.
+    const key = `${sample.type}:${sizeBucket(sample.bytes)}`;
+    let group = record.groups.get(key);
+    if (!group) { group = {proxy:[], direct:[]}; record.groups.set(key, group); }
     group[sample.route].push({at:now, ms:sample.durationMs});
     if (group[sample.route].length > MAX_SAMPLES) group[sample.route].shift();
     if (sample.route === 'direct' && record.trial) {

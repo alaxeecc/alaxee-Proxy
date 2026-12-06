@@ -120,7 +120,7 @@ async function startFixture(label) {
       // Fixed artificial delay models two different controlled routes, not real
       // internet latency; the unique marker identifies the fixture independently.
       setTimeout(() => {
-        if (!res.destroyed) { res.writeHead(200, {"Content-Type":"text/plain", "Cache-Control":"no-store"}); res.end(label); }
+        if (!res.destroyed) { res.writeHead(200, {"Content-Type":"text/plain", "Content-Length":String(Buffer.byteLength(label)), "Cache-Control":"no-store"}); res.end(label); }
       }, (url.searchParams.get("scenario") === "proxy-faster") === (label === "PROXY_FIXTURE") ? 30 : 280);
     } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-alternating-fail") {
       if (label === "DIRECT_FIXTURE") {
@@ -561,8 +561,14 @@ try {
         globalThis.alternatingStarts = new Map(); globalThis.alternatingEvents = [];
         const filter = {urls:['http://route.alaxee.test/*']};
         chrome.webRequest.onBeforeRequest.addListener(d => {
-          if (new URL(d.url).pathname === '/lab-alternating') alternatingStarts.set(d.requestId,d.timeStamp);
+          if (new URL(d.url).pathname === '/lab-alternating') alternatingStarts.set(d.requestId,{at:d.timeStamp,bytes:null});
         }, filter);
+        chrome.webRequest.onHeadersReceived.addListener(d => {
+          const start = alternatingStarts.get(d.requestId);
+          if (!start) return;
+          const headers=(d.responseHeaders||[]).filter(h=>h.name.toLowerCase()==='content-length');
+          start.bytes=headers.length===1 && /^[0-9]+$/.test(headers[0].value||'') ? Number(headers[0].value) : null;
+        }, filter, ['responseHeaders']);
         globalThis.alternatingFailures = [];
         chrome.webRequest.onErrorOccurred.addListener(d => {
           if (new URL(d.url).pathname === '/lab-alternating-fail') alternatingFailures.push({type:d.type});
@@ -570,7 +576,7 @@ try {
         chrome.webRequest.onCompleted.addListener(d => {
           if (new URL(d.url).pathname !== '/lab-alternating') return;
           const start = alternatingStarts.get(d.requestId); alternatingStarts.delete(d.requestId);
-          alternatingEvents.push({type:d.type, status:d.statusCode, fromCache:d.fromCache, duration:d.timeStamp-start});
+          alternatingEvents.push({type:d.type, status:d.statusCode, fromCache:d.fromCache, duration:d.timeStamp-start?.at, bytes:start?.bytes});
         }, filter);
         return true;
       })()`,returnByValue:true}, sessionId);
@@ -608,7 +614,7 @@ try {
         } while (Date.now() < end);
         const event = events?.at(-1);
         if (events?.length !== oldCount + 1 || event?.type !== 'xmlhttprequest' || event.status !== 200 || event.fromCache !== false || !Number.isFinite(event.duration) || event.duration <= 0) throw new Error("交替试验未获得有效合成事件");
-        if (!lab.observe({host,route:expectedRoute,type:event.type,result:'success',durationMs:event.duration,stable:true,redirected:false,fromCache:false},context,Date.now())) throw new Error("交替试验样本未被模拟策略接受");
+        if (!lab.observe({host,route:expectedRoute,type:event.type,result:'success',durationMs:event.duration,bytes:event.bytes,stable:true,redirected:false,fromCache:false},context,Date.now())) throw new Error("交替试验样本未被模拟策略接受");
       }
       for (let n=0; n<3; n++) await requestSample('proxy');
       for (let n=0; n<3; n++) {
