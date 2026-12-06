@@ -66,5 +66,6 @@ export function setupSmartBeta(api) {
   function permissionsRemoved(){if(runtime.getStatus().status==='active' || runtime.getStatus().status==='starting')void runtime.stop();}
   function settingsChanged(){if(runtime.getStatus().status==='active' || runtime.getStatus().status==='starting')void runtime.stop();}
   function proxyChanged(){if(runtime.getStatus().status==='active')void runtime.checkControl();}
-  return {handle,permissionsAdded,permissionsRemoved,settingsChanged,proxyChanged};
+  function uncertainRoute(){return ["active","starting","stopping","recovering","recovery-required"].includes(runtime.getStatus().status);}
+  return {handle,permissionsAdded,permissionsRemoved,settingsChanged,proxyChanged,uncertainRoute};
 }

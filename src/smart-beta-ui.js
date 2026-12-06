@@ -1,5 +1,5 @@
 /** Opt-in beta controls. The panel deliberately uses the system font. */
-export function mountSmartBetaPanel(mount, api=chrome) {
+export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   if (!mount) return;
   const make=(tag,text,className)=>{const el=document.createElement(tag);if(text)el.textContent=text;if(className)el.className=className;return el;};
   const panel=make('details',null,'smart-beta-panel');
@@ -24,9 +24,9 @@ export function mountSmartBetaPanel(mount, api=chrome) {
   body.append(warning,row,actions,state);panel.append(summary,body);mount.append(panel);
   const labels={off:'试用未开启。',active:'试用已开启；图标状态可能显示未知，不代表实际网络出口。',starting:'正在开启试用。',stopping:'正在停止试用。',recovering:'正在检查上次的代理设置。',
     'recovery-required':'试用已停止或状态不确定。请检查代理设置；可点击停止重试恢复。'};
-  let busy=false, alive=true;
+  let busy=false, alive=true, lastStatus=null;
   const send=(message,done)=>{try {api.runtime.sendMessage(message,result=>{const error=api.runtime.lastError;done(error ? null : result);});}catch{done(null);}};
-  function display(result){const status=result?.status;state.textContent=labels[status]??'无法确认试用状态，请检查代理设置。';start.disabled=busy || status!=='off';stop.disabled=busy || !['active','starting','recovery-required'].includes(status);revoke.disabled=busy || status==='active' || status==='starting';}
+  function display(result){const status=result?.status;if(status!==lastStatus){lastStatus=status;onStatusChange(status);}state.textContent=labels[status]??'无法确认试用状态，请检查代理设置。';start.disabled=busy || status!=='off';stop.disabled=busy || !['active','starting','recovery-required'].includes(status);revoke.disabled=busy || status==='active' || status==='starting';}
   function refresh(){if(!alive)return;send({type:'SMART_BETA_STATUS'},display);}
   const timer=setInterval(refresh,2000);
   window.addEventListener('pagehide',()=>{alive=false;clearInterval(timer);},{once:true});
@@ -37,7 +37,7 @@ export function mountSmartBetaPanel(mount, api=chrome) {
     // Request synchronously from the explicit click; awaiting first can lose
     // the browser's required user gesture.
     try {api.permissions.request({permissions:['webRequest'],origins:['<all_urls>']},granted=>{
-      if(api.runtime.lastError || granted!==true){busy=false;state.textContent='未获得权限，试用未开启。';refresh();return;}
+      if(api.runtime.lastError || granted!==true){busy=false;state.textContent='未获得权限，试用未开启。';start.disabled=false;return;}
       send({type:'SMART_BETA_START',consent:true,directTrialConsent:true},result=>{
         busy=false;
         if(result?.status==='started'){refresh();return;}

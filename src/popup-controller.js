@@ -88,7 +88,7 @@ if (fullPageMode) {
 }
 
 const ui = createUi();
-mountSmartBetaPanel(document.getElementById("smartBetaMount"));
+mountSmartBetaPanel(document.getElementById("smartBetaMount"), chrome, () => { void readProxyState(); });
 
 let settings = { ...DEFAULT_SETTINGS, whitelist: [], blacklist: [] };
 let currentHostname = null;
@@ -289,14 +289,16 @@ function switchRuleType(type) {
 async function readProxyState() {
   try {
     const result = await chromeCall(chrome.proxy.settings, "get", { incognito: false });
+    const beta = await chromeCall(chrome.runtime, "sendMessage", {type:"SMART_BETA_STATUS"}).catch(() => null);
+    const betaUncertain = ["active", "starting", "stopping", "recovering", "recovery-required"].includes(beta?.status);
     regularProxyState = result;
     const privateState = currentTab?.incognito === true
       ? await chromeCall(chrome.proxy.settings, "get", { incognito: true }).catch(() => null) : null;
-    currentPageProxyState = proxyStateForTab(currentTab, regularProxyState, privateState);
+    currentPageProxyState = betaUncertain ? null : proxyStateForTab(currentTab, regularProxyState, privateState);
     const level = result?.levelOfControl ?? "unknown";
     const current = result?.value ?? {};
-    const label = describeProxyMode(current, settings);
-    activeMode = inferActiveMode(current, settings);
+    const label = betaUncertain ? "状态未知" : describeProxyMode(current, settings);
+    activeMode = betaUncertain ? null : inferActiveMode(current, settings);
     renderModes();
     renderCurrentPage();
     renderProxyState(ui, { label, level });
@@ -1105,6 +1107,7 @@ async function initialize() {
       .catch((error) => sendNotice(`保存选项失败：${error.message}`, "error"));
   });
 
+  chrome.proxy.settings.onChange.addListener(() => { void readProxyState(); });
   startWatchingOtherSurface();
 }
 

@@ -72,7 +72,7 @@ async function readContext() {
  * competing labels, and the badge covered part of the shape at 16px.
  */
 async function setActionState(route, tabId) {
-  const safeRoute = ICON_PATHS[route] ? route : "unknown";
+  const safeRoute = smartBeta.uncertainRoute() ? "unknown" : ICON_PATHS[route] ? route : "unknown";
   const target = tabId == null ? {} : { tabId };
   await chromeCall(chrome.action, "setIcon", { path: ICON_PATHS[safeRoute], ...target });
   await chromeCall(chrome.action, "setTitle", { title: ICON_TITLES[safeRoute], ...target });
@@ -162,7 +162,7 @@ function refreshNow() {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id === chrome.runtime.id && ['SMART_BETA_STATUS','SMART_BETA_START','SMART_BETA_STOP','MANUAL_PROXY_WRITE'].includes(message?.type)) {
-    smartBeta.handle(message).then(sendResponse, () => sendResponse({status:'failed'}));
+    smartBeta.handle(message).then(result => { if (message.type !== 'SMART_BETA_STATUS') scheduleRefresh(); sendResponse(result); }, () => sendResponse({status:'failed'}));
     return true;
   }
   if (sender.id !== chrome.runtime.id || message?.type !== "SYNC_ALL_TABS") return;

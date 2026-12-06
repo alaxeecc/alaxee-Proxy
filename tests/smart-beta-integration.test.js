@@ -66,3 +66,13 @@ test('own change notifications do not stop an active beta',async()=>{
   const route=new Function(`${script}\nreturn FindProxyForURL`)();
   assert.equal(route(event.url,'route.example'),'DIRECT');
 });
+
+test('route indicators are conservative while beta is active or control is uncertain',async()=>{
+  const f=setup({granted:true});await f.integration.handle({type:'SMART_BETA_STATUS'});
+  assert.equal(f.integration.uncertainRoute(),false);
+  await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true});
+  assert.equal(f.integration.uncertainRoute(),true);
+  f.proxy={mode:'pac_script',pacScript:{data:'external',mandatory:true}};f.integration.proxyChanged();
+  for(let i=0;i<20 && (await f.integration.handle({type:'SMART_BETA_STATUS'})).status!=='recovery-required';i++)await delay();
+  assert.equal(f.integration.uncertainRoute(),true);
+});
