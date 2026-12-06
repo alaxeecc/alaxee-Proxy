@@ -2733,6 +2733,46 @@ try {
       const normalBefore=await lifecycleVisit('normal-before',false);
       const privateBefore=await lifecycleVisit('private-before',true);
       if (normalBefore!=='DIRECT_FIXTURE' || privateBefore!=='PROXY_FIXTURE') throw new Error(`生命周期重启前控制不符：${normalBefore}/${privateBefore}`);
+      if (process.env.ALAXEE_LAB_MANAGEMENT_REVOKE === '1') {
+        // Exercise the browser's management API on this temporary extension,
+        // without restarting the browser or editing its preferences directly.
+        const manager=await cdp.send('Target.createTarget',{url:'edge://extensions/'});
+        const management=(await cdp.send('Target.attachToTarget',{targetId:manager.targetId,flatten:true})).sessionId;
+        let managementReady=false;
+        const managementDeadline=Date.now()+20000;
+        do {
+          try {managementReady=(await cdp.send('Runtime.evaluate',{expression:"document.readyState==='complete' && Boolean(chrome.developerPrivate?.updateExtensionConfiguration)",returnByValue:true},management)).result?.value===true;}
+          catch(error) {if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error;}
+          if (!managementReady) await new Promise(done=>setTimeout(done,100));
+        } while(!managementReady && Date.now()<managementDeadline);
+        if (!managementReady) throw new Error('隔离扩展管理页未就绪');
+        async function changeAccess(allowed) {
+          const updated=await cdp.send('Runtime.evaluate',{expression:`chrome.developerPrivate.updateExtensionConfiguration({extensionId:${JSON.stringify(extensionId)},incognitoAccess:${allowed}}).then(()=>true)`,awaitPromise:true,returnByValue:true},management);
+          if (updated.exceptionDetails || updated.result?.value!==true) throw new Error('管理 API 更新隐私授权失败');
+          const fixture=await cdp.send('Target.createTarget',{url:`chrome-extension://${extensionId}/lab.html`});
+          ({sessionId}=await cdp.send('Target.attachToTarget',{targetId:fixture.targetId,flatten:true}));
+          pageTargetForLifecycle=fixture.targetId;
+          let verified=false; const deadline=Date.now()+20000;
+          do {
+            try {
+              const result=await cdp.send('Runtime.evaluate',{expression:"new Promise(resolve=>{if (!globalThis.labCore || !chrome?.extension?.isAllowedIncognitoAccess) return resolve(null); chrome.extension.isAllowedIncognitoAccess(resolve);})",awaitPromise:true,returnByValue:true},sessionId);
+              verified=result.result?.value===allowed;
+            } catch(error) {if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error;}
+            if (!verified) await new Promise(done=>setTimeout(done,100));
+          } while(!verified && Date.now()<deadline);
+          if (!verified) throw new Error('管理 API 更新后隐私授权未确认');
+        }
+        await changeAccess(false);
+        const deniedState=await cdp.send('Runtime.evaluate',{expression:"(async()=>{const r=await chrome.proxy.settings.get({incognito:false});const p=await chrome.proxy.settings.get({incognito:true});return {regularMode:r.value?.mode,regularLevel:r.levelOfControl,privateMode:p.value?.mode,privateLevel:p.levelOfControl,specific:p.incognitoSpecific};})()",awaitPromise:true,returnByValue:true},sessionId);
+        const deniedNormal=await lifecycleVisit('management-revoked-normal',false);
+        const deniedPrivate=await lifecycleVisit('management-revoked-private',true);
+        if (deniedState.exceptionDetails || !deniedState.result?.value || deniedNormal!=='DIRECT_FIXTURE') throw new Error('管理 API 撤权对照未完成');
+        console.log(`隔离 Edge 管理 API 撤销 InPrivate 授权：同一临时浏览器中，撤权前普通=${normalBefore}、隐私=${privateBefore}；撤权后状态=${JSON.stringify(deniedState.result.value)}，普通=${deniedNormal}、隐私=${deniedPrivate}。并非模拟用户点击，扩展由启动参数加载，不代表商店安装行为。`);
+        await changeAccess(true);
+        const reset=await cdp.send('Runtime.evaluate',{expression:`(async()=>{await chrome.proxy.settings.set({value:{mode:'direct'},scope:'regular'});await chrome.proxy.settings.set({value:${JSON.stringify(proxyConfig)},scope:'incognito_persistent'});return (await chrome.proxy.settings.get({incognito:true})).incognitoSpecific;})()`,awaitPromise:true,returnByValue:true},sessionId);
+        if (reset.exceptionDetails || reset.result?.value!==true || await lifecycleVisit('management-regranted-private',true)!=='PROXY_FIXTURE') throw new Error('管理 API 恢复授权后对照未就绪');
+        await cdp.send('Target.closeTarget',{targetId:manager.targetId});
+      }
       if (await restartFixtureBrowser()!==true) throw new Error('重启后隐私授权未保留');
       await findFixturePage();
       const restartedState=await cdp.send('Runtime.evaluate',{expression:`(async()=>{

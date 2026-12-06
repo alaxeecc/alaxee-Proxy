@@ -455,6 +455,7 @@ jobs:
           ALAXEE_LAB_OBSERVE: "1"
           ALAXEE_LAB_ALTERNATE: "1"
           ALAXEE_LAB_INPRIVATE_ENABLED: "1"
+          ALAXEE_LAB_MANAGEMENT_REVOKE: "1"
           ALAXEE_LAB_HEADED: "1"
           SMART_LAB_NO_SANDBOX: "1"
         run: |
