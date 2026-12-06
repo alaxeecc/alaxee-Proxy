@@ -664,13 +664,17 @@ try {
           if (!ready) throw new Error("可选 host 撤销恢复后的独立请求未走代理");
           await cdp.send("Target.closeTarget", {targetId:target.targetId});
           await cdp.send("Runtime.evaluate", {expression:"chrome.storage.session.remove(['fixturePermissionRecoveryIntent','fixturePermissionRecoveryResult'])",awaitPromise:true},sessionId);
-          await grantHost();
-          await setPermissionConfig(config);
           console.log("隔离 Edge 可选 host 撤销对照：仅撤销合成域名 host 权限、保留 webRequest API；事件唤醒后台，在匹配设置时恢复代理，独立后续请求走代理。初始权限经实验迁移，不是首次授权交互。");
+          // Do not re-request the removed host: this migration may not count as
+          // an earlier optional grant, and a headed permission prompt is not
+          // accepted by this unattended test. Remaining route tests run in the
+          // separate non-transition CI invocation.
+          await cdp.send("Runtime.evaluate", {expression:"chrome.proxy.settings.clear({scope:'regular'})",awaitPromise:true},sessionId);
         }
       }
-      console.log("隔离 Edge 可选权限实验：授予后可观察、撤销后不再收到事件、重新授予后恢复；仅该实验的虚构域名 host 权限为必需权限，未测试 host 授权提示。");
+      console.log(hostTransitionLab ? "隔离 Edge 可选 API 对照完成；host 权限来自临时配置迁移，未测试首次授权提示。" : "隔离 Edge 可选权限实验：授予后可观察、撤销后不再收到事件、重新授予后恢复；仅该实验的虚构域名 host 权限为必需权限，未测试 host 授权提示。");
     }
+    if (!hostTransitionLab) {
     const setup = await cdp.send("Runtime.evaluate", {
       expression: `(() => {
         globalThis.labEvents = [];
@@ -1416,6 +1420,7 @@ try {
     if (externalPort) console.log("隔离 Edge：产品 PAC 的合成代理请求通过外部本机测试混合端口到达测试节点。");
     console.log(`隔离 Edge webRequest：两条本地测试路径均完成；IP 字段均存在=${!!direct.ip && !!proxy.ip}，IP 相同=${!!direct.ip && direct.ip === proxy.ip}。`);
     console.log("仅是合成 HTTP 请求；IP 字段不能单独证明真实请求的实际路线。");
+    }
   }
   console.log("隔离扩展代理设置读写及完整 PAC 比较通过。");
   console.log(observe ? "观察实验仅使用本机合成请求，不测试真实网站、Smart 内核或用户配置。" :
