@@ -516,6 +516,7 @@ try {
       }
       async function grant() {
         if (optionalDnrHost) {
+          console.log('隔离可选 host DNR 对照：开始请求两个可选 API。');
           const start=await cdp.send('Runtime.evaluate',{expression:`globalThis.fixtureApiSettled=false; globalThis.fixtureApiDecision=chrome.permissions.request(${JSON.stringify(permissions)}).catch(e=>'error: '+String(e?.message||e)).finally(()=>fixtureApiSettled=true); true`,userGesture:true,returnByValue:true},sessionId);
           if (start.exceptionDetails || start.result?.value!==true) throw new Error('可选 host DNR 权限请求未启动');
           await new Promise(done=>setTimeout(done,1000));
@@ -534,6 +535,7 @@ try {
           if (result.exceptionDetails || result.result?.value !== true || !await hasPermission()) throw new Error("隔离测试的可选观察权限未授予");
         }
       }
+      if (optionalDnrHost) console.log('隔离可选 host DNR 对照：开始检查初始权限。');
       if (hostUiRequiredApi) {
         if (!await hasPermission()) throw new Error("必需 API 对照权限未生效");
       } else {
@@ -543,6 +545,7 @@ try {
       if (hostUiLab) {
         if (await hasHostPermission()) throw new Error("首次授权对照中的可选 host 不应预先获准");
         async function promptAndKey(key, expected) {
+          if (optionalDnrHost) console.log(`隔离可选 host DNR 对照：开始 host 提示（${expected ? '接受' : '拒绝'}）。`);
           // Keep the promise in the disposable extension page so the harness
           // can send a key to its Xvfb browser UI while the dialog is open.
           await cdp.send("Target.activateTarget", {targetId});
@@ -557,6 +560,7 @@ try {
             await new Promise(done => setTimeout(done,150));
           }
           const decision = await cdp.send("Runtime.evaluate", {expression:'globalThis.fixtureHostDecision',awaitPromise:true,returnByValue:true},sessionId);
+          if (optionalDnrHost) console.log(`隔离可选 host DNR 对照：host 提示返回 ${JSON.stringify(decision.result?.value)}。`);
           if (optionalDnrLab && !expected && decision.result?.value === 'error: Only permissions specified in the manifest may be requested.') {
             // Distinguish the additional API permission from a malformed host or
             // webRequest request. Both API names are in the copied manifest.
