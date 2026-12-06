@@ -286,7 +286,6 @@ try {
       }
       if (await hasPermission()) throw new Error("可选观察权限不应默认授予");
       await grant();
-      await reloadLabPage();
       const setupPermission = await cdp.send("Runtime.evaluate", { expression: `(() => {
         globalThis.permissionEvents = [];
         globalThis.permissionListener = d => { if (new URL(d.url).pathname === '/lab-permission') permissionEvents.push(d.statusCode); };
