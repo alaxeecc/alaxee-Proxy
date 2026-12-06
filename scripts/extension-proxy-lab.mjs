@@ -690,9 +690,10 @@ try {
         const state = await autoRequest('/lab-alternating?scenario=proxy-faster',proxyFastSequence[i][0],i+1);
         if (state.route !== proxyFastSequence[i][1]) throw new Error(`后台代理较快对照不符：步骤=${i+1}，实际=${state.route}`);
       }
-      // A new proxy sample can schedule a future trial: the current request has
-      // already completed on the proxy, and no request is replayed.
-      await autoRequest('/lab-alternating?scenario=proxy-faster','PROXY_FIXTURE',9);
+      // A slower direct route enters cooldown instead of being retried on each
+      // later request. The current proxy request is not replayed.
+      const proxyContinues = await autoRequest('/lab-alternating?scenario=proxy-faster','PROXY_FIXTURE',9);
+      if (proxyContinues.route !== 'proxy') throw new Error("较慢直连路线没有进入冷却");
       await autoMessage({type:'LAB_ALTERNATING_STOP'});
       await cdp.send("Target.closeTarget", {targetId:autoTarget});
       console.log("隔离 Edge 临时扩展后台自动交替：后台自行读取合成事件、安排试用并切换 PAC；选择人为更快的直连，失败后独立后续请求交给代理；反转延迟后保持代理。仅虚构域名，不代表生产可用。");

@@ -60,7 +60,10 @@ test('different resource types are not mixed into a speed comparison', () => {
 test('slow direct samples do not win over proxy', () => {
   const lab = createAlternatingLab(); baseline(lab);
   for (let n=0;n<3;n++) trial(lab,base+100+n*INTERVAL_MS,{durationMs:700});
-  assert.equal(lab.route(host,context,base+101+2*INTERVAL_MS),'proxy');
+  const last = base+101+2*INTERVAL_MS;
+  assert.equal(lab.route(host,context,last),'proxy');
+  assert.equal(lab.startTrial(host,context,last+INTERVAL_MS),false, 'do not immediately retry a slower route');
+  assert.equal(lab.startTrial(host,context,last+COOLDOWN_MS),true);
 });
 
 test('cache, redirects, uncertain routes and stale configuration are discarded', () => {

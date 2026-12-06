@@ -78,7 +78,7 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS } = {}) {
     if (!record) {
       // Never evict an active cooldown to create space for another host.
       if (records.size >= LIMIT || sample.route !== 'proxy') return false;
-      record = { route:'proxy', trial:false, expiresAt:0, lastTrialAt:null, cooldownUntil:0, groups:new Map() };
+      record = { route:'proxy', trial:false, expiresAt:0, lastTrialAt:null, cooldownUntil:0, trialCount:0, groups:new Map() };
       records.set(sample.host, record);
     }
     clean(record, now);
@@ -87,6 +87,7 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS } = {}) {
       if (sample.route === 'direct') {
         record.route = 'proxy'; record.trial = false; record.expiresAt = 0;
         record.cooldownUntil = now + COOLDOWN_MS;
+        record.trialCount = 0;
         record.groups.clear();
       }
       return true;
@@ -101,10 +102,17 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS } = {}) {
       record.route = 'proxy'; record.trial = false; record.expiresAt = 0;
       if (directIsBetter(record)) {
         record.route = 'direct'; record.expiresAt = now + DECISION_MS;
+        record.trialCount = 0;
+      } else if (record.trialCount >= MIN_SAMPLES) {
+        // Do not keep disturbing traffic when direct is slower or samples from
+        // comparable resource types have not materialised.
+        record.cooldownUntil = now + COOLDOWN_MS;
+        record.trialCount = 0;
       }
     } else if (sample.route === 'direct' && !directIsBetter(record)) {
       // The trial winner may stop being faster as more samples arrive.
       record.route = 'proxy'; record.expiresAt = 0;
+      record.cooldownUntil = now + COOLDOWN_MS;
     }
     return true;
   }
@@ -117,6 +125,7 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS } = {}) {
         (record.lastTrialAt !== null && now - record.lastTrialAt < trialIntervalMs) ||
         ![...record.groups.values()].some(g => g.proxy.length >= MIN_SAMPLES)) return false;
     record.route = 'direct'; record.trial = true; record.lastTrialAt = now; record.expiresAt = now + TRIAL_MS;
+    record.trialCount++;
     return true;
   }
   function directSnapshot(context, now) {
