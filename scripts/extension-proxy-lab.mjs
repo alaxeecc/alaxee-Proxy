@@ -27,6 +27,7 @@ if (!binary || typeof WebSocket !== "function") {
   process.exit(2);
 }
 const root = resolve(import.meta.dirname, "..");
+class OptionalDnrUnavailable extends Error {}
 const timeout = (promise, ms, message) => {
   let timer;
   return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); })])
@@ -536,6 +537,20 @@ try {
             await new Promise(done => setTimeout(done,150));
           }
           const decision = await cdp.send("Runtime.evaluate", {expression:'globalThis.fixtureHostDecision',awaitPromise:true,returnByValue:true},sessionId);
+          if (optionalDnrLab && !expected && decision.result?.value === 'error: Only permissions specified in the manifest may be requested.') {
+            // Distinguish the additional API permission from a malformed host or
+            // webRequest request. Both API names are in the copied manifest.
+            const startDnr=await cdp.send('Runtime.evaluate',{expression:"globalThis.fixtureDnrDecision=chrome.permissions.request({permissions:['declarativeNetRequest']}).catch(e=>'error: '+String(e?.message||e)); true",userGesture:true,returnByValue:true},sessionId);
+            if (startDnr.exceptionDetails || startDnr.result?.value!==true) throw new Error('可选 DNR 单独对照未启动');
+            await new Promise(done=>setTimeout(done,1000));
+            const escape=spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),'Escape'],{encoding:'utf8',timeout:5000,env:process.env});
+            if (escape.status!==0) throw new Error('可选 DNR 单独对照关闭提示失败');
+            const dnr=await cdp.send('Runtime.evaluate',{expression:'globalThis.fixtureDnrDecision',awaitPromise:true,returnByValue:true},sessionId);
+            const web=await cdp.send('Runtime.evaluate',{expression:"chrome.permissions.request({permissions:['webRequest']}).then(async ok=>({ok,has:await chrome.permissions.contains({permissions:['webRequest']}),declared:chrome.runtime.getManifest().optional_permissions}))",userGesture:true,awaitPromise:true,returnByValue:true},sessionId);
+            if (dnr.exceptionDetails || dnr.result?.value !== 'error: Only permissions specified in the manifest may be requested.' || web.exceptionDetails ||
+                web.result?.value?.ok!==true || web.result?.value?.has!==true || !web.result?.value?.declared?.includes('declarativeNetRequest')) throw new Error('可选 DNR 单独对照无法区分请求问题');
+            throw new OptionalDnrUnavailable('临时清单列出可选 declarativeNetRequest，但 Edge 单独请求时拒绝；同一临时扩展可单独获得可选 webRequest，未安装规则。');
+          }
           if (decision.exceptionDetails || decision.result?.value !== expected || await hasHostPermission() !== expected ||
               (combinedGrantLab && await hasPermission() !== expected)) throw new Error(`host 授权提示结果不符：按键=${key}，结果=${JSON.stringify(decision.result?.value)}`);
         }
@@ -2122,8 +2137,12 @@ try {
   console.log(observe ? "观察实验仅使用本机合成请求，不测试真实网站、Smart 内核或用户配置。" :
     "此实验不测试实际路由、Smart 内核或用户浏览器配置。");
 } catch (error) {
-  console.error(`扩展代理设置实验未通过：${error.message}`);
-  process.exitCode = 1;
+  if (optionalDnrLab && error instanceof OptionalDnrUnavailable) {
+    console.log(`隔离 Edge 可选 DNR 能力对照：${error.message}这是受控拒绝结果，不是成功授权或产品方案。`);
+  } else {
+    console.error(`扩展代理设置实验未通过：${error.message}`);
+    process.exitCode = 1;
+  }
 } finally {
   cdp?.close();
   if (child?.pid && child.exitCode === null && child.signalCode === null) {
