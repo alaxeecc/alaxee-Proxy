@@ -11,8 +11,19 @@ const host = 'route.alaxee.test';
 const hosts = new Set([host,'other.alaxee.test']);
 const context = {simulationOnly:true, enabled:true, consent:true, directTrialConsent:true, epoch:'fixture-worker'};
 let lab, settings, expected, revision = 0, handled = 0, discarded = 0, failure = null, queue = Promise.resolve();
-let applying = false;
+let applying = false, includeFixtureWorker = false;
 const starts = new Map();
+// This narrow opt-in exists only for a loopback page-worker experiment. A
+// negative tab ID alone does not establish the identity of an initiating page.
+function fixtureWorkerRequest(d) {
+  if (!includeFixtureWorker || d.tabId !== -1 || d.type !== 'xmlhttprequest') return false;
+  try {
+    const initiator = new URL(d.initiator), target = new URL(d.url);
+    return initiator.protocol === 'http:' && initiator.hostname === '127.0.0.1' &&
+      initiator.origin === d.initiator && target.hostname === host &&
+      target.pathname === '/lab-alternating' && target.searchParams.get('sw-network') === '1';
+  } catch { return false; }
+}
 // Redirect chains reuse a requestId. Keep a tombstone until their terminal
 // event so the destination cannot be mistaken for an independent request.
 const redirected = new Set();
@@ -46,7 +57,7 @@ function enqueue(fn) {
 }
 chrome.webRequest.onBeforeRequest.addListener(d => {
   const requestHost = relevantHost(d);
-  if (!lab || !expected || applying || failure || redirected.has(d.requestId) || !requestHost || d.method !== 'GET' || d.tabId < 0 || !['xmlhttprequest','script','image','stylesheet','sub_frame'].includes(d.type)) return;
+  if (!lab || !expected || applying || failure || redirected.has(d.requestId) || !requestHost || d.method !== 'GET' || (d.tabId < 0 && !fixtureWorkerRequest(d)) || !['xmlhttprequest','script','image','stylesheet','sub_frame'].includes(d.type)) return;
   if (starts.size >= 100) starts.clear();
   starts.set(d.requestId,{revision, host:requestHost, route:lab.route(requestHost,context,Date.now()), at:d.timeStamp});
 }, filter);
@@ -95,7 +106,8 @@ chrome.runtime.onMessage.addListener((message,sender,respond) => {
   if (sender.id !== chrome.runtime.id || !['LAB_ALTERNATING_INIT','LAB_ALTERNATING_STATE','LAB_ALTERNATING_STOP'].includes(message?.type)) return;
   enqueue(async () => {
     if (message.type === 'LAB_ALTERNATING_INIT') {
-      settings = message.settings; lab = createAlternatingLab({trialIntervalMs:1, ...(message.shortTrial === true ? {trialDurationMs:8000} : {})}); expected = null;
+      settings = message.settings; includeFixtureWorker = message.includeFixtureWorker === true;
+      lab = createAlternatingLab({trialIntervalMs:1, ...(message.shortTrial === true ? {trialDurationMs:8000} : {})}); expected = null;
       revision = 0; handled = 0; discarded = 0; failure = null; starts.clear(); redirected.clear(); await apply();
     } else if (message.type === 'LAB_ALTERNATING_STOP') {
       lab = null; expected = null; starts.clear(); redirected.clear();

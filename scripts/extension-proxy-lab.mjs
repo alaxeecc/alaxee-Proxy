@@ -1593,7 +1593,7 @@ try {
       const swObserver=await cdp.send('Runtime.evaluate',{expression:`(() => {
         globalThis.swNetworkEvents=[];
         chrome.webRequest.onCompleted.addListener(d=>{
-          if (new URL(d.url).searchParams.get('sw-network')==='1') swNetworkEvents.push({tabId:d.tabId,type:d.type,fromCache:d.fromCache});
+          if (new URL(d.url).searchParams.get('sw-network')==='1') swNetworkEvents.push({tabId:d.tabId,type:d.type,fromCache:d.fromCache,initiator:d.initiator});
         },{urls:['http://route.alaxee.test/*']}); return true;
       })()`,returnByValue:true},sessionId);
       if (swObserver.exceptionDetails || swObserver.result?.value!==true) throw new Error('页面 worker 网络观察器未就绪');
@@ -1611,6 +1611,27 @@ try {
       const swNetworkState=await autoMessage({type:'LAB_ALTERNATING_STATE'});
       if (!Array.isArray(swNetworkEvents) || swNetworkEvents.length>1 || swNetworkState.handled>1 || swNetworkState.route!=='proxy') throw new Error('页面 worker 网络观察结果异常');
       console.log(`隔离 Edge 页面 worker 主动网络请求对照：服务器收到代理请求，完成事件=${JSON.stringify(swNetworkEvents)}，实验后台计入=${swNetworkState.handled}；只覆盖本机合成请求。`);
+      // A separate opt-in accepts only this disposable loopback initiator and
+      // exact test URL, not arbitrary background requests with tabId=-1.
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings,includeFixtureWorker:true});
+      for (let i=0;i<resourceSequence.length;i++) {
+        const url=`http://route.alaxee.test:${originPort}/lab-alternating?sw-network=1&sample=${i}`;
+        const result=await cdp.send('Runtime.evaluate',{expression:`new Promise(resolve=>{
+          const channel=new MessageChannel(); const timer=setTimeout(()=>resolve('TIMEOUT'),5000);
+          channel.port1.onmessage=event=>{clearTimeout(timer);channel.port1.close();resolve(event.data);};
+          navigator.serviceWorker.controller.postMessage({type:'FIXTURE_NETWORK',url:${JSON.stringify(url)}},[channel.port2]);
+        })`,awaitPromise:true,returnByValue:true},swSession);
+        if (result.exceptionDetails || result.result?.value!==resourceSequence[i][0]) throw new Error(`页面 worker 网络路线不符：步骤=${i+1}，实际=${result.result?.value}`);
+        let state;
+        const until=Date.now()+5000;
+        do {
+          state=await autoMessage({type:'LAB_ALTERNATING_STATE'});
+          if (state.handled===i+1) break;
+          await new Promise(done=>setTimeout(done,50));
+        } while(Date.now()<until);
+        if (state.handled!==i+1 || state.route!==resourceSequence[i][1]) throw new Error(`页面 worker 样本学习不符：步骤=${i+1}，计数=${state.handled}，路线=${state.route}`);
+      }
+      console.log('隔离 Edge 页面 worker 限定发起源对照：只允许本机测试发起源和固定虚构 URL 的负标签事件，临时后台可比较网络样本；不能推断任意后台请求属于页面。');
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings,shortTrial:true});
       for (let i=1;i<=3;i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
       if ((await autoMessage({type:'LAB_ALTERNATING_STATE'})).route!=='direct') throw new Error('页面 service worker 对照未进入直连试验');

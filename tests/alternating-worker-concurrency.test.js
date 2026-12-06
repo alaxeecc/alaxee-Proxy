@@ -35,7 +35,7 @@ test('experimental worker discards requests starting during PAC write/readback',
       }}
     };
     await import(pathToFileURL(join(dir, 'worker.js')).href);
-    const message = (type, host) => new Promise(resolve => listeners.message({type, host, settings:{mode:'proxy',scheme:'http',host:'127.0.0.1',port:'7890',localBypass:true}}, {id:'fixture'}, resolve));
+    const message = (type, host, options={}) => new Promise(resolve => listeners.message({type, host, ...options, settings:{mode:'proxy',scheme:'http',host:'127.0.0.1',port:'7890',localBypass:true}}, {id:'fixture'}, resolve));
     assert.equal((await message('LAB_ALTERNATING_INIT')).ok, true);
     const common = {url:'http://route.alaxee.test/lab-alternating',method:'GET',tabId:1,type:'xmlhttprequest'};
     const start = (id, at=100) => listeners.start({...common, requestId:id, timeStamp:at});
@@ -43,6 +43,27 @@ test('experimental worker discards requests starting during PAC write/readback',
       listeners.headers({...common,requestId:id,responseHeaders:[{name:'Content-Length',value:'1024'}]});
       listeners.complete({...common,requestId:id,timeStamp:at,statusCode:200,fromCache:false});
     };
+    // Negative tab IDs are ignored by default. The explicit opt-in below is
+    // limited to this fake worker's loopback initiator and exact fixture URL.
+    const workerRequest = { ...common, url:common.url+'?sw-network=1', tabId:-1, initiator:'http://127.0.0.1:8080' };
+    const emitWorker = (id, details=workerRequest) => {
+      listeners.start({...details,requestId:id,timeStamp:100});
+      listeners.headers({...details,requestId:id,responseHeaders:[{name:'Content-Length',value:'1024'}]});
+      listeners.complete({...details,requestId:id,timeStamp:600,statusCode:200,fromCache:false});
+    };
+    emitWorker('default-denied');
+    assert.equal((await message('LAB_ALTERNATING_STATE')).handled,0);
+    await message('LAB_ALTERNATING_INIT',undefined,{includeFixtureWorker:true});
+    for (const [id, changes] of [
+      ['foreign',{initiator:'https://other.alaxee.test'}],
+      ['missing',{initiator:undefined}], ['different-id',{tabId:-2}],
+      ['not-opted-url',{url:common.url}], ['post',{method:'POST'}],
+      ['wrong-type',{type:'script'}]
+    ]) emitWorker(id,{...workerRequest,...changes});
+    assert.equal((await message('LAB_ALTERNATING_STATE')).handled,0);
+    emitWorker('allowed');
+    assert.equal((await message('LAB_ALTERNATING_STATE')).handled,1);
+    await message('LAB_ALTERNATING_INIT');
     // Redirects reuse the same request id; their destination must not turn
     // into a fresh independent observation, even after a global PAC write.
     start('redirected');
