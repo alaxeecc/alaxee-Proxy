@@ -325,7 +325,7 @@ try {
       const key = await readFile(new URL("../tests/fixtures/smart-routing/lab-key.pem", import.meta.url));
       let secureHits = 0;
       const secureServer = https.createServer({ key, cert }, (req, res) => {
-        if (req.url !== "/lab-secure-fallback") { res.writeHead(404); res.end(); return; }
+        if (new URL(req.url, "https://secure.alaxee.test").pathname !== "/lab-secure-fallback") { res.writeHead(404); res.end(); return; }
         secureHits++;
         res.writeHead(200, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
         res.end("SECURE_DIRECT_FIXTURE");
@@ -338,7 +338,7 @@ try {
       const secureListener = await cdp.send("Runtime.evaluate", { expression: `(() => {
         globalThis.secureFallbackEvents = [];
         const filter = {urls:['https://secure.alaxee.test/*']};
-        chrome.webRequest.onCompleted.addListener(d => { if (d.type === 'main_frame') secureFallbackEvents.push({kind:'complete',url:d.url}); }, filter);
+        chrome.webRequest.onCompleted.addListener(d => { if (d.type === 'main_frame') secureFallbackEvents.push({kind:'complete',url:d.url,status:d.statusCode}); }, filter);
         chrome.webRequest.onErrorOccurred.addListener(d => { if (d.type === 'main_frame') secureFallbackEvents.push({kind:'error',url:d.url}); }, filter);
         return true;
       })()`, returnByValue: true }, sessionId);
@@ -359,12 +359,12 @@ try {
         } while (!terminal && Date.now() < end);
         await cdp.send("Target.closeTarget", { targetId });
         if (!terminal) throw new Error("HTTPS 回退测试无终态事件");
-        return terminal.kind;
+        return terminal;
       }
       const forcedSecure = await secureVisit(true);
-      if (forcedSecure !== "error" || secureHits !== 0) throw new Error(`HTTPS 强制代理不应直连：终态=${forcedSecure}，直连次数=${secureHits}`);
+      if (forcedSecure.kind !== "error" || secureHits !== 0) throw new Error(`HTTPS 强制代理不应直连：终态=${forcedSecure.kind}，直连次数=${secureHits}`);
       const ordinarySecure = await secureVisit(false);
-      if (ordinarySecure !== "complete" || secureHits !== 1) throw new Error(`HTTPS 普通请求未回退直连：终态=${ordinarySecure}，直连次数=${secureHits}`);
+      if (ordinarySecure.kind !== "complete" || ordinarySecure.status !== 200 || secureHits !== 1) throw new Error(`HTTPS 普通请求未回退直连：终态=${ordinarySecure.kind}，状态=${ordinarySecure.status}，直连次数=${secureHits}`);
       console.log("隔离 Edge HTTPS：端点拒绝连接时，强制代理不回退直连，普通请求按用户选项回退；仅信任本机测试密钥。");
     }
     if (httpsPort) {
