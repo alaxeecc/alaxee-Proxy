@@ -11,7 +11,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     '智能模式按完整域名试用代理与直连，忽略普通白名单和黑名单。直连可能暴露真实网络地址；系统 VPN 或 TUN 仍可能接管。',
     '同域名的所有请求都可能受影响，包括登录、支付和 POST；InPrivate 窗口也可能直连。不能保证故障或撤权后立即回退，也不能保证实际路线归因。',
     '需要可选的网站访问和请求观察权限。仅在本地处理有限的域名和请求统计，不读取页面内容、不发送数据、不保存完整网址，也不重发请求。',
-    '首次授权后 Edge 可能没有观察事件；智能模式不会因此证明已选出更快路线。后台重启会停止学习并尝试恢复普通设置，首个请求不保证等待恢复。'
+    '首次授权后 Edge 可能没有观察事件。如长期没有样本，请关闭 Edge 的所有窗口并重新打开，再次开启试用。后台重启会停止学习并尝试恢复普通设置，首个请求不保证等待恢复。'
   ]) warning.append(make('p',text));
   const row=make('label',null,'check-row');
   const consent=make('input');consent.type='checkbox';row.append(consent,make('span','我已了解并接受以上风险'));
@@ -26,7 +26,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     'recovery-required':'试用已停止或状态不确定。请检查代理设置；可点击停止重试恢复。'};
   let busy=false, alive=true, lastStatus=null;
   const send=(message,done)=>{try {api.runtime.sendMessage(message,result=>{const error=api.runtime.lastError;done(error ? null : result);});}catch{done(null);}};
-  function display(result){const status=result?.status;if(status!==lastStatus){lastStatus=status;onStatusChange(status);}state.textContent=labels[status]??'无法确认试用状态，请检查代理设置。';start.disabled=busy || status!=='off';stop.disabled=busy || !['active','starting','recovery-required'].includes(status);revoke.disabled=busy || status==='active' || status==='starting';}
+  function display(result){const status=result?.status;if(status!==lastStatus){lastStatus=status;onStatusChange(status);}state.textContent=status==='active' && Number.isSafeInteger(result?.observations) ? `试用已开启，已观察 ${result.observations} 个可用样本；图标状态可能显示未知。` : (labels[status]??'无法确认试用状态，请检查代理设置。');start.disabled=busy || status!=='off';stop.disabled=busy || !['active','starting','recovery-required'].includes(status);revoke.disabled=busy || status==='active' || status==='starting';}
   function refresh(){if(!alive)return;send({type:'SMART_BETA_STATUS'},display);}
   const timer=setInterval(refresh,2000);
   window.addEventListener('pagehide',()=>{alive=false;clearInterval(timer);},{once:true});

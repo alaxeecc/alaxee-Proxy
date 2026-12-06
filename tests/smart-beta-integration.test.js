@@ -76,3 +76,12 @@ test('route indicators are conservative while beta is active or control is uncer
   for(let i=0;i<20 && (await f.integration.handle({type:'SMART_BETA_STATUS'})).status!=='recovery-required';i++)await delay();
   assert.equal(f.integration.uncertainRoute(),true);
 });
+
+test('sample count contains no browsing details and resets when stopped',async()=>{
+  const f=setup({granted:true});await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true});
+  const d={...event,requestId:'sample'};f.events.onBeforeRequest.emit(d);f.events.onHeadersReceived.emit({...d,responseHeaders:[{name:'Content-Length',value:'1024'}]});f.events.onCompleted.emit({...d,timeStamp:600,statusCode:200,fromCache:false});
+  for(let i=0;i<10;i++)await delay();
+  const state=await f.integration.handle({type:'SMART_BETA_STATUS'});
+  assert.equal(state.observations,1);assert.equal(JSON.stringify(state).includes('route.example'),false);
+  await f.integration.handle({type:'SMART_BETA_STOP'});assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).observations,0);
+});

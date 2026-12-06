@@ -11,12 +11,12 @@ import {createSmartBetaObserver} from './smart-beta-observer.js';
 export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isRegularTab,now=Date.now}) {
   if (!writer || typeof readSettings!=='function' || typeof hasPermissions!=='function' || typeof isRegularTab!=='function') throw new TypeError('invalid beta runtime dependencies');
   let generation=0, policy=null, observer=null, context=null, settings=null, expected=null, applying=false;
-  let status='off';
-  const getStatus=()=>({status,active:status==='active'});
+  let status='off', observations=0;
+  const getStatus=()=>({status,active:status==='active',observations});
   function invalidate() {
     generation++;
     observer?.invalidate();
-    observer=null;policy=null;context=null;settings=null;expected=null;applying=false;
+    observer=null;policy=null;context=null;settings=null;expected=null;applying=false;observations=0;
   }
   async function init() {
     invalidate();const token=generation;status='recovering';
@@ -78,7 +78,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       if (token!==generation) return {status:'cancelled'};
       if (started.status!=='started') {status='recovery-required';return {status:started.status};}
       policy=freshPolicy;context=freshContext;settings=value;expected=normal;
-      observer=createSmartBetaObserver({policy,getContext:()=>context,isRegularTab,now,onChange:()=>applyPlan(token)});
+      observer=createSmartBetaObserver({policy,getContext:()=>context,isRegularTab,now,onChange:()=>{if(token===generation)observations++;return applyPlan(token);}});
       status='active';
       await applyPlan(token);
       if(token!==generation || status!=='active') return {status:'failed'};
