@@ -171,6 +171,11 @@ async function startFixture(label) {
       setTimeout(() => {
         if (!res.destroyed) { res.writeHead(200, {'Content-Type':'image/svg+xml', 'Content-Length':String(Buffer.byteLength(body)), 'Cache-Control':'no-store'}); res.end(body); }
       }, label === 'DIRECT_FIXTURE' ? 30 : 280);
+    } else if (hostname === 'other.alaxee.test' && url.pathname === '/lab-resource-frame') {
+      const body = `<!doctype html><script>parent.postMessage(${JSON.stringify(label)}, '*');</script>`;
+      setTimeout(() => {
+        if (!res.destroyed) { res.writeHead(200, {'Content-Type':'text/html', 'Content-Length':String(Buffer.byteLength(body)), 'Cache-Control':'no-store'}); res.end(body); }
+      }, label === 'DIRECT_FIXTURE' ? 30 : 280);
     } else if (hostname === 'other.alaxee.test' && url.pathname === '/lab-resource.css') {
       const body = `:root { --fixture-route: ${label}; }`;
       setTimeout(() => {
@@ -1433,8 +1438,35 @@ try {
         if (state.handled!==i+1 || state.route!==resourceSequence[i][1]) throw new Error(`跨域样式未按类型及域名学习：步骤=${i+1}，计数=${state.handled}，路线=${state.route}`);
         if ((await autoMessage({type:'LAB_ALTERNATING_STATE',host:firstHost})).route!=='proxy') throw new Error('跨域样式选择错误影响页面域名');
       }
-      await cdp.send('Target.closeTarget',{targetId:resourcePage.targetId});
       console.log('隔离 Edge 样式资源对照：测试页面通过真实 link 元素加载另一虚构域名的 CSS，临时后台按资源域名及 stylesheet 类型独立学习，页面域名保持代理。');
+      // Cross-origin frame content cannot be read by the parent directly; the
+      // disposable child reports its fixture server via postMessage instead.
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:multiSettings});
+      for (let i=0;i<resourceSequence.length;i++) {
+        const resourceUrl=`http://${otherHost}:${originPort}/lab-resource-frame?sample=${i}`;
+        const load=await cdp.send('Runtime.evaluate',{expression:`new Promise(resolve => {
+          const frame=document.createElement('iframe');
+          const timer=setTimeout(()=>finish('TIMEOUT'),5000);
+          function finish(value) { clearTimeout(timer); window.removeEventListener('message',receive); frame.remove(); resolve(value); }
+          let marker=null, loaded=false;
+          function maybeFinish() { if (loaded && marker!==null) finish(marker); }
+          function receive(event) { if (event.source===frame.contentWindow && event.origin===${JSON.stringify(`http://${otherHost}:${originPort}`)}) { marker=event.data; maybeFinish(); } }
+          frame.onload=()=>{loaded=true; maybeFinish();};
+          window.addEventListener('message',receive); frame.src=${JSON.stringify(resourceUrl)}; document.body.append(frame);
+        })`,awaitPromise:true,returnByValue:true},resourceSession);
+        if (load.exceptionDetails || load.result?.value!==resourceSequence[i][0]) throw new Error(`跨域子页面结果不符：步骤=${i+1}，实际=${load.result?.value}`);
+        let state;
+        const end=Date.now()+5000;
+        do {
+          state=await autoMessage({type:'LAB_ALTERNATING_STATE',host:otherHost});
+          if (state.handled===i+1) break;
+          await new Promise(done=>setTimeout(done,50));
+        } while (Date.now()<end);
+        if (state.handled!==i+1 || state.route!==resourceSequence[i][1]) throw new Error(`跨域子页面未按类型及域名学习：步骤=${i+1}，计数=${state.handled}，路线=${state.route}`);
+        if ((await autoMessage({type:'LAB_ALTERNATING_STATE',host:firstHost})).route!=='proxy') throw new Error('跨域子页面选择错误影响父页面域名');
+      }
+      await cdp.send('Target.closeTarget',{targetId:resourcePage.targetId});
+      console.log('隔离 Edge 子页面对照：父页面加载另一虚构域名的 iframe，临时后台按子页面域名及 sub_frame 类型独立学习，父页面域名保持代理。');
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
       for (let i=1;i<=3;i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
       const noLength = await cdp.send('Runtime.evaluate',{expression:"fetch('/lab-alternating?no-length=1',{cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true},autoSession);
