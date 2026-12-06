@@ -85,6 +85,7 @@ let proxiedAssetCount = 0, directAssetCount = 0, postBodies = 0, directFallbackH
 let recoveryDirectFailures = 0, recoveryProxyFailures = 0, recoveryNextDirect = 0, recoveryNextProxy = 0;
 let inFlightResponse, inFlightDirect = 0, inFlightProxy = 0;
 let inFlightFailureResponse, inFlightFailureDirect = 0, inFlightFailureProxy = 0;
+let unpermittedAssetHits = 0;
 const aliasHosts = {};
 const pixel = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
 async function startFixture(label) {
@@ -95,6 +96,13 @@ async function startFixture(label) {
     if (hostname === "page.alaxee.test" && url.pathname === "/lab-page" && label === "DIRECT_FIXTURE") {
       res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
       res.end(`<!doctype html><img id="lab-image" src="http://asset.alaxee.test:${server.address().port}/lab-asset"><img id="lab-redirect-image" src="http://redirect.alaxee.test:${server.address().port}/lab-redirect">`);
+    } else if (hostname === "unpermitted.alaxee.test" && url.pathname === "/lab-unpermitted-page" && label === "DIRECT_FIXTURE") {
+      res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
+      res.end(`<!doctype html><img id="lab-image" src="http://asset.alaxee.test:${server.address().port}/lab-unpermitted-asset">`);
+    } else if (hostname === "asset.alaxee.test" && url.pathname === "/lab-unpermitted-asset" && label === "PROXY_FIXTURE") {
+      unpermittedAssetHits++;
+      res.writeHead(200, { "Content-Type": "image/gif", "Cache-Control": "no-store" });
+      res.end(pixel);
     } else if (hostname === "redirect.alaxee.test" && url.pathname === "/lab-redirect" && label === "DIRECT_FIXTURE") {
       res.writeHead(302, { Location: `http://asset.alaxee.test:${server.address().port}/lab-redirected-asset`, "Cache-Control": "no-store" });
       res.end();
@@ -211,7 +219,7 @@ try {
   }
   const args = ["--disable-gpu", "--no-first-run", "--disable-background-networking",
     "--disable-component-update", "--disable-sync", "--no-default-browser-check",
-    observe ? "--host-resolver-rules=MAP route.alaxee.test. 127.0.0.1, MAP route.alaxee.test 127.0.0.1, MAP page.alaxee.test 127.0.0.1, MAP asset.alaxee.test 127.0.0.1, MAP redirect.alaxee.test 127.0.0.1, MAP secure.alaxee.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" :
+    observe ? "--host-resolver-rules=MAP route.alaxee.test. 127.0.0.1, MAP route.alaxee.test 127.0.0.1, MAP page.alaxee.test 127.0.0.1, MAP unpermitted.alaxee.test 127.0.0.1, MAP asset.alaxee.test 127.0.0.1, MAP redirect.alaxee.test 127.0.0.1, MAP secure.alaxee.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" :
       "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
     `--user-data-dir=${profile}`, `--disable-extensions-except=${labExtensions}`, `--load-extension=${labExtensions}`,
     "--remote-debugging-port=0", "--remote-allow-origins=*", "about:blank"];
@@ -849,6 +857,35 @@ try {
         throw new Error(`跨域资源实验未满足预期：页面=${pageReady}，事件数=${resourceEvents?.length ?? 0}，代理图片=${proxiedAssetCount}，直连图片=${directAssetCount}`);
       }
       console.log("隔离 Edge：直连测试页面与代理测试图片分别报告完整资源域名，属于同一标签页；一条跨域图片重定向的请求 ID 前后一致。");
+      // A permitted target does not suffice when the initiating page is not
+      // permitted. The local image fixture provides an independent positive
+      // signal that the request occurred even if webRequest reports nothing.
+      const coverageSetup = await cdp.send("Runtime.evaluate", {expression:`(() => {
+        globalThis.coverageEvents = [];
+        chrome.webRequest.onCompleted.addListener(d => {
+          if (new URL(d.url).pathname === '/lab-unpermitted-asset') coverageEvents.push({type:d.type, status:d.statusCode});
+        }, {urls:['http://asset.alaxee.test/*']});
+        return true;
+      })()`, returnByValue:true}, sessionId);
+      if (coverageSetup.exceptionDetails || coverageSetup.result?.value !== true) throw new Error("权限覆盖对照监听器未就绪");
+      const coverageConfig = buildChromeProxyConfig({ ...routeSettings, whitelist:[{host:"unpermitted.alaxee.test",includeSubdomains:false}] });
+      const coverageSet = await cdp.send("Runtime.evaluate", {expression:`(async () => { await chrome.proxy.settings.set({value:${JSON.stringify(coverageConfig)},scope:'regular'}); return {target:await chrome.permissions.contains({origins:['http://asset.alaxee.test/*']}), initiator:await chrome.permissions.contains({origins:['http://unpermitted.alaxee.test/*']})}; })()`,awaitPromise:true,returnByValue:true}, sessionId);
+      if (coverageSet.exceptionDetails || coverageSet.result?.value?.target !== true || coverageSet.result?.value?.initiator !== false) throw new Error("权限覆盖对照的 host 权限状态不符");
+      const {targetId: coverageTarget} = await cdp.send("Target.createTarget", {url:`http://unpermitted.alaxee.test:${originPort}/lab-unpermitted-page`});
+      const {sessionId: coverageSession} = await cdp.send("Target.attachToTarget", {targetId:coverageTarget,flatten:true});
+      let coverageReady = false;
+      const coverageUntil = Date.now() + 20000;
+      do {
+        try { const state = await cdp.send("Runtime.evaluate", {expression:"document.readyState === 'complete' && document.querySelector('#lab-image')?.naturalWidth === 1",returnByValue:true}, coverageSession); coverageReady = state.result?.value === true; }
+        catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+        if (!coverageReady) await new Promise((done) => setTimeout(done,100));
+      } while (!coverageReady && Date.now() < coverageUntil);
+      // Allow the event channel to drain after the browser confirms the image loaded.
+      await new Promise((done) => setTimeout(done,500));
+      const coverageResult = await cdp.send("Runtime.evaluate", {expression:"globalThis.coverageEvents",returnByValue:true}, sessionId);
+      await cdp.send("Target.closeTarget", {targetId:coverageTarget});
+      if (!coverageReady || unpermittedAssetHits !== 1 || coverageResult.result?.value?.length !== 0) throw new Error(`权限覆盖对照不符：图片加载=${coverageReady}，代理命中=${unpermittedAssetHits}，观察事件=${coverageResult.result?.value?.length ?? '未知'}`);
+      console.log("隔离 Edge 权限覆盖对照：已授权的图片域名被未授权页面加载并到达代理，但扩展未收到该图片的完成事件；没有事件不表示没有请求。");
     }
     await cdp.send("Runtime.evaluate", { expression: "chrome.proxy.settings.clear({scope:'regular'})", awaitPromise: true }, sessionId);
     if (externalPort) console.log("隔离 Edge：产品 PAC 的合成代理请求通过外部本机测试混合端口到达测试节点。");
