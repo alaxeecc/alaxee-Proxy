@@ -30,7 +30,7 @@ const redirected = new Set();
 const filter = {urls:['http://route.alaxee.test/*','http://other.alaxee.test/*','https://secure.alaxee.test/*']};
 const relevantHost = d => {
   try { const url = new URL(d.url); return hosts.has(url.hostname) &&
-    (url.pathname === '/lab-alternating' || url.pathname === '/lab-alternating-fail' || url.pathname === '/lab-resource.js' || url.pathname === '/lab-resource.gif' || url.pathname === '/lab-resource.css' || url.pathname === '/lab-resource-frame' || url.pathname === '/lab-secure-alternating') ? url.hostname : null; }
+    (url.pathname === '/lab-alternating' || url.pathname === '/lab-alternating-fail' || url.pathname === '/lab-resource.js' || url.pathname === '/lab-resource.gif' || url.pathname === '/lab-resource.css' || url.pathname === '/lab-resource-frame' || url.pathname === '/lab-secure-alternating' || url.pathname === '/lab-secure-fail') ? url.hostname : null; }
   catch { return null; }
 };
 async function apply() {

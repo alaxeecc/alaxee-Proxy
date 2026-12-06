@@ -1490,11 +1490,21 @@ try {
       // TLS trust is limited to the public fixture key in this profile only.
       const tlsCert=await readFile(new URL('../tests/fixtures/smart-routing/lab-cert.pem',import.meta.url));
       const tlsKey=await readFile(new URL('../tests/fixtures/smart-routing/lab-key.pem',import.meta.url));
+      let tlsFailureDirect=0, tlsFailureProxy=0;
       async function tlsFixture(label) {
         const server=https.createServer({key:tlsKey,cert:tlsCert},(req,res)=>{
           const path=new URL(req.url,'https://secure.alaxee.test').pathname;
           if (path==='/lab-secure-page' && label==='DIRECT_FIXTURE') {
             res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store'}); res.end('<!doctype html><body>SECURE_FIXTURE_PAGE</body>'); return;
+          }
+          if (path==='/lab-secure-fail' && req.method==='GET') {
+            if (label==='DIRECT_FIXTURE') {
+              tlsFailureDirect++; res.writeHead(200,{'Content-Length':'20','Cache-Control':'no-store'}); res.write('partial');
+              setTimeout(()=>res.destroy(),30);
+            } else {
+              tlsFailureProxy++; res.writeHead(200,{'Cache-Control':'no-store'}); res.end(label);
+            }
+            return;
           }
           if (path!=='/lab-secure-alternating' || req.method!=='GET') {res.writeHead(403);res.end();return;}
           setTimeout(()=>{if (!res.destroyed) {res.writeHead(200,{'Content-Type':'text/plain','Content-Length':String(Buffer.byteLength(label)),'Cache-Control':'no-store'});res.end(label);}},label==='DIRECT_FIXTURE'?30:280);
@@ -1547,8 +1557,20 @@ try {
           if (state.handled!==i+1 || state.route!==resourceSequence[i][1]) throw new Error(`HTTPS 样本学习不符：步骤=${i+1}，计数=${state.handled}，路线=${state.route}`);
         }
         if (!secureTunnels) throw new Error('HTTPS 代理对照没有建立 CONNECT 隧道');
+        const failed=await cdp.send('Runtime.evaluate',{expression:"fetch('/lab-secure-fail',{cache:'no-store'}).then(r=>r.text()).catch(()=>'FAILED')",awaitPromise:true,returnByValue:true},tlsSession);
+        if (failed.exceptionDetails || failed.result?.value!=='FAILED' || tlsFailureDirect<1 || tlsFailureDirect>4 || tlsFailureProxy!==0) throw new Error('HTTPS 直连失败对照不符');
+        let failedState;
+        const failureUntil=Date.now()+5000;
+        do {
+          failedState=await autoMessage({type:'LAB_ALTERNATING_STATE',host:'secure.alaxee.test'});
+          if (failedState.handled===resourceSequence.length+1) break;
+          await new Promise(done=>setTimeout(done,50));
+        } while(Date.now()<failureUntil);
+        if (failedState.handled!==resourceSequence.length+1 || failedState.route!=='proxy') throw new Error('HTTPS 直连失败后未退出实验路线');
+        const later=await cdp.send('Runtime.evaluate',{expression:"fetch('/lab-secure-alternating?later=1',{cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true},tlsSession);
+        if (later.exceptionDetails || later.result?.value!=='PROXY_FIXTURE' || tlsFailureProxy!==0) throw new Error('HTTPS 后续独立请求未交代理或失败请求被重放');
         await cdp.send('Target.closeTarget',{targetId:tlsPage.targetId});
-        console.log(`隔离 Edge HTTPS 交替对照：独立请求经本机 CONNECT 隧道或直连两台测试 TLS 服务，按虚构域名比较，CONNECT 数=${secureTunnels}；仅测试证书例外和本机合成响应。`);
+        console.log(`隔离 Edge HTTPS 交替对照：独立请求经本机 CONNECT 隧道或直连两台测试 TLS 服务，按虚构域名比较，CONNECT 数=${secureTunnels}；直连响应中断后独立后续请求交代理，失败路径代理接收=0、直连接收=${tlsFailureDirect}。仅测试证书例外和本机合成响应。`);
       } finally { for (const socket of tunnelSockets) socket.destroy(); }
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
       for (let i=1;i<=3;i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
