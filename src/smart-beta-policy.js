@@ -1,0 +1,218 @@
+/**
+ * Opt-in beta policy, not yet wired into the extension runtime.
+ * The caller supplies observations; no route attribution or browser safety is
+ * proved here. It makes no requests or browser API calls, and uses no storage.
+ * Errors and timing from different requests may be misleading. An enabled beta
+ * must disclose these limits and request explicit consent and permissions.
+ */
+import { isIpLiteral, isLocalHost, normalizeHostname, buildPacScript } from './core.js';
+
+export const LIMIT = 256;
+export const TRIAL_MS = 2 * 60 * 1000;
+export const INTERVAL_MS = 60 * 1000;
+export const COOLDOWN_MS = 60 * 60 * 1000;
+export const DECISION_MS = 60 * 60 * 1000;
+export const SAMPLE_AGE_MS = 24 * 60 * 60 * 1000;
+const MAX_SAMPLES = 8;
+const MIN_SAMPLES = 3;
+const MAX_SAMPLE_BYTES = 32 * 1024 * 1024;
+// Only a small number of type/size groups may be retained per domain.
+const MAX_GROUPS = 12;
+function sizeBucket(size) {
+  return Number.isSafeInteger(size) && size > 0 && size <= MAX_SAMPLE_BYTES ? Math.floor(Math.log2(size)) : null;
+}
+const TYPES = new Set(['main_frame', 'sub_frame', 'image', 'script', 'stylesheet', 'font', 'xmlhttprequest', 'media', 'other']);
+const timeValid = n => Number.isSafeInteger(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER - SAMPLE_AGE_MS;
+function hostValid(value) {
+  if (typeof value !== 'string' || value.length > 253) return false;
+  try {
+    return normalizeHostname(value) === value && !isIpLiteral(value) && !isLocalHost(value) &&
+      !/(?:^|\.)(?:localhost|local|internal|lan)$/.test(value);
+  } catch { return false; }
+}
+function median(list) {
+  const values = [...list].sort((a, b) => a - b);
+  const middle = Math.floor(values.length / 2);
+  return values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
+}
+function permitted(context) {
+  return context?.enabled === true && context?.consent === true && context?.directTrialConsent === true &&
+    context?.observationAuthorized === true && context?.hostsAuthorized === true && typeof context.epoch === 'string' && context.epoch.length > 0 && context.epoch.length <= 128;
+}
+
+/** Bounded in-memory beta policy. Route changes only affect future requests. */
+export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDurationMs = TRIAL_MS } = {}) {
+  if (!Number.isSafeInteger(trialIntervalMs) || trialIntervalMs < 1 || trialIntervalMs > INTERVAL_MS) throw new Error('invalid beta interval');
+  if (!Number.isSafeInteger(trialDurationMs) || trialDurationMs < 1000 || trialDurationMs > TRIAL_MS) throw new Error('invalid beta duration');
+  const records = new Map();
+  let epoch = null;
+  let lastTime = 0;
+  function activate(context, now) {
+    if (!timeValid(now)) { records.clear(); epoch = null; return false; }
+    if (!permitted(context)) { records.clear(); epoch = null; lastTime = now; return false; }
+    if (epoch !== context.epoch || now < lastTime) { records.clear(); epoch = context.epoch; }
+    lastTime = now;
+    return true;
+  }
+  function clean(record, now) {
+    for (const [type, outcomes] of record.outcomes) {
+      outcomes.proxy = outcomes.proxy.filter(s => s.at <= now && now - s.at < SAMPLE_AGE_MS);
+      outcomes.direct = outcomes.direct.filter(s => s.at <= now && now - s.at < SAMPLE_AGE_MS);
+      if (!outcomes.proxy.length && !outcomes.direct.length) record.outcomes.delete(type);
+    }
+    for (const [key, group] of record.groups) {
+      group.proxy = group.proxy.filter(s => s.at <= now && now - s.at < SAMPLE_AGE_MS);
+      group.direct = group.direct.filter(s => s.at <= now && now - s.at < SAMPLE_AGE_MS);
+      if (!group.proxy.length && !group.direct.length) record.groups.delete(key);
+    }
+    if (record.route === 'direct' && now >= record.expiresAt) {
+      // A trial with no usable terminal event must not immediately repeat on
+      // the first later proxy observation. Established decisions instead age
+      // out for normal re-evaluation.
+      if (record.trial) { record.cooldownUntil = now + COOLDOWN_MS; record.trialCount = 0; }
+      record.route = 'proxy'; record.createdAt = 0; record.expiresAt = 0; record.trial = false;
+    }
+  }
+  function directIsBetter(record) {
+    const comparable = [...record.groups.entries()].filter(([,g]) => g.proxy.length >= MIN_SAMPLES && g.direct.length >= MIN_SAMPLES);
+    return comparable.length > 0 && comparable.every(([key,g]) => {
+      const outcomes = record.outcomes.get(key.split(':',1)[0]);
+      if (!outcomes || outcomes.proxy.length < MIN_SAMPLES || outcomes.direct.length < MIN_SAMPLES) return false;
+      const proxySuccess = outcomes.proxy.filter(s => s.success).length;
+      const directSuccess = outcomes.direct.filter(s => s.success).length;
+      const difference = directSuccess * outcomes.proxy.length - proxySuccess * outcomes.direct.length;
+      const p = median(g.proxy.map(s => s.ms)), d = median(g.direct.map(s => s.ms));
+      // Never prefer the less reliable route. A substantial reliability gain
+      // can outweigh moderate slowness, but not an extreme latency regression.
+      return difference >= 0 && ((d <= p * 0.8 && p - d >= 100) ||
+        (5 * difference >= outcomes.proxy.length * outcomes.direct.length && d <= p * 3));
+    });
+  }
+  function recordOutcome(record, sample, now) {
+    let outcomes = record.outcomes.get(sample.type);
+    if (!outcomes) { outcomes = {proxy:[],direct:[]}; record.outcomes.set(sample.type,outcomes); }
+    const list = outcomes[sample.route];
+    list.push({at:now,success:sample.result === 'success'});
+    if (list.length > MAX_SAMPLES) list.shift();
+  }
+  function route(host, context, now) {
+    if (!activate(context, now) || !hostValid(host)) return 'proxy';
+    const record = records.get(host);
+    if (!record) return 'proxy';
+    clean(record, now);
+    return record.route;
+  }
+  function observe(sample, context, now) {
+    if (!activate(context, now) || !sample || !hostValid(sample.host) || !TYPES.has(sample.type) ||
+        !['proxy', 'direct'].includes(sample.route) || sample.stable !== true ||
+        sample.redirected !== false || sample.fromCache !== false || !['success', 'failure'].includes(sample.result) ||
+        (sample.result === 'success' && (!Number.isFinite(sample.durationMs) || sample.durationMs <= 0 || sample.durationMs > 30000 || sizeBucket(sample.bytes) === null))) return false;
+    let record = records.get(sample.host);
+    if (!record) {
+      if (sample.route !== 'proxy') return false;
+      if (records.size >= LIMIT) {
+        // Reclaim the least recently observed proxy record, but never forget an
+        // active cooldown or a live direct decision to admit a new domain.
+        let victim = null;
+        for (const [host, candidate] of records) {
+          clean(candidate, now);
+          if (candidate.route === 'direct' || candidate.cooldownUntil > now) continue;
+          if (!victim || candidate.lastObservedAt < victim.at) victim = {host, at:candidate.lastObservedAt};
+        }
+        if (!victim) return false;
+        records.delete(victim.host);
+      }
+      record = { route:'proxy', trial:false, createdAt:0, expiresAt:0, lastTrialAt:null, cooldownUntil:0, trialCount:0, lastObservedAt:now, groups:new Map(), outcomes:new Map() };
+      records.set(sample.host, record);
+    }
+    clean(record, now);
+    if (sample.route !== record.route) return false;
+    if (sample.result === 'failure') {
+      record.lastObservedAt = now;
+      recordOutcome(record, sample, now);
+      if (sample.route === 'direct') {
+        record.route = 'proxy'; record.trial = false; record.createdAt = 0; record.expiresAt = 0;
+        record.cooldownUntil = now + COOLDOWN_MS;
+        record.trialCount = 0;
+        record.groups.clear();
+      }
+      return true;
+    }
+    // Rough size buckets prevent e.g. tiny icons being compared with multi-MB
+    // images, while storing neither URL nor raw response headers. Same bucket
+    // still does not prove two resources have equal server processing time.
+    const key = `${sample.type}:${sizeBucket(sample.bytes)}`;
+    let group = record.groups.get(key);
+    if (!group) {
+      if (record.groups.size >= MAX_GROUPS) return false;
+      group = {proxy:[], direct:[]}; record.groups.set(key, group);
+    }
+    record.lastObservedAt = now;
+    recordOutcome(record, sample, now);
+    group[sample.route].push({at:now, ms:sample.durationMs});
+    if (group[sample.route].length > MAX_SAMPLES) group[sample.route].shift();
+    if (sample.route === 'direct' && record.trial) {
+      // Each trial consumes at most one observation, then returns to proxy so
+      // neither route is stuck on a brief experiment indefinitely.
+      record.route = 'proxy'; record.trial = false; record.createdAt = 0; record.expiresAt = 0;
+      if (directIsBetter(record)) {
+        record.route = 'direct'; record.createdAt = now; record.expiresAt = now + DECISION_MS;
+        record.trialCount = 0;
+      } else if (record.trialCount >= MIN_SAMPLES) {
+        // Do not keep disturbing traffic when direct is slower or samples from
+        // comparable resource types have not materialised.
+        record.cooldownUntil = now + COOLDOWN_MS;
+        record.trialCount = 0;
+      }
+    } else if (sample.route === 'direct' && !directIsBetter(record)) {
+      // The trial winner may stop being faster as more samples arrive.
+      record.route = 'proxy'; record.createdAt = 0; record.expiresAt = 0;
+      record.cooldownUntil = now + COOLDOWN_MS;
+    }
+    return true;
+  }
+  function startTrial(host, context, now) {
+    if (!activate(context, now) || !hostValid(host)) return false;
+    const record = records.get(host);
+    if (!record) return false;
+    clean(record, now);
+    if (record.route !== 'proxy' || record.cooldownUntil > now ||
+        (record.lastTrialAt !== null && now - record.lastTrialAt < trialIntervalMs) ||
+        ![...record.groups.values()].some(g => g.proxy.length >= MIN_SAMPLES)) return false;
+    record.route = 'direct'; record.trial = true; record.createdAt = now; record.lastTrialAt = now; record.expiresAt = now + trialDurationMs;
+    record.trialCount++;
+    return true;
+  }
+  // A completed but unusable trial (cache, no size, etc.) is not
+  // evidence about either route. End it conservatively rather than leave the
+  // host on a trial until the PAC deadline. No request is retried.
+  function abandonTrial(host, context, now) {
+    if (!activate(context, now) || !hostValid(host)) return false;
+    const record = records.get(host);
+    if (!record) return false;
+    clean(record, now);
+    if (record.route !== 'direct' || !record.trial) return false;
+    record.route = 'proxy'; record.trial = false; record.createdAt = 0; record.expiresAt = 0;
+    record.cooldownUntil = now + COOLDOWN_MS; record.trialCount = 0;
+    return true;
+  }
+  function directSnapshot(context, now) {
+    if (!activate(context, now)) return [];
+    const entries = [];
+    for (const [host, record] of records) {
+      clean(record, now);
+      // Keep the creation time of the current trial/decision stable. Using the
+      // snapshot time here rewrites the global PAC on unrelated observations.
+      if (record.route === 'direct') entries.push({host, createdAt:record.createdAt, expiresAt:record.expiresAt});
+    }
+    return entries.sort((a,b) => a.host.localeCompare(b.host));
+  }
+  return { route, observe, startTrial, abandonTrial, directSnapshot, get size() { return records.size; } };
+}
+
+/** Smart-mode simulation deliberately ignores conventional whitelist/blacklist. */
+export function buildSmartBetaPac(settings, lab, context, now) {
+  return buildPacScript({ ...settings, mode:'proxy', whitelist:[], blacklist:[], failoverDirect:false,
+    smartRoutingEnabled:permitted(context), smartRoutingConsent:permitted(context),
+    smartDirectRoutes:lab.directSnapshot(context, now) });
+}
