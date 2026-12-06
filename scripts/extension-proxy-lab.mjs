@@ -721,6 +721,13 @@ try {
             clockResults.push(reply.result.value);
           }
           console.log(`隔离 Edge 有状态 PAC 合成时间对照：早于期限、超过期限、回拨到期限内的独立请求结果=${clockResults.join(',')}；不修改系统时钟，不能证明真实 PAC 状态持久性。`);
+          // Explicitly clear and reinstall the exact same source to test
+          // whether relying on the JavaScript global survives reinstatement.
+          const reinstallClock=await cdp.send('Runtime.evaluate',{expression:`(async()=>{await chrome.proxy.settings.clear({scope:'regular'});await chrome.proxy.settings.set({value:${JSON.stringify(statefulClockConfig)},scope:'regular'});return labCore.isOwnedProxyConfig(await chrome.proxy.settings.get({incognito:false}),${JSON.stringify(statefulClockConfig)});})()`,awaitPromise:true,returnByValue:true},sessionId);
+          if (reinstallClock.exceptionDetails || reinstallClock.result?.value!==true) throw new Error('状态 PAC 重新安装失败');
+          const resetClock=await cdp.send('Runtime.evaluate',{expression:"fetch('/lab-permission?pacclock=rollback-after-reinstall',{cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true},expirySession);
+          if (resetClock.exceptionDetails || !['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(resetClock.result?.value)) throw new Error('状态 PAC 重新安装后的请求未完成');
+          console.log(`隔离 Edge 状态 PAC 重新安装对照：清除并安装相同 PAC 后，合成回拨请求结果=${resetClock.result.value}；不代表所有状态重置时机。`);
           await cdp.send('Target.closeTarget',{targetId:expiryPage.targetId});
         }
         if (!hostUiRequiredApi) {
