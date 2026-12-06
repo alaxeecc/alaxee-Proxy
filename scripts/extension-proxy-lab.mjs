@@ -292,7 +292,8 @@ try {
       await visit();
       const limit = Date.now() + 5000;
       while (await count() < 1 && Date.now() < limit) await new Promise((done) => setTimeout(done, 100));
-      if (await count() !== 1) throw new Error("授予权限后未收到测试事件");
+      const firstCount = await count();
+      if (firstCount !== 1) throw new Error(`授予权限后测试事件数不符：${firstCount}`);
       const removed = await cdp.send("Runtime.evaluate", { expression:`chrome.permissions.remove(${JSON.stringify(permissions)})`, awaitPromise:true, returnByValue:true }, sessionId);
       if (removed.exceptionDetails || removed.result?.value !== true || await hasPermission()) throw new Error("可选观察权限未撤销");
       await visit();
@@ -304,7 +305,8 @@ try {
       await visit();
       const regrantLimit = Date.now() + 5000;
       while (await count() < 2 && Date.now() < regrantLimit) await new Promise((done) => setTimeout(done, 100));
-      if (await count() !== 2) throw new Error("重新授权后未收到测试事件");
+      const finalCount = await count();
+      if (finalCount !== 2) throw new Error(`重新授权后测试事件数不符：${finalCount}`);
       await cdp.send("Target.closeTarget", { targetId });
       console.log("隔离 Edge：可选 webRequest 权限默认未授予，授予后可观察，撤销后不再收到事件，重新授予后恢复；虚构域名 host 权限为实验必需权限，未测试授予提示。");
     }
