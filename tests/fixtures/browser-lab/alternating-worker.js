@@ -1,5 +1,5 @@
 /* Disposable Edge test worker ONLY. Never shipped, never handles real sites.
- * The driving test uses only two fixed .test hostnames. It deliberately
+ * The driving test uses only fixed synthetic .test hostnames. It deliberately
  * does not address permission UI, restart persistence, multi-writer races, real
  * route attribution, or privacy scope. No requests are initiated or replayed.
  */
