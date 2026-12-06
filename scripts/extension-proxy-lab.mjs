@@ -344,8 +344,8 @@ try {
   }
   if (debuggerContextLab) manifest.permissions = [...manifest.permissions, "debugger"];
   if (observe) {
-    if (optionalApi && !hostUiRequiredApi) manifest.optional_permissions = [...(manifest.optional_permissions ?? []), "webRequest"];
-    else manifest.permissions = [...manifest.permissions, "webRequest"];
+    if (optionalApi && !hostUiRequiredApi) { if (!(manifest.optional_permissions ?? []).includes("webRequest")) manifest.optional_permissions = [...(manifest.optional_permissions ?? []), "webRequest"]; }
+    else { manifest.permissions = [...manifest.permissions, "webRequest"]; manifest.optional_permissions = (manifest.optional_permissions ?? []).filter(p => p !== "webRequest"); }
     if (dnrControlLab) manifest.permissions.push('declarativeNetRequest');
     if (dnrHostControlLab) manifest.permissions.push('declarativeNetRequestWithHostAccess');
     if (optionalDnrLab) manifest.optional_permissions.push('declarativeNetRequest');

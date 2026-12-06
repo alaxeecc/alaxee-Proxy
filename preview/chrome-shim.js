@@ -120,7 +120,13 @@
       id: "preview",
       lastError: undefined,
       getURL: (path) => `/${path}`,
-      sendMessage: (_message, callback) => callback?.({ ok: true }),
+      sendMessage: (message, callback) => {
+        if (message?.type === "MANUAL_PROXY_WRITE") {
+          proxyModes.set({value:message.value}, () => callback?.({status:"applied"}));
+        } else if (message?.type === "SMART_BETA_STATUS" || message?.type === "SMART_BETA_STOP") callback?.({status:"off"});
+        else if (message?.type === "SMART_BETA_START") callback?.({status:"permission-required"});
+        else callback?.({ok:true});
+      },
       onMessage: { addListener() {} },
       onInstalled: { addListener() {} },
       onStartup: { addListener() {} }
@@ -186,6 +192,7 @@
     permissions: {
       contains: callbackify((request) => (request.permissions ?? []).every((p) => p === "tabs") && params.get("tabs") === "1"),
       request: callbackify(() => true),
+      remove: callbackify(() => true),
       onAdded: { addListener() {} },
       onRemoved: { addListener() {} }
     },

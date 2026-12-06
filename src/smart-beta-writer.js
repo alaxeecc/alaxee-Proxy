@@ -108,6 +108,16 @@ export function createSmartBetaWriter(io) {
       }
     });
   }
+  function verify() {
+    const token=generation;
+    return enqueue(async()=>{
+      if (!active || !journal || token!==generation) return {status:'inactive'};
+      const state=await io.readProxy();
+      if (!active || token!==generation) return {status:'inactive'};
+      if (!owned(state,journal.expected)) {active=false;return {status:'conflict'};}
+      return {status:'owned'};
+    });
+  }
   // All in-extension manual changes must eventually use this same queue.
   // Explicit user actions may replace a foreign setting, unlike automatic
   // recovery. Persistence of UI settings is a separate, non-atomic operation.
@@ -125,5 +135,5 @@ export function createSmartBetaWriter(io) {
       return {status:owned(result,next) ? 'applied' : 'unconfirmed'};
     });
   }
-  return {start,apply,stop,recover,manual,get active() {return active;}};
+  return {start,apply,stop,recover,manual,verify,get active() {return active;}};
 }

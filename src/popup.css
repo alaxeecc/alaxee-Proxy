@@ -939,3 +939,15 @@ html.full-page .mode-panel { padding: 22px; }
     animation: none;
   }
 }
+
+/* The safety disclosure uses the system font; brand assets remain unchanged. */
+.smart-beta-panel {
+  font-family: system-ui, sans-serif;
+  border: 1px solid var(--line, #ddd);
+  border-radius: 12px;
+  margin: 12px 0;
+  padding: 12px;
+}
+.smart-beta-panel .panel-body { padding-top: 12px; }
+.smart-beta-panel .backup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.smart-beta-panel p { line-height: 1.55; }

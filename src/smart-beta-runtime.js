@@ -88,14 +88,27 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       return {status:'failed'};
     }
   }
+  async function checkControl() {
+    if(status!=='active') return getStatus();
+    const token=generation;
+    try {
+      const result=await writer.verify();
+      if(token===generation && result.status!=='owned') {invalidate();status='recovery-required';}
+    } catch {if(token===generation) {invalidate();status='recovery-required';}}
+    return getStatus();
+  }
   function before(details) {if(status==='active' && !applying)observer?.before(details);}
   function headers(details) {if(status==='active' && !applying)observer?.headers(details);}
-  function redirect(details) {if(status==='active')observer?.redirect(details);}
+  function redirect(details) {
+    if(status!=='active' || !observer)return;
+    observer.redirect(details);
+    if(observer.halted) {invalidate();status='recovery-required';void writer.stop().catch(()=>{});}
+  }
   function finish(details,kind) {
     if(status!=='active' || applying || !observer) return Promise.resolve(false);
     return observer[kind](details).catch(()=>{invalidate();status='recovery-required';return false;});
   }
   function routeForHost(host) {return status==='active' && policy ? policy.route(host,context,now()) : null;}
-  return {init,start,stop,manual,getStatus,routeForHost,before,headers,redirect,
+  return {init,start,stop,manual,checkControl,getStatus,routeForHost,before,headers,redirect,
     complete:details=>finish(details,'complete'),error:details=>finish(details,'error')};
 }

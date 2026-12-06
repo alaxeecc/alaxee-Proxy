@@ -1,3 +1,4 @@
+import { mountSmartBetaPanel } from "./smart-beta-ui.js";
 /**
  * State and side effects for the popup and the full settings page.
  *
@@ -87,6 +88,7 @@ if (fullPageMode) {
 }
 
 const ui = createUi();
+mountSmartBetaPanel(document.getElementById("smartBetaMount"));
 
 let settings = { ...DEFAULT_SETTINGS, whitelist: [], blacklist: [] };
 let currentHostname = null;
@@ -325,6 +327,14 @@ async function readProxyState() {
  *     or be overwritten
  */
 async function commit(nextSettings, message) {
+  // Applying a normal rule edit must first leave the independent beta mode.
+  // Otherwise its temporary PAC looks foreign and the edit would only be saved.
+  const beta = await chromeCall(chrome.runtime, "sendMessage", {type:"SMART_BETA_STATUS"});
+  if (["active", "starting", "recovery-required"].includes(beta?.status)) {
+    const stopped = await chromeCall(chrome.runtime, "sendMessage", {type:"SMART_BETA_STOP"});
+    if (stopped?.status !== "off") throw new Error("试用未关闭，请检查代理设置。");
+    await readProxyState();
+  }
   const merged = { ...settings, ...nextSettings };
 
   if (requiresProxyEndpoint(merged) && !isConfigured(merged)) {
@@ -374,14 +384,9 @@ async function applyMode(mode, overrides = {}) {
   // added, each rule removed, each import, each sync adoption - so editing three
   // domains in a row meant three connection teardowns. Toggling the mode to the
   // one already active did the same.
-  const current = await chromeCall(chrome.proxy.settings, "get", { incognito: false })
-    .catch(() => null);
-  const unchanged = isOwnedProxyConfig(current, proxyConfig);
-  if (!unchanged) {
-    await chromeCall(chrome.proxy.settings, "set", {
-      value: proxyConfig,
-      scope: "regular"
-    });
+  const result = await chromeCall(chrome.runtime, "sendMessage", {type:"MANUAL_PROXY_WRITE",value:proxyConfig});
+  if (!result || !["applied","unchanged"].includes(result.status)) {
+    throw new Error("代理设置未能确认，请检查扩展控制权。");
   }
   await saveSettings(next);
   activeMode = mode;

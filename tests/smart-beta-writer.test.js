@@ -114,3 +114,10 @@ test('explicit manual change may replace foreign proxy but never guesses a corru
   assert.equal((await writer.manual(base)).status,'recovery-required');
   assert.deepEqual(f.proxy,pac('user-choice'));assert.deepEqual(f.journal,{version:9});
 });
+
+test('control verification detects foreign changes without writing',async()=>{
+  const f=setup(),writer=createSmartBetaWriter(f.io);await writer.start(base);
+  assert.equal((await writer.verify()).status,'owned');
+  f.proxy=pac('foreign');assert.equal((await writer.verify()).status,'conflict');
+  assert.equal(writer.active,false);assert.equal(f.writes.length,0);
+});

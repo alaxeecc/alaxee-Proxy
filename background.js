@@ -1,3 +1,4 @@
+import { setupSmartBeta } from "./src/smart-beta-integration.js";
 import {
   createTabRouteResolver,
   getPageHostname,
@@ -134,6 +135,8 @@ function refreshAllSafely() {
   });
 }
 
+const smartBeta = setupSmartBeta(chrome);
+
 // A single user action fans out into several events: proxy.settings.onChange,
 // plus two storage writes because the popup persists and then applies. Refreshing
 // on each one multiplied the work - each refresh reads state and re-derives the
@@ -158,6 +161,10 @@ function refreshNow() {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (sender.id === chrome.runtime.id && ['SMART_BETA_STATUS','SMART_BETA_START','SMART_BETA_STOP','MANUAL_PROXY_WRITE'].includes(message?.type)) {
+    smartBeta.handle(message).then(sendResponse, () => sendResponse({status:'failed'}));
+    return true;
+  }
   if (sender.id !== chrome.runtime.id || message?.type !== "SYNC_ALL_TABS") return;
 
   // An explicit sync supersedes any coalesced refresh that is still queued.
@@ -186,13 +193,13 @@ chrome.runtime.onInstalled.addListener(refreshNow);
 chrome.runtime.onStartup.addListener(refreshNow);
 
 // Proxy and storage changes arrive in bursts, so they are coalesced.
-chrome.proxy.settings.onChange.addListener(() => scheduleRefresh(60));
+chrome.proxy.settings.onChange.addListener(() => { smartBeta.proxyChanged(); scheduleRefresh(60); });
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName === "local" && changes.settings) scheduleRefresh(60);
+  if (areaName === "local" && changes.settings) { smartBeta.settingsChanged(); scheduleRefresh(60); }
 });
 
-chrome.permissions.onAdded.addListener(refreshNow);
-chrome.permissions.onRemoved.addListener(refreshNow);
+chrome.permissions.onAdded.addListener(() => { smartBeta.permissionsAdded(); refreshNow(); });
+chrome.permissions.onRemoved.addListener(() => { smartBeta.permissionsRemoved(); refreshNow(); });
 
 chrome.tabs.onActivated.addListener(({ tabId }) => {
   void hasTabsPermission()

@@ -87,3 +87,9 @@ test('automatic plan detects a foreign proxy configuration and stops without ove
   await sample(f,3);
   assert.deepEqual(f.config,foreign);assert.equal(f.runtime.getStatus().status,'recovery-required');
 });
+
+test('control change is detected without waiting for another sample',async()=>{
+  const f=setup();await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  const foreign={mode:'pac_script',pacScript:{data:'external',mandatory:true}};f.config=foreign;
+  assert.equal((await f.runtime.checkControl()).status,'recovery-required');assert.deepEqual(f.config,foreign);
+});

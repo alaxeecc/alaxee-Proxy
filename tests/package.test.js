@@ -279,13 +279,13 @@ test("the store-facing name and description are in Chinese", () => {
 test("unvalidated smart-routing collectors and recovery code are not shipped in the extension", async () => {
   const { files, manifest: packagedManifest } = await resolveRuntimeFiles(root);
   const experiments = ["smart-observation-buffer.js", "smart-routing-recovery.js", "smart-write-coordinator.js",
-    "smart-recovery-journal.js", "smart-routing-policy.js", "smart-proxy-identity.js", "smart-controller.js",
-    "smart-beta-policy.js", "smart-beta-observer.js", "smart-beta-writer.js", "smart-beta-runtime.js"];
+    "smart-recovery-journal.js", "smart-routing-policy.js", "smart-proxy-identity.js", "smart-controller.js"];
   for (const file of experiments) assert.ok(!files.includes(`src/${file}`), `${file} must stay in the lab`);
   assert.ok(!packagedManifest.permissions.includes("webRequest"));
   assert.ok(!packagedManifest.permissions.includes("debugger"));
   assert.ok(!(packagedManifest.optional_permissions ?? []).includes("debugger"));
   assert.deepEqual(packagedManifest.host_permissions ?? [], []);
-  assert.ok(!(packagedManifest.optional_permissions ?? []).includes("webRequest"));
-  assert.deepEqual(packagedManifest.optional_host_permissions ?? [], []);
+  assert.ok((packagedManifest.optional_permissions ?? []).includes("webRequest"));
+  assert.deepEqual(packagedManifest.optional_host_permissions ?? [], ["<all_urls>"]);
+  for (const file of ["smart-beta-policy.js", "smart-beta-observer.js", "smart-beta-writer.js", "smart-beta-runtime.js", "smart-beta-integration.js"]) assert.ok(files.includes(`src/${file}`));
 });
