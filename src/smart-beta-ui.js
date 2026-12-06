@@ -93,7 +93,12 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
         const label=route=>route==='direct'?'直连':route==='proxy'?'代理':'未知';
         const rows=result.results.map((r,i)=>{
           const normal=result.baselinePlanned?.[i], smart=result.planned?.[i];
-          const interpretation=normal==='unknown'||!normal||!smart ? '计划路线未知，不能判断路线切换收益。' : normal===smart ? '开始时计划路线相同，不能据此评估路线切换收益。' : '开始时计划路线不同，实际路线未经验证。';
+          const complete=r.baseline.successes===r.baseline.attempts && r.smart.successes===r.smart.attempts && Number.isSafeInteger(r.baseline.medianMs) && Number.isSafeInteger(r.smart.medianMs);
+          const difference=complete?r.smart.medianMs-r.baseline.medianMs:null;
+          const interpretation=normal==='unknown'||!normal||!smart ? '计划路线未知，不能判断路线切换收益。'
+            : normal===smart ? '开始时计划路线相同，不能据此评估路线切换收益。'
+            : difference===null ? '开始时计划路线不同，但有失败，不能只比较耗时；实际路线未经验证。'
+            : `本次中位数差（智能减普通）${difference>0?'+':''}${difference} ms；实际路线未经验证。`;
           return make('p',`地址 ${r.target}（开始时计划：普通${label(normal)}、智能${label(smart)}）：普通 ${r.baseline.successes}/${r.baseline.attempts} 成功，中位数 ${r.baseline.medianMs??'—'} ms，P90 ${r.baseline.p90Ms??'—'} ms${failureText(r.baseline)}；智能 ${r.smart.successes}/${r.smart.attempts} 成功，中位数 ${r.smart.medianMs??'—'} ms，P90 ${r.smart.p90Ms??'—'} ms${failureText(r.smart)}。${interpretation}`);
         });
         compareResult.replaceChildren(description,...rows,make('p','样本仅各 4 次，P90 即最大值；结果可能受时间、连接复用、DNS 和系统 VPN 等干扰。策略是代理时两组可能没有路线差异；仅用于对照这些资源，不能证明总体体验或出口。'));

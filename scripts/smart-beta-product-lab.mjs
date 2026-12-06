@@ -157,7 +157,7 @@ try {
     const routes=learnRoutes.slice(prior),p=routes.filter(x=>x==='proxy').length,d=routes.filter(x=>x==='direct').length;
     if(p!==4||d!==4)throw new Error('学习后对照实际路线不符 '+JSON.stringify({p,d}));
     const match=/普通 4\/4 成功，中位数 (\d+) ms.*智能 4\/4 成功，中位数 (\d+) ms/.exec(learnedReport);
-    if(!match || Number(match[1])-Number(match[2])<100)throw new Error('学习后合成延迟未显示预期差异 '+learnedReport);
+    if(!match || Number(match[1])-Number(match[2])<100 || !learnedReport.includes(`本次中位数差（智能减普通）${Number(match[2])-Number(match[1])} ms`))throw new Error('学习后合成延迟未显示预期差异 '+learnedReport);
   } catch(error){const state=await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'})").catch(()=>null);throw new Error(`${error.message}; phase=${phase}; routes=${JSON.stringify(learnRoutes)}; state=${JSON.stringify(state)}`);}
   finally {await cdp.send('Target.closeTarget',{targetId:learned.target}).catch(()=>{});}
   // Cancel a live comparison while a controlled response is still delayed.
