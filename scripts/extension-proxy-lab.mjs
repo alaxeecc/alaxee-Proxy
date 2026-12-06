@@ -261,7 +261,7 @@ try {
         // Chromium builds don't enable webRequest event interception after a
         // runtime permission grant until extension reload.
         await cdp.send("Runtime.evaluate", {expression:"chrome.runtime.reload()",returnByValue:true}, sessionId)
-          .catch((error) => { if (!/Target closed|Execution context was destroyed|Session with given id not found|Cannot find context/.test(error.message)) throw error; });
+          .catch((error) => { if (!/Target closed|Execution context was destroyed|Session with given id not found|Cannot find context|Runtime.evaluate 超时/.test(error.message)) throw error; });
         const deadline = Date.now() + 20000;
         let ready = false;
         do {
