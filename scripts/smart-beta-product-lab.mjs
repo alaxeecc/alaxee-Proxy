@@ -39,19 +39,20 @@ try {
   await writeFile(join(extension,'manifest.json'),JSON.stringify(manifest));
   await writeFile(join(extension,'fixture.html'),'<!doctype html><title>isolated fixture</title>');
   const origin=await server('DIRECT_FIXTURE');servers.push(origin);const proxy=await server('PROXY_FIXTURE');servers.push(proxy);
-  const proxySourcePorts=new Set();const comparisonRoutes=[],learnRoutes=[];
+  const proxySourcePorts=new Set();const comparisonRoutes=[],learnRoutes=[];let slowRequests=0;
   const tls=https.createServer({cert:await readFile(join(root,'tests/fixtures/smart-routing/lab-cert.pem')),key:await readFile(join(root,'tests/fixtures/smart-routing/lab-key.pem'))},(req,res)=>{
     const route=proxySourcePorts.has(req.socket.remotePort)?'proxy':'direct';
     if(['probe.example','probe2.example'].includes(req.headers.host))comparisonRoutes.push(route);
     if(req.headers.host==='learn.example')learnRoutes.push(route);
+    if(req.headers.host==='slow.example')slowRequests++;
     const body='COMPARISON_FIXTURE';
-    setTimeout(()=>{if(!res.destroyed){res.writeHead(200,{'Content-Type':'text/plain','Content-Length':String(body.length),'Cache-Control':'no-store'});res.end(body);}},req.headers.host==='learn.example' && route==='proxy'?230:10);
+    setTimeout(()=>{if(!res.destroyed){res.writeHead(200,{'Content-Type':'text/plain','Content-Length':String(body.length),'Cache-Control':'no-store'});res.end(body);}},req.headers.host==='slow.example'?5000:req.headers.host==='learn.example' && route==='proxy'?230:10);
   });await new Promise((resolve,reject)=>{tls.once('error',reject);tls.listen(0,'127.0.0.1',resolve);});servers.push(tls);
   proxy.on('connect',(_req,client,head)=>{const upstream=net.connect(tls.address().port,'127.0.0.1',()=>{proxySourcePorts.add(upstream.localPort);client.write('HTTP/1.1 200 Connection Established\r\n\r\n');if(head.length)upstream.write(head);upstream.pipe(client);client.pipe(upstream);});upstream.on('error',()=>client.destroy());client.on('error',()=>upstream.destroy());});
   const settings={mode:'proxy',scheme:'http',host:'127.0.0.1',port:String(proxy.address().port),localBypass:true,whitelist:[{host:'probe.example',includeSubdomains:false},{host:'probe2.example',includeSubdomains:false}],blacklist:[]};
   const config=buildChromeProxyConfig(settings);
   const args=['--disable-gpu','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--disable-sync',
-    `--host-resolver-rules=MAP route.alaxee.test 127.0.0.1, MAP failure.alaxee.test 127.0.0.1, MAP probe.example 127.0.0.1:${tls.address().port}, MAP probe2.example 127.0.0.1:${tls.address().port}, MAP learn.example 127.0.0.1:${tls.address().port}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`, '--ignore-certificate-errors',`--user-data-dir=${profile}`,
+    `--host-resolver-rules=MAP route.alaxee.test 127.0.0.1, MAP failure.alaxee.test 127.0.0.1, MAP probe.example 127.0.0.1:${tls.address().port}, MAP probe2.example 127.0.0.1:${tls.address().port}, MAP learn.example 127.0.0.1:${tls.address().port}, MAP slow.example 127.0.0.1:${tls.address().port}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`, '--ignore-certificate-errors',`--user-data-dir=${profile}`,
     `--disable-extensions-except=${extension}`,`--load-extension=${extension}`,'--remote-debugging-port=0','--remote-allow-origins=*','about:blank'];
   if(process.env.SMART_LAB_NO_SANDBOX==='1')args.push('--no-sandbox');
   const env={PATH:process.env.PATH??'/usr/bin:/bin',HOME:dir,LANG:'C',DISPLAY:process.env.DISPLAY,
@@ -159,7 +160,15 @@ try {
     if(!match || Number(match[1])-Number(match[2])<100)throw new Error('学习后合成延迟未显示预期差异 '+learnedReport);
   } catch(error){const state=await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'})").catch(()=>null);throw new Error(`${error.message}; phase=${phase}; routes=${JSON.stringify(learnRoutes)}; state=${JSON.stringify(state)}`);}
   finally {await cdp.send('Target.closeTarget',{targetId:learned.target}).catch(()=>{});}
+  // Cancel a live comparison while a controlled response is still delayed.
+  const smartPac=await evaluate(fixture.session,"chrome.proxy.settings.get({incognito:false}).then(s=>s.value.pacScript.data)");
+  await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-compare');p.querySelector('textarea').value='https://slow.example/';p.querySelector('button').click();return true})()",true);
+  await until(()=>slowRequests>=1,'慢响应请求启动');
+  await evaluate(panel.session,"(()=>{document.querySelectorAll('.smart-beta-compare button')[1].click();return true})()",true);
+  await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-compare-result')?.textContent.includes('测试已取消')"),'取消完成');
+  const restored=await evaluate(fixture.session,`(async()=>{const p=await chrome.proxy.settings.get({incognito:false});const s=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});return p.value?.pacScript?.data===${JSON.stringify(smartPac)} && s.status==='active' && s.comparing===false;})()`);
+  if(restored!==true)throw new Error('取消对照后智能配置未恢复');
   await stopPanel(panel,fixture);
-  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名进度；另一虚构域名直连收到 HTTP 503 后回代理；两个虚构 HTTPS 地址各 8 次对照，服务端确认直连 8 次、代理 8 次；第三个域名经真实间隔学习（期间测试页显式保持后台运行）后，面板交错对照并由服务端确认各 4 次代理与直连，耗时报告=${learnedReport}；停止后普通代理已恢复。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
+  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名进度；另一虚构域名直连收到 HTTP 503 后回代理；两个虚构 HTTPS 地址各 8 次对照，服务端确认直连 8 次、代理 8 次；第三个域名经真实间隔学习（期间测试页显式保持后台运行）后，面板交错对照并由服务端确认各 4 次代理与直连，耗时报告=${learnedReport}；慢请求中途取消后智能配置已恢复；停止后普通代理已恢复。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
 } catch(error){console.error(`隔离 Edge 产品试用版可选权限对照未完成：${error.message}`);process.exitCode=1;}
 finally {cdp?.close();if(child?.pid && child.exitCode===null && child.signalCode===null){const exited=new Promise(resolve=>child.once('exit',resolve));child.kill('SIGTERM');await timeout(exited,3000,'停止超时').catch(()=>child.kill('SIGKILL'));}for(const s of servers){s.closeAllConnections();await new Promise(resolve=>s.close(resolve));}if(dir)await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200}).catch(()=>{});}

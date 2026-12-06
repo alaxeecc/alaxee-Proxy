@@ -128,3 +128,13 @@ test('foreign proxy during comparison invalidates results and is not overwritten
   const result=await f.runtime.compare({targets:['https://site.example/'],consent:true});
   assert.equal(result.status,'recovery-required');assert.deepEqual(f.config,foreign);assert.equal(f.runtime.getStatus().status,'recovery-required');
 });
+
+test('cancel during comparison restores the smart PAC and produces no partial report',async()=>{
+  let begin;const entered=new Promise(resolve=>{begin=resolve;});
+  const f=setup((_url,signal)=>new Promise(resolve=>{begin();signal.addEventListener('abort',()=>resolve({ok:false}),{once:true});}));
+  await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});const smart=structuredClone(f.config);
+  const comparing=f.runtime.compare({targets:['https://site.example/'],consent:true});await entered;
+  assert.equal(f.runtime.cancelComparison().status,'cancelling');
+  const result=await comparing;assert.deepEqual(result,{status:'cancelled'});assert.deepEqual(f.config,smart);
+  assert.equal(f.runtime.getStatus().comparing,false);assert.equal(f.runtime.getStatus().status,'active');
+});
