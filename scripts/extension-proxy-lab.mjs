@@ -79,6 +79,7 @@ if (httpsPort && (!observe || !/^\d{1,5}$/.test(httpsPort) || Number(httpsPort) 
 let dir, child, cdp;
 const servers = [];
 let proxiedAssetCount = 0, directAssetCount = 0, postBodies = 0, directFallbackHits = 0;
+let recoveryDirectFailures = 0, recoveryProxyFailures = 0, recoveryNextDirect = 0, recoveryNextProxy = 0;
 const aliasHosts = {};
 const pixel = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
 async function startFixture(label) {
@@ -96,11 +97,17 @@ async function startFixture(label) {
       if (label === "PROXY_FIXTURE") proxiedAssetCount++; else directAssetCount++;
       res.writeHead(200, { "Content-Type": "image/gif", "Cache-Control": "no-store" });
       res.end(pixel);
+    } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-recovery-fail") {
+      if (label === "DIRECT_FIXTURE") recoveryDirectFailures++; else recoveryProxyFailures++;
+      req.socket.destroy();
     } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-post-drop" && label === "DIRECT_FIXTURE" && req.method === "POST") {
       let body = "";
       req.on("data", (chunk) => { body += chunk.toString(); if (body.length > 4) req.destroy(); });
       req.on("end", () => { if (body === "TEST") postBodies++; req.socket.destroy(); });
-    } else if (hostname === "route.alaxee.test" && ["/lab-direct", "/lab-proxy", "/lab-alias", "/lab-post-page", "/lab-fallback"].includes(url.pathname)) {
+    } else if (hostname === "route.alaxee.test" && ["/lab-direct", "/lab-proxy", "/lab-alias", "/lab-post-page", "/lab-fallback", "/lab-recovery-next"].includes(url.pathname)) {
+      if (url.pathname === "/lab-recovery-next") {
+        if (label === "DIRECT_FIXTURE") recoveryNextDirect++; else recoveryNextProxy++;
+      }
       if (url.pathname === "/lab-fallback" && label === "DIRECT_FIXTURE") directFallbackHits++;
       if (url.pathname === "/lab-alias") aliasHosts[label] = req.headers.host ?? "";
       res.writeHead(200, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
@@ -367,6 +374,52 @@ try {
       const ordinarySecure = await secureVisit(false);
       if (ordinarySecure.kind !== "complete" || ordinarySecure.status !== 200 || secureHits !== 1) throw new Error(`HTTPS 普通请求未回退直连：终态=${ordinarySecure.kind}，状态=${ordinarySecure.status}，直连次数=${secureHits}`);
       console.log("隔离 Edge HTTPS：端点拒绝连接时，强制代理不回退直连，普通请求按用户选项回退；仅信任本机测试密钥。");
+    }
+    if (!externalPort) {
+      // Isolated test orchestration only: after a synthetic direct failure, set
+      // a precomputed proxy PAC for a separate, future request. This does not
+      // implement or authorize automatic production recovery.
+      const listener = await cdp.send("Runtime.evaluate", { expression: `(() => {
+        globalThis.recoveryEvents = [];
+        chrome.webRequest.onErrorOccurred.addListener(d => {
+          if (d.url.endsWith('/lab-recovery-fail')) recoveryEvents.push({requestId:d.requestId,tabId:d.tabId});
+        }, {urls:['http://route.alaxee.test/*']});
+        return true;
+      })()`, returnByValue: true }, sessionId);
+      if (listener.exceptionDetails || listener.result?.value !== true) throw new Error("后续请求恢复观察器未就绪");
+      async function setRecoveryConfig(config) {
+        const set = await cdp.send("Runtime.evaluate", { expression: `(async () => { await chrome.proxy.settings.set({value:${JSON.stringify(config)},scope:'regular'}); return true; })()`, awaitPromise: true, returnByValue: true }, sessionId);
+        if (set.exceptionDetails || set.result?.value !== true) throw new Error("后续请求恢复 PAC 设置失败");
+      }
+      await setRecoveryConfig(directConfig);
+      const { targetId: recoveryTarget } = await cdp.send("Target.createTarget", { url: `http://route.alaxee.test:${originPort}/lab-post-page` });
+      const { sessionId: recoverySession } = await cdp.send("Target.attachToTarget", { targetId: recoveryTarget, flatten: true });
+      let ready = false;
+      const readyDeadline = Date.now() + 20000;
+      do {
+        try {
+          const page = await cdp.send("Runtime.evaluate", { expression: "document.readyState === 'complete' && document.body?.innerText === 'DIRECT_FIXTURE'", returnByValue: true }, recoverySession);
+          ready = page.result?.value === true;
+        } catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+        if (!ready) await new Promise((done) => setTimeout(done, 150));
+      } while (!ready && Date.now() < readyDeadline);
+      if (!ready) throw new Error("恢复测试页面未就绪");
+      const failure = await cdp.send("Runtime.evaluate", { expression: `(async () => { try { await fetch('/lab-recovery-fail', {cache:'no-store'}); return 'resolved'; } catch { return 'rejected'; } })()`, awaitPromise: true, returnByValue: true }, recoverySession);
+      let events;
+      const end = Date.now() + 5000;
+      do {
+        const result = await cdp.send("Runtime.evaluate", { expression: "globalThis.recoveryEvents", returnByValue: true }, sessionId);
+        events = result.result?.value;
+        if (events?.length) break;
+        await new Promise((done) => setTimeout(done, 100));
+      } while (Date.now() < end);
+      if (failure.exceptionDetails || failure.result?.value !== "rejected" || recoveryDirectFailures < 1 || recoveryProxyFailures !== 0 || events?.length !== 1 || events[0].tabId < 0) throw new Error("合成直连失败未被观察");
+      const failureCount = recoveryDirectFailures;
+      await setRecoveryConfig(proxyConfig);
+      const next = await cdp.send("Runtime.evaluate", { expression: `(async () => (await fetch('/lab-recovery-next', {cache:'no-store'})).text())()`, awaitPromise: true, returnByValue: true }, recoverySession);
+      await cdp.send("Target.closeTarget", { targetId: recoveryTarget });
+      if (next.exceptionDetails || next.result?.value !== "PROXY_FIXTURE" || recoveryNextProxy !== 1 || recoveryNextDirect !== 0 || recoveryDirectFailures !== failureCount || recoveryProxyFailures !== 0) throw new Error("后续请求没有按预期交给代理或出现意外重放");
+      console.log(`隔离 Edge：一次合成直连失败后，实验手动切换 PAC，独立后续请求交给本机代理；未发起失败请求重放（浏览器失败前传输次数=${failureCount}）。`);
     }
     if (httpsPort) {
       const tlsSetup = await cdp.send("Runtime.evaluate", { expression: `(() => {
