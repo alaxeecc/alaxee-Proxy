@@ -1478,6 +1478,33 @@ try {
         if (!Array.isArray(sampleEvents) || sampleEvents.length!==3 || sampleEvents.some(event=>event.incognito!==true) ||
             privateLearning.samples.some(body=>body!=='PROXY_FIXTURE') || learningState.handled!==0 || learningState.route!=='proxy') throw new Error(`隐私窗口样本未被保守丢弃：${JSON.stringify({sampleEvents,learningState})}`);
         console.log(`隔离 Edge 隐私窗口样本对照：三条本机请求响应=${JSON.stringify(privateLearning.samples)}，观察事件=${JSON.stringify(sampleEvents)}，实验后台计入=${learningState.handled}，普通配置路线=${learningState.route}。仅临时扩展，不代表产品实现。`);
+        // A persistent, proxy-only incognito override may isolate the InPrivate
+        // route from regular-profile direct trials. This is only a disposable
+        // API experiment; it does not resolve ownership races or implement UI.
+        const privateProxyConfig=buildChromeProxyConfig({...routeSettings,whitelist:[],blacklist:[],failoverDirect:false});
+        try {
+          const setPrivate=await cdp.send('Runtime.evaluate',{expression:`(async()=>{
+            await chrome.proxy.settings.set({value:${JSON.stringify(privateProxyConfig)},scope:'incognito_persistent'});
+            const state=await chrome.proxy.settings.get({incognito:true});
+            return {owned:labCore.isOwnedProxyConfig(state,${JSON.stringify(privateProxyConfig)}),specific:state.incognitoSpecific};
+          })()`,awaitPromise:true,returnByValue:true},sessionId);
+          if (setPrivate.exceptionDetails || setPrivate.result?.value?.owned!==true || setPrivate.result?.value?.specific!==true) throw new Error('隐私窗口独立代理配置未确认');
+          await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
+          for (let i=1;i<=3;i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
+          if ((await autoMessage({type:'LAB_ALTERNATING_STATE'})).route!=='direct') throw new Error('隐私窗口独立代理对照未进入普通直连试验');
+          const regularDirect=await cdp.send('Runtime.evaluate',{expression:"fetch('/lab-permission?case=private-override',{cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true},autoSession);
+          if (regularDirect.exceptionDetails || regularDirect.result?.value!=='DIRECT_FIXTURE') throw new Error('隐私窗口独立代理对照的普通请求未直连');
+          const protectedFirst=await ordinaryIncognitoVisit('override-first');
+          const protectedReopened=await ordinaryIncognitoVisit('override-reopened');
+          if (protectedFirst.body!=='PROXY_FIXTURE' || protectedReopened.body!=='PROXY_FIXTURE') throw new Error('普通直连试验影响隐私窗口独立代理');
+          console.log('隔离 Edge InPrivate 独立配置对照：普通请求走直连时，临时 incognito_persistent 代理配置使两个先后打开的隐私窗口请求走代理；仅本机合成请求。');
+        } finally {
+          const clearPrivate=await cdp.send('Runtime.evaluate',{expression:"chrome.proxy.settings.clear({scope:'incognito_persistent'})",awaitPromise:true,returnByValue:true},sessionId);
+          if (clearPrivate.exceptionDetails) throw new Error('隐私窗口独立配置未清除');
+        }
+        const inheritedAgain=await ordinaryIncognitoVisit('override-cleared');
+        if (inheritedAgain.body!=='DIRECT_FIXTURE') throw new Error('清除隐私窗口独立配置后未恢复普通直连试验');
+        console.log('隔离 Edge InPrivate 配置清除对照：清除临时独立配置后，新隐私窗口请求重新沿用普通直连试验；测试期间未触碰用户配置。');
       }
       // Invert the artificial delay and start with fresh simulated memory. A
       // genuine comparison must not simply promote every successful direct path.
