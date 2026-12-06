@@ -2690,7 +2690,7 @@ try {
         if (!ready || (allowPrivate!==undefined && allowed!==allowPrivate)) throw new Error('重启后隐私窗口授权状态未确认');
         return allowed;
       }
-      async function lifecycleVisit(label, isPrivate) {
+      async function lifecycleVisit(label, isPrivate, keepOpen=false) {
         const url=`http://route.alaxee.test:${originPort}/lab-permission?lifecycle=${label}`;
         let target;
         if (isPrivate) {
@@ -2718,8 +2718,8 @@ try {
             if (!['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(body)) await new Promise(done=>setTimeout(done,100));
           } while(!['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(body) && Date.now()<until);
           if (!['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(body)) throw new Error('生命周期测试页面未完成');
-          return body;
-        } finally {await cdp.send('Target.closeTarget',{targetId:target.targetId}).catch(()=>{});}
+          return keepOpen ? {body,targetId:target.targetId,sessionId:pageSession} : body;
+        } finally {if (!keepOpen) await cdp.send('Target.closeTarget',{targetId:target.targetId}).catch(()=>{});}
       }
       // Track the current extension page to independently verify private context.
       let pageTargetForLifecycle;
@@ -2764,7 +2764,20 @@ try {
           } while(!verified && Date.now()<deadline);
           if (!verified) throw new Error(`管理 API 更新后隐私授权未确认：${JSON.stringify(lastState)}`);
         }
+        // Keep a separate private page open throughout the transition. Its
+        // independent no-cache fetches distinguish existing-tab behavior from
+        // the newly created private windows tested below.
+        const retained=await lifecycleVisit('management-retained',true,true);
+        if (retained.body!=='PROXY_FIXTURE') throw new Error('现有隐私页面初始代理不符');
+        async function retainedFetch(label) {
+          const result=await cdp.send('Runtime.evaluate',{expression:`fetch('/lab-permission?retained=${label}',{cache:'no-store'}).then(r=>r.text())`,awaitPromise:true,returnByValue:true},retained.sessionId);
+          if (result.exceptionDetails || !['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(result.result?.value)) throw new Error(`现有隐私页面请求未完成：${label}`);
+          return result.result.value;
+        }
+        const retainedBefore=await retainedFetch('before');
+        if (retainedBefore!=='PROXY_FIXTURE') throw new Error('现有隐私页面初始请求不符');
         await changeAccess(false);
+        const retainedRevoked=await retainedFetch('revoked');
         const deniedState=await cdp.send('Runtime.evaluate',{expression:"(async()=>{const r=await chrome.proxy.settings.get({incognito:false});let p; try {p=await chrome.proxy.settings.get({incognito:true});} catch(error) {return {regularMode:r.value?.mode,regularLevel:r.levelOfControl,privateError:String(error)};}return {regularMode:r.value?.mode,regularLevel:r.levelOfControl,privateMode:p.value?.mode,privateLevel:p.levelOfControl,specific:p.incognitoSpecific};})()",awaitPromise:true,returnByValue:true},sessionId);
         const deniedNormal=await lifecycleVisit('management-revoked-normal',false);
         const deniedPrivate=await lifecycleVisit('management-revoked-private',true);
@@ -2781,6 +2794,9 @@ try {
         })()`,awaitPromise:true,returnByValue:true},sessionId);
         if (regrantState.exceptionDetails || typeof regrantState.result?.value?.owned!=='boolean' ||
             typeof regrantState.result?.value?.specific!=='boolean') throw new Error('管理 API 重新授权后的配置不可读');
+        const retainedRegranted=await retainedFetch('regranted');
+        console.log(`隔离 Edge 持续打开的隐私页面：独立请求在撤权前=${retainedBefore}、撤权后=${retainedRevoked}、重新授权后=${retainedRegranted}；未手动重新写入代理配置。仅本机合成请求。`);
+        await cdp.send('Target.closeTarget',{targetId:retained.targetId});
         const regrantNormal=await lifecycleVisit('management-regrant-normal',false);
         const regrantPrivate=await lifecycleVisit('management-regrant-private',true);
         console.log(`隔离 Edge 管理 API 重新授权对照：未写入任何新代理配置，状态=${JSON.stringify(regrantState.result.value)}，普通=${regrantNormal}、隐私=${regrantPrivate}。仅启动参数加载的临时扩展和本机合成请求，非商店安装或用户点击。`);
