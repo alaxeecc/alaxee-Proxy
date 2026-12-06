@@ -213,10 +213,9 @@ export function migrateStoredSettings(raw) {
     blacklist: normalizeDomainEntries(input.blacklist)
   };
   settings.failoverEndpoints = normalizeFailoverEndpoints(settings);
-  // The automatic-routing PAC interface is for isolated experiments only.
-  // Never carry experimental activation/evidence fields into runtime settings
-  // from storage (including stale or externally edited records). This does not
-  // rewrite storage by itself, and other unknown settings remain untouched.
+  // Beta PAC snapshots are generated in memory by the explicitly enabled runtime.
+  // Never activate them from ordinary stored settings (including stale or
+  // externally edited records). Other unknown settings remain untouched.
   delete settings.smartRoutingEnabled;
   delete settings.smartRoutingConsent;
   delete settings.smartDirectRoutes;

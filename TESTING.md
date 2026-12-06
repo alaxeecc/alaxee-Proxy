@@ -40,7 +40,7 @@ Not covered, and therefore still requires manual checks below: the real Chromium
 
 - [ ] Load the unpacked project from `edge://extensions` with Developer mode enabled.
 - [ ] Confirm Edge accepts the Manifest V3 extension without manifest or service-worker errors.
-- [ ] Confirm the permission prompt is limited to proxy control, local storage, and access to the active tab when invoked.
+- [ ] Confirm required permissions are proxy control, local storage, and access to the active tab. Optional tabs and smart-beta webRequest/all-URLs permissions must not be granted or requested until their respective user actions.
 - [ ] Open the popup and verify the displayed mode matches Edge's actual proxy mode.
 - [ ] Confirm the popup has one vertical scrollbar only (the main panel scroll container).
 - [ ] Open Settings, click “返回浏览器”, confirm the Settings tab closes, then reopen the quick panel from the Edge toolbar icon.
@@ -104,3 +104,11 @@ Not covered, and therefore still requires manual checks below: the real Chromium
 ## Package entry-point regression test
 
 `npm run check` syntax-checks every shipped script and then runs `scripts/runtime-files.mjs`, which walks forward from `manifest.json` and fails on any reference it cannot resolve. `npm test` additionally builds the ZIP and compares its contents against that derived closure, so a package that is quietly missing a module cannot pass CI.
+
+## Smart routing beta (explicit opt-in)
+
+- [ ] Confirm the beta defaults off, explains that regular rules are ignored and that direct trials may affect InPrivate and other same-domain requests, including POST.
+- [ ] Declining optional webRequest or all-URLs permission must leave the beta off. After granting, check the local sample counter; a zero count is not proof of safety. In tested Edge, first optional grant can produce no events until Edge is fully restarted and the beta enabled again.
+- [ ] Only in an isolated profile with disposable, controlled local fixtures, confirm default proxy, bounded direct trials, stop/recovery, and manual changes while beta is enabled. Check browser proxy control independently; do not infer the actual path solely from toolbar icons, PAC, sample count or page load.
+- [ ] Test permission removal and background suspension without sensitive traffic; recovery is best-effort and read/write is not atomic. Never use payment, authentication or other non-idempotent real traffic for a trial.
+- [ ] The beta ignores normal whitelist/blacklist and can affect InPrivate even if the extension cannot observe it. Browser DIRECT does not prove bypass of VPN/TUN. Do not treat it as a privacy or leak-prevention feature.
