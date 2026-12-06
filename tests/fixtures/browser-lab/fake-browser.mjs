@@ -52,7 +52,9 @@ const server = net.createServer((socket) => {
       if (opcode !== 1) continue;
       const request = JSON.parse(payload.toString());
       let result = {};
-      if (request.method === "Target.getTargets") {
+      if (request.method === "Browser.getVersion") {
+        result = {product:"FakeCDP/1.0"};
+      } else if (request.method === "Target.getTargets") {
         result = { targetInfos: [
           { type: "service_worker", targetId: "builtin", url: "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/background.js" },
           { type: "service_worker", targetId: "fake-worker", url: `chrome-extension://${extensionId}/background.js` }
