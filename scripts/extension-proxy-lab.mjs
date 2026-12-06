@@ -442,9 +442,42 @@ try {
       await grant();
       if (hostUiLab) {
         if (await hasHostPermission()) throw new Error("首次授权对照中的可选 host 不应预先获准");
+        const fixtureConfig = buildChromeProxyConfig({mode:'proxy',scheme:'http',host:'127.0.0.1',port:String(proxyPort),
+          whitelist:[{host:'route.alaxee.test',includeSubdomains:false}],blacklist:[]});
+        const observer = await cdp.send("Runtime.evaluate", {expression:`(async () => {
+          await chrome.proxy.settings.set({value:${JSON.stringify(fixtureConfig)},scope:'regular'});
+          globalThis.hostUiEvents = [];
+          globalThis.hostUiListener = d => {
+            const url = new URL(d.url);
+            if (url.pathname === '/lab-permission') hostUiEvents.push({fixtureCase:url.searchParams.get('case'),status:d.statusCode});
+          };
+          chrome.webRequest.onCompleted.addListener(hostUiListener,{urls:['http://route.alaxee.test/*']});
+          return chrome.webRequest.onCompleted.hasListener(hostUiListener);
+        })()`,awaitPromise:true,returnByValue:true},sessionId);
+        if (observer.exceptionDetails || observer.result?.value !== true) throw new Error("首次 host 授权对照监听器未就绪");
+        async function hostUiVisit(fixtureCase) {
+          const created = await cdp.send("Target.createTarget", {url:`http://route.alaxee.test:${originPort}/lab-permission?case=${fixtureCase}`});
+          const attached = await cdp.send("Target.attachToTarget", {targetId:created.targetId,flatten:true});
+          let pageReady = false;
+          const end = Date.now() + 20000;
+          do {
+            try { const page = await cdp.send("Runtime.evaluate", {expression:"document.readyState === 'complete' && document.body?.innerText === 'DIRECT_FIXTURE'",returnByValue:true},attached.sessionId); pageReady = page.result?.value === true; }
+            catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+            if (!pageReady) await new Promise(done => setTimeout(done,100));
+          } while (!pageReady && Date.now() < end);
+          if (!pageReady) throw new Error(`首次 host 授权对照页面未完成：${fixtureCase}`);
+          // The successful fixture response is independent of webRequest.
+          // A bounded wait only establishes this observation window.
+          await new Promise(done => setTimeout(done,1000));
+          const result = await cdp.send("Runtime.evaluate", {expression:`globalThis.hostUiEvents.filter(event => event.fixtureCase === ${JSON.stringify(fixtureCase)}).length`,returnByValue:true},sessionId);
+          await cdp.send("Target.closeTarget", {targetId:created.targetId});
+          if (!Number.isInteger(result.result?.value) || result.result.value > 1) throw new Error(`首次 host 对照事件数异常：${fixtureCase}`);
+          return result.result.value;
+        }
         async function promptAndKey(key, expected) {
           // Keep the promise in the disposable extension page so the harness
           // can send a key to its Xvfb browser UI while the dialog is open.
+          await cdp.send("Target.activateTarget", {targetId});
           const start = await cdp.send("Runtime.evaluate", {expression:`globalThis.fixtureHostDecision = chrome.permissions.request(${JSON.stringify(hostPermission)}).catch(() => 'error'); true`,userGesture:true,returnByValue:true},sessionId);
           if (start.exceptionDetails || start.result?.value !== true) throw new Error("host 授权提示未发起");
           await new Promise(done => setTimeout(done,1000));
@@ -458,13 +491,20 @@ try {
           if (decision.exceptionDetails || decision.result?.value !== expected || await hasHostPermission() !== expected) throw new Error(`host 授权提示结果不符：按键=${key}，结果=${JSON.stringify(decision.result?.value)}`);
         }
         await promptAndKey('Escape',false);
+        const deniedEvents = await hostUiVisit('denied');
+        if (deniedEvents !== 0) throw new Error("未授权 host 的对照请求被错误观察");
         await promptAndKey('Return',true);
+        const acceptedEvents = await hostUiVisit('accepted');
         const removal = await cdp.send("Runtime.evaluate", {expression:`chrome.permissions.remove(${JSON.stringify(hostPermission)})`,awaitPromise:true,returnByValue:true},sessionId);
         if (removal.exceptionDetails || removal.result?.value !== true || await hasHostPermission()) throw new Error("首次授权对照未成功撤销 host");
+        const removedEvents = await hostUiVisit('removed');
+        if (removedEvents !== 0) throw new Error("撤销 host 的对照请求被错误观察");
         // Chromium documents that a permission previously granted and removed
         // by the extension may be re-requested without showing a second prompt.
+        await cdp.send("Target.activateTarget", {targetId});
         await grantHost();
-        console.log("隔离 Edge 首次可选 host UI：拒绝后权限未获准，再次请求并接受后获准；扩展撤销后重新请求成功。仅虚构域名和临时配置。");
+        const regrantedEvents = await hostUiVisit('regranted');
+        console.log(`隔离 Edge 首次可选 host UI：拒绝、接受、撤销和重新授权状态均按预期；同一监听器分别观察到拒绝=${deniedEvents}、接受=${acceptedEvents}、撤销=${removedEvents}、重新授权=${regrantedEvents} 个本机合成完成事件。仅该浏览器和有界观察窗口。`);
       } else {
       if (process.env.ALAXEE_LAB_RESTART_AFTER_GRANT === "1") {
         // Test-only browser restart with the same disposable profile. This is
