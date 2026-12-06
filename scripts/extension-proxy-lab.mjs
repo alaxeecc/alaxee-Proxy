@@ -78,10 +78,16 @@ const observe = process.env.ALAXEE_LAB_OBSERVE === "1";
 // This is only a capability test in a disposable profile and copied manifest.
 // The product does not request debugger permission or inspect user tabs.
 const debuggerContextLab = process.env.ALAXEE_LAB_DEBUGGER_CONTEXT === "1";
+// Only a separate disposable browser profile is modified and restarted for
+// this opt-in control. Never modify a real profile or enable InPrivate for a user.
+const inPrivateEnabledLab = process.env.ALAXEE_LAB_INPRIVATE_ENABLED === '1';
 // Investigational variant: this currently fails closed on Edge when events are
 // not observed after the optional API grant. It is not part of standard CI.
 const optionalApi = observe && process.env.ALAXEE_LAB_OPTIONAL_API === "1";
 const hostTransitionLab = process.env.ALAXEE_LAB_OPTIONAL_HOST_TRANSITION === "1";
+if (inPrivateEnabledLab && (!observe || process.env.ALAXEE_LAB_ALTERNATE !== '1' || optionalApi || hostTransitionLab || process.env.ALAXEE_LAB_HEADED !== '1')) {
+  console.error('隐私窗口授权对照仅在独立有界实验中运行'); process.exit(2);
+}
 const hostUiLab = process.env.ALAXEE_LAB_HOST_UI === "1";
 const hostUiRequiredApi = hostUiLab && process.env.ALAXEE_LAB_HOST_UI_REQUIRED_API === "1";
 const hostFirstLab = hostUiLab && process.env.ALAXEE_LAB_HOST_FIRST === "1";
@@ -453,6 +459,36 @@ try {
     if (!ready) await new Promise((done) => setTimeout(done, 100));
   } while (!ready && Date.now() < pageDeadline);
   if (!ready) throw new Error(`扩展测试页面或代理 API 未就绪：${JSON.stringify(diagnostics)}`);
+  if (inPrivateEnabledLab) {
+    // The profile is created by this process inside its temporary directory.
+    // Stop its browser before changing its local test preference; this is not a
+    // user-interface automation and is not performed on any real profile.
+    const stopped=new Promise(resolveExit=>child.once('exit',resolveExit));
+    child.kill('SIGTERM'); await timeout(stopped,10000,'隔离浏览器停止超时'); cdp.close();
+    const prefsPath=join(profile,'Default','Preferences');
+    const prefs=JSON.parse(await readFile(prefsPath,'utf8'));
+    const entry=prefs.extensions?.settings?.[extensionId];
+    if (!entry || typeof entry!=='object') throw new Error('隔离扩展的临时浏览器首选项不存在');
+    entry.incognito=true;
+    await writeFile(prefsPath,JSON.stringify(prefs));
+    child=spawn(binary,args,browserOptions); cdp=await createCdp(await devtoolsUrl(child));
+    const newPage=await cdp.send('Target.createTarget',{url:`chrome-extension://${extensionId}/lab.html`});
+    ({sessionId}=await cdp.send('Target.attachToTarget',{targetId:newPage.targetId,flatten:true}));
+    let confirmed=false;
+    const until=Date.now()+35000;
+    do {
+      try {
+        const state=await cdp.send('Runtime.evaluate',{expression:`new Promise(resolve=>{
+          if (!globalThis.labCore || !chrome?.extension?.isAllowedIncognitoAccess) {resolve(false);return;}
+          chrome.extension.isAllowedIncognitoAccess(resolve);
+        })`,awaitPromise:true,returnByValue:true},sessionId);
+        confirmed=state.result?.value===true;
+      } catch(error) {if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error;}
+      if (!confirmed) await new Promise(done=>setTimeout(done,150));
+    } while(!confirmed && Date.now()<until);
+    if (!confirmed) throw new Error('隔离扩展未确认 InPrivate 已允许');
+    console.log('隔离 InPrivate 授权对照：仅修改临时配置并重启临时浏览器，扩展 API 确认已允许，不接触用户设置。');
+  }
   const settings = { mode: "proxy", scheme: "http", host: "127.0.0.1", port: "9", whitelist: [], blacklist: [] };
   const config = buildChromeProxyConfig(settings);
   // The test is entirely inside the isolated extension page. It reports only

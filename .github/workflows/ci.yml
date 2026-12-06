@@ -439,3 +439,36 @@ jobs:
             echo "::error title=Edge all-host required API control::$details"
           fi
           exit "$status"
+
+  # A disposable profile only: contrast enabling this test extension in
+  # InPrivate with the default-disabled experiment. Never alter a user profile.
+  edge-inprivate-lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Compare InPrivate with extension access enabled
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_ALTERNATE: "1"
+          ALAXEE_LAB_INPRIVATE_ENABLED: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-inprivate.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-inprivate.log"
+          details=$(tail -100 "$RUNNER_TEMP/edge-inprivate.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge InPrivate access contrast::$details"
+          else
+            echo "::error title=Edge InPrivate access contrast::$details"
+          fi
+          exit "$status"
