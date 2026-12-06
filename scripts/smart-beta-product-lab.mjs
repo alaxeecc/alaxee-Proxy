@@ -125,7 +125,7 @@ try {
   })()`,true);
   if(compare!==true)throw new Error('对照面板未启动');
   const report=await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-compare-result')?.textContent.includes('地址 2（') && document.querySelector('.smart-beta-compare-result')?.textContent"),'对照测试完成',45000);
-  if(!report.includes('普通 4/4 成功') || !report.includes('智能 4/4 成功'))throw new Error('对照请求未全部成功: '+report);
+  if(!report.includes('开始时计划：普通直连、智能代理') || !report.includes('普通 4/4 成功') || !report.includes('智能 4/4 成功'))throw new Error('对照请求未全部成功: '+report);
   const routeCounts={proxy:comparisonRoutes.filter(x=>x==='proxy').length,direct:comparisonRoutes.filter(x=>x==='direct').length};
   if(routeCounts.proxy!==8 || routeCounts.direct!==8)throw new Error('隔离测试实际路线不符 '+JSON.stringify(routeCounts));
   // Real production policy timing: three independent direct trials, with its
@@ -152,7 +152,7 @@ try {
     await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-progress')?.textContent.includes('1 个域名暂定直连')"),'暂定直连显示');
     const prior=learnRoutes.length;
     await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-compare');p.querySelector('textarea').value='https://learn.example/';p.querySelector('button').click();return true})()",true);
-    learnedReport=await until(()=>evaluate(panel.session,"(()=>{const t=document.querySelector('.smart-beta-compare-result')?.textContent;return t?.includes('地址 1（智能配置开始时策略：暂定直连）')?t:''})()"),'已学习域名对照',45000);
+    learnedReport=await until(()=>evaluate(panel.session,"(()=>{const t=document.querySelector('.smart-beta-compare-result')?.textContent;return t?.includes('地址 1（开始时计划：普通代理、智能直连）')?t:''})()"),'已学习域名对照',45000);
     if(!learnedReport.includes('普通 4/4 成功')||!learnedReport.includes('智能 4/4 成功'))throw new Error('学习后对照未成功 '+learnedReport);
     const routes=learnRoutes.slice(prior),p=routes.filter(x=>x==='proxy').length,d=routes.filter(x=>x==='direct').length;
     if(p!==4||d!==4)throw new Error('学习后对照实际路线不符 '+JSON.stringify({p,d}));

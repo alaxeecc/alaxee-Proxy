@@ -4,7 +4,7 @@
  * Callers must surface the limitations and supply real permission state. The
  * proxy writer must be shared by all in-extension manual and automatic writes.
  */
-import {buildChromeProxyConfig, proxyConfigEquals} from './core.js';
+import {buildChromeProxyConfig, proxyConfigEquals, resolveDomainRoute} from './core.js';
 import {createSmartBetaPolicy, buildSmartBetaPac} from './smart-beta-policy.js';
 import {createSmartBetaObserver} from './smart-beta-observer.js';
 import {compareTargets,probeComparisonTarget,validateComparisonTargets} from './smart-beta-measure.js';
@@ -101,6 +101,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     const token=generation, controller=new AbortController(), smart=structuredClone(expected);
     const baseline=buildChromeProxyConfig(settings);
     const planned=urls.map(url=>policy.route(new URL(url).hostname,context,now()));
+    const baselinePlanned=urls.map(url=>resolveDomainRoute(new URL(url).hostname,{...settings,smartRoutingEnabled:false}));
     comparison=controller;observer.invalidate();applying=true;
     let report=null, failure='failed', restored=false;
     try {
@@ -123,7 +124,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       }
     }
     if(!restored)return {status:'recovery-required'};
-    return report ? {status:'completed',results:report,planned} : {status:failure};
+    return report ? {status:'completed',results:report,planned,baselinePlanned} : {status:failure};
   }
   function cancelComparison(){if(!comparison)return {status:'not-running'};comparison.abort();return {status:'cancelling'};}
   async function checkControl() {

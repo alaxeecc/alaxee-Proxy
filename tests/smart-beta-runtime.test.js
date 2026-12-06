@@ -108,6 +108,7 @@ test('paired comparison alternates configurations, pauses learning and restores 
   assert.deepEqual(calls.map(c=>JSON.stringify(c.config)===JSON.stringify(f.baseline)),[true,false,false,true,true,false,false,true]);
   assert.deepEqual(f.config,smart);assert.equal(f.runtime.getStatus().status,'active');assert.equal(f.runtime.getStatus().comparing,false);
   assert.equal(result.results[0].baseline.successes,4);assert.equal(result.results[0].smart.successes,4);
+  assert.deepEqual(result.planned,['proxy']);assert.deepEqual(result.baselinePlanned,['proxy']);
   assert.equal(JSON.stringify(result).includes('site.example'),false);
 });
 
@@ -137,4 +138,11 @@ test('cancel during comparison restores the smart PAC and produces no partial re
   assert.equal(f.runtime.cancelComparison().status,'cancelling');
   const result=await comparing;assert.deepEqual(result,{status:'cancelled'});assert.deepEqual(f.config,smart);
   assert.equal(f.runtime.getStatus().comparing,false);assert.equal(f.runtime.getStatus().status,'active');
+});
+
+
+test('comparison reports configured baseline and smart plans separately',async()=>{
+  const f=setup(async()=>({ok:true,ms:5}));await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  const report=await f.runtime.compare({targets:['https://direct.example/'],consent:true});
+  assert.equal(report.status,'completed');assert.deepEqual(report.baselinePlanned,['direct']);assert.deepEqual(report.planned,['proxy']);
 });
