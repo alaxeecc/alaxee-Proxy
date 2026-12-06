@@ -281,3 +281,13 @@ test("every panel still has a heading of its own", () => {
     assert.ok(headings.includes(id), `missing heading #${id}`);
   }
 });
+
+test("full-page rule toolbar leaves space for all three controls", () => {
+  assert.match(css, /html\.full-page \.rule-toolbar\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto\s+150px/);
+});
+
+test("routing explanations preserve force-proxy precedence", () => {
+  assert.doesNotMatch(html, /强制走代理的网站也可能直接连接|本机地址始终直连/);
+  assert.match(html, /未强制代理的网站可能直接连接/);
+  assert.match(html, /本机地址默认直连，强制代理规则优先/);
+});
