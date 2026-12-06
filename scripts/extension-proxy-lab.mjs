@@ -1562,7 +1562,13 @@ try {
           const stopUntil=Date.now()+10000;
           do {
             stopped=!(await cdp.send('Target.getTargets')).targetInfos.some(item=>item.type==='service_worker' && item.url===`chrome-extension://${extensionId}/background.js`);
-            if (!stopped) await new Promise(done=>setTimeout(done,100));
+            if (!stopped) {
+              // Pending fixture events may wake the worker just after the stop.
+              // Retry stopping, but never claim the stopped control unless CDP
+              // actually confirms that the worker target disappeared.
+              await new Promise(done=>setTimeout(done,200));
+              await cdp.send('ServiceWorker.stopAllWorkers',{},sessionId);
+            }
           } while(!stopped && Date.now()<stopUntil);
           if (!stopped) throw new Error('隐私窗口独立代理对照未停止实验后台');
           const protectedAfterStop=await ordinaryIncognitoVisit('override-worker-stopped');
