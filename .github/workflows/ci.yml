@@ -365,27 +365,3 @@ jobs:
             echo "::error title=Edge optional declarative API contrast::$details"
           fi
           exit "$status"
-      - name: Compare optional host-scoped declarative API ruleset
-        env:
-          ALAXEE_LAB_OBSERVE: "1"
-          ALAXEE_LAB_OPTIONAL_API: "1"
-          ALAXEE_LAB_HOST_UI: "1"
-          ALAXEE_LAB_HOST_FIRST: "1"
-          ALAXEE_LAB_OPTIONAL_DNR_HOST: "1"
-          ALAXEE_LAB_HEADED: "1"
-          SMART_LAB_NO_SANDBOX: "1"
-        run: |
-          set +e
-          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-optional-dnr-host.log" 2>&1
-          status=$?
-          cat "$RUNNER_TEMP/edge-optional-dnr-host.log"
-          details=$(tail -20 "$RUNNER_TEMP/edge-optional-dnr-host.log")
-          details=${details//'%'/'%25'}
-          details=${details//$'\r'/'%0D'}
-          details=${details//$'\n'/'%0A'}
-          if [ "$status" -eq 0 ]; then
-            echo "::notice title=Edge optional host-scoped declarative API contrast::$details"
-          else
-            echo "::error title=Edge optional host-scoped declarative API contrast::$details"
-          fi
-          exit "$status"

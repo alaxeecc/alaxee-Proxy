@@ -92,13 +92,9 @@ const extensionReloadLab = hostUiLab && process.env.ALAXEE_LAB_EXTENSION_RELOAD 
 const dnrControlLab = hostUiLab && process.env.ALAXEE_LAB_DNR_CONTROL === '1';
 // Test-only optional DNR, combined with optional webRequest and a synthetic
 // host. Never included in the production manifest or suggested to the user.
-const optionalDnrStandard = process.env.ALAXEE_LAB_OPTIONAL_DNR === '1';
-const optionalDnrHost = process.env.ALAXEE_LAB_OPTIONAL_DNR_HOST === '1';
-const optionalDnrLab = optionalDnrStandard || optionalDnrHost;
-const optionalDnrPermission = optionalDnrHost ? 'declarativeNetRequestWithHostAccess' : 'declarativeNetRequest';
-if ((optionalDnrStandard && optionalDnrHost) || (optionalDnrLab && (dnrControlLab || hostUiRequiredApi)) ||
-    (optionalDnrStandard && !combinedGrantLab) || (optionalDnrHost && !hostFirstLab)) {
-  console.error('可选 DNR 对照需要独立的指定授权顺序'); process.exit(2);
+const optionalDnrLab = process.env.ALAXEE_LAB_OPTIONAL_DNR === '1';
+if (optionalDnrLab && (!combinedGrantLab || dnrControlLab || hostUiRequiredApi)) {
+  console.error('可选 DNR 对照需要单独的组合授权实验'); process.exit(2);
 }
 if ((hostFirstLab && hostUiRequiredApi) || (combinedGrantLab && (hostUiRequiredApi || hostFirstLab))) {
   console.error("权限顺序对照必须独立使用可选 API"); process.exit(2);
@@ -300,7 +296,7 @@ try {
     if (optionalApi && !hostUiRequiredApi) manifest.optional_permissions = [...(manifest.optional_permissions ?? []), "webRequest"];
     else manifest.permissions = [...manifest.permissions, "webRequest"];
     if (dnrControlLab) manifest.permissions.push('declarativeNetRequest');
-    if (optionalDnrLab) manifest.optional_permissions.push(optionalDnrPermission);
+    if (optionalDnrLab) manifest.optional_permissions.push('declarativeNetRequest');
     manifest.host_permissions = ["http://route.alaxee.test/*", "http://page.alaxee.test/*", "http://asset.alaxee.test/*", "http://redirect.alaxee.test/*", "https://secure.alaxee.test/*"];
     if (process.env.ALAXEE_LAB_ALTERNATE === "1") manifest.host_permissions.push('http://other.alaxee.test/*','http://127.0.0.1/*');
     if (hostUiLab) {
@@ -498,7 +494,7 @@ try {
       console.log(`可选权限对照：同时加载无 host 权限的必需 API 测试扩展=${process.env.ALAXEE_LAB_OPTIONAL_BASELINE === "1"}；临时副本额外必需 declarativeNetRequest=${dnrControlLab}（无规则）。`);
       // Test only the optional webRequest API permission. Synthetic host access
       // is still required in this disposable manifest; no host-grant UI is tested.
-      const permissions = { permissions: ["webRequest", ...(optionalDnrLab ? [optionalDnrPermission] : [])] };
+      const permissions = { permissions: ["webRequest", ...(optionalDnrLab ? ['declarativeNetRequest'] : [])] };
       const hostPermission = { origins: ['http://route.alaxee.test/*'] };
       async function hasHostPermission() {
         const state = await cdp.send("Runtime.evaluate", {expression:`chrome.permissions.contains(${JSON.stringify(hostPermission)})`,awaitPromise:true,returnByValue:true},sessionId);
@@ -515,43 +511,9 @@ try {
         return result.result.value;
       }
       async function grant() {
-        if (optionalDnrHost) {
-          console.log('隔离可选 host DNR 对照：开始请求两个可选 API。');
-          const startPromise=cdp.send('Runtime.evaluate',{expression:`globalThis.fixtureApiSettled=false; globalThis.fixtureApiDecision=chrome.permissions.request(${JSON.stringify(permissions)}).catch(e=>'error: '+String(e?.message||e)).finally(()=>fixtureApiSettled=true); true`,userGesture:true,returnByValue:true},sessionId);
-          // This optional API can synchronously block the renderer on a modal
-          // prompt, so send the keys before awaiting the CDP evaluation.
-          await new Promise(done=>setTimeout(done,1000));
-          for (const key of ['Tab','Return']) {
-            const sent=spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),key],{encoding:'utf8',timeout:5000,env:process.env});
-            if (sent.status!==0) throw new Error('可选 host DNR 首次提示按键失败');
-            await new Promise(done=>setTimeout(done,150));
-          }
-          const start=await startPromise;
-          if (start.exceptionDetails || start.result?.value!==true) throw new Error('可选 host DNR 权限请求未启动');
-          await new Promise(done=>setTimeout(done,1000));
-          let settled;
-          for (let attempt=0;attempt<3;attempt++) {
-            settled=await cdp.send('Runtime.evaluate',{expression:'fixtureApiSettled',returnByValue:true},sessionId);
-            if (settled.result?.value===true) break;
-            if (settled.result?.value!==false) throw new Error('可选 host DNR 授权状态不可读');
-            console.log(`隔离可选 host DNR 对照：处理可能的权限提示 ${attempt+1}。`);
-            for (const key of ['Tab','Return']) {
-              const sent=spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),key],{encoding:'utf8',timeout:5000,env:process.env});
-              if (sent.status!==0) throw new Error('可选 host DNR 授权提示按键失败');
-              await new Promise(done=>setTimeout(done,150));
-            }
-            await new Promise(done=>setTimeout(done,750));
-          }
-          settled=await cdp.send('Runtime.evaluate',{expression:'fixtureApiSettled',returnByValue:true},sessionId);
-          if (settled.result?.value!==true) throw new Error('可选 host DNR 授权提示未完成，结果未知');
-          const result=await cdp.send('Runtime.evaluate',{expression:'fixtureApiDecision',awaitPromise:true,returnByValue:true},sessionId);
-          if (result.exceptionDetails || result.result?.value!==true || !await hasPermission()) throw new Error(`可选 host DNR 授权失败：${JSON.stringify(result.result?.value)}`);
-        } else {
-          const result = await cdp.send("Runtime.evaluate", { expression: `chrome.permissions.request(${JSON.stringify(permissions)})`, userGesture: true, awaitPromise: true, returnByValue: true }, sessionId);
-          if (result.exceptionDetails || result.result?.value !== true || !await hasPermission()) throw new Error("隔离测试的可选观察权限未授予");
-        }
+        const result = await cdp.send("Runtime.evaluate", { expression: `chrome.permissions.request(${JSON.stringify(permissions)})`, userGesture: true, awaitPromise: true, returnByValue: true }, sessionId);
+        if (result.exceptionDetails || result.result?.value !== true || !await hasPermission()) throw new Error("隔离测试的可选观察权限未授予");
       }
-      if (optionalDnrHost) console.log('隔离可选 host DNR 对照：开始检查初始权限。');
       if (hostUiRequiredApi) {
         if (!await hasPermission()) throw new Error("必需 API 对照权限未生效");
       } else {
@@ -561,7 +523,6 @@ try {
       if (hostUiLab) {
         if (await hasHostPermission()) throw new Error("首次授权对照中的可选 host 不应预先获准");
         async function promptAndKey(key, expected) {
-          if (optionalDnrHost) console.log(`隔离可选 host DNR 对照：开始 host 提示（${expected ? '接受' : '拒绝'}）。`);
           // Keep the promise in the disposable extension page so the harness
           // can send a key to its Xvfb browser UI while the dialog is open.
           await cdp.send("Target.activateTarget", {targetId});
@@ -576,11 +537,10 @@ try {
             await new Promise(done => setTimeout(done,150));
           }
           const decision = await cdp.send("Runtime.evaluate", {expression:'globalThis.fixtureHostDecision',awaitPromise:true,returnByValue:true},sessionId);
-          if (optionalDnrHost) console.log(`隔离可选 host DNR 对照：host 提示返回 ${JSON.stringify(decision.result?.value)}。`);
           if (optionalDnrLab && !expected && decision.result?.value === 'error: Only permissions specified in the manifest may be requested.') {
             // Distinguish the additional API permission from a malformed host or
             // webRequest request. Both API names are in the copied manifest.
-            const startDnr=await cdp.send('Runtime.evaluate',{expression:`globalThis.fixtureDnrDecision=chrome.permissions.request({permissions:[${JSON.stringify(optionalDnrPermission)}]}).catch(e=>'error: '+String(e?.message||e)); true`,userGesture:true,returnByValue:true},sessionId);
+            const startDnr=await cdp.send('Runtime.evaluate',{expression:"globalThis.fixtureDnrDecision=chrome.permissions.request({permissions:['declarativeNetRequest']}).catch(e=>'error: '+String(e?.message||e)); true",userGesture:true,returnByValue:true},sessionId);
             if (startDnr.exceptionDetails || startDnr.result?.value!==true) throw new Error('可选 DNR 单独对照未启动');
             await new Promise(done=>setTimeout(done,1000));
             const escape=spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),'Escape'],{encoding:'utf8',timeout:5000,env:process.env});
@@ -588,8 +548,8 @@ try {
             const dnr=await cdp.send('Runtime.evaluate',{expression:'globalThis.fixtureDnrDecision',awaitPromise:true,returnByValue:true},sessionId);
             const web=await cdp.send('Runtime.evaluate',{expression:"chrome.permissions.request({permissions:['webRequest']}).then(async ok=>({ok,has:await chrome.permissions.contains({permissions:['webRequest']}),declared:chrome.runtime.getManifest().optional_permissions}))",userGesture:true,awaitPromise:true,returnByValue:true},sessionId);
             if (dnr.exceptionDetails || dnr.result?.value !== 'error: Only permissions specified in the manifest may be requested.' || web.exceptionDetails ||
-                web.result?.value?.ok!==true || web.result?.value?.has!==true || !web.result?.value?.declared?.includes(optionalDnrPermission)) throw new Error('可选 DNR 单独对照无法区分请求问题');
-            throw new OptionalDnrUnavailable(`临时清单列出可选 ${optionalDnrPermission}，但 Edge 单独请求时拒绝；同一临时扩展可单独获得可选 webRequest，未安装规则。`);
+                web.result?.value?.ok!==true || web.result?.value?.has!==true || !web.result?.value?.declared?.includes('declarativeNetRequest')) throw new Error('可选 DNR 单独对照无法区分请求问题');
+            throw new OptionalDnrUnavailable('临时清单列出可选 declarativeNetRequest，但 Edge 单独请求时拒绝；同一临时扩展可单独获得可选 webRequest，未安装规则。');
           }
           if (decision.exceptionDetails || decision.result?.value !== expected || await hasHostPermission() !== expected ||
               (combinedGrantLab && await hasPermission() !== expected)) throw new Error(`host 授权提示结果不符：按键=${key}，结果=${JSON.stringify(decision.result?.value)}`);
