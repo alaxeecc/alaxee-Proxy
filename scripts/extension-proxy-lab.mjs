@@ -1355,6 +1355,54 @@ try {
         if (!Array.isArray(events) || events.length>2) throw new Error('隐私窗口对照事件数异常');
         console.log(`隔离 Edge 隐私窗口路线对照：扩展允许隐私窗口=${incognitoSetup.result.value}；常规代理时隐私窗口=${incognitoProxy}、常规直连试验时隐私窗口=${incognitoTrial}，监听事件=${events.length}。仅临时浏览器和本机合成请求。`);
       } finally { await cdp.send('Target.disposeBrowserContext',{browserContextId:incognitoContext.browserContextId}); }
+      // CDP's isolated browser context is not necessarily Edge's ordinary
+      // InPrivate profile. Separately ask the disposable extension to open a
+      // real incognito window, without enabling the extension there.
+      async function ordinaryIncognitoVisit(label) {
+        const url=`http://route.alaxee.test:${originPort}/lab-permission?incognito-case=window-${label}`;
+        const created=await cdp.send('Runtime.evaluate',{expression:`new Promise(resolve=>chrome.windows.create({url:${JSON.stringify(url)},incognito:true,type:'popup'},win=>{
+          const error=chrome.runtime.lastError; resolve(error ? {error:error.message} : {id:win?.id});
+        }))`,awaitPromise:true,returnByValue:true},sessionId);
+        if (created.exceptionDetails || !created.result?.value || (typeof created.result.value.id!=='number' && typeof created.result.value.error!=='string')) throw new Error('普通隐私窗口对照未得到浏览器结果');
+        if (created.result.value.error) return {error:created.result.value.error};
+        const windowId=created.result.value.id;
+        let target;
+        try {
+          const until=Date.now()+20000;
+          do {
+            target=(await cdp.send('Target.getTargets')).targetInfos.find(item=>item.type==='page' && item.url===url);
+            if (!target) await new Promise(done=>setTimeout(done,100));
+          } while(!target && Date.now()<until);
+          if (!target) throw new Error('普通隐私窗口目标未就绪');
+          const targetSession=(await cdp.send('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
+          let body;
+          do {
+            try {body=(await cdp.send('Runtime.evaluate',{expression:"document.readyState==='complete' ? document.body?.innerText : null",returnByValue:true},targetSession)).result?.value;}
+            catch(error) {if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error;}
+            if (!['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(body)) await new Promise(done=>setTimeout(done,100));
+          } while(!['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(body) && Date.now()<until);
+          if (!['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(body)) throw new Error('普通隐私窗口测试页面未完成');
+          return {body};
+        } finally {
+          // The disposable extension may not be permitted to inspect this
+          // window. CDP closes only the exact test target it just created.
+          if (target) await cdp.send('Target.closeTarget',{targetId:target.targetId}).catch(()=>{});
+          else await cdp.send('Runtime.evaluate',{expression:`chrome.windows.remove(${windowId}).catch(()=>{})`,awaitPromise:true},sessionId).catch(()=>{});
+        }
+      }
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
+      const actualIncognitoProxy=await ordinaryIncognitoVisit('proxy');
+      if (actualIncognitoProxy.body) {
+        for (let i=1;i<=3;i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
+        if ((await autoMessage({type:'LAB_ALTERNATING_STATE'})).route!=='direct') throw new Error('普通隐私窗口对照未进入直连试验');
+        const actualIncognitoTrial=await ordinaryIncognitoVisit('trial');
+        await new Promise(done=>setTimeout(done,500));
+        const events=(await cdp.send('Runtime.evaluate',{expression:"incognitoFixtureEvents.length",returnByValue:true},sessionId)).result?.value;
+        if (!Number.isInteger(events)) throw new Error('普通隐私窗口对照事件数不可读');
+        console.log(`隔离 Edge 普通隐私窗口路线对照：扩展允许隐私窗口=${incognitoSetup.result.value}；常规代理时=${actualIncognitoProxy.body}、直连试验时=${actualIncognitoTrial.body ?? actualIncognitoTrial.error}，累计监听事件=${events}；仅临时浏览器和本机合成请求。`);
+      } else {
+        console.log(`隔离 Edge 普通隐私窗口对照：临时扩展创建窗口被浏览器拒绝（${actualIncognitoProxy.error}），未判断路线。`);
+      }
       // Invert the artificial delay and start with fresh simulated memory. A
       // genuine comparison must not simply promote every successful direct path.
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
