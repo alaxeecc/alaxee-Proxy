@@ -34,6 +34,28 @@ test('unknown host defaults to proxy; learned host takes distinct, timed trials'
   assert.equal(lab.route(host,context,end + DECISION_MS),'proxy');
 });
 
+test('unchanged direct trial and decision keep a stable PAC identity', () => {
+  const lab=createAlternatingLab(); baseline(lab);
+  const at=base+100;
+  assert.equal(lab.startTrial(host,context,at),true);
+  const initial=lab.directSnapshot(context,at);
+  const firstPac=buildAlternatingLabPac(settings,lab,context,at);
+  assert.deepEqual(lab.directSnapshot(context,at+20),initial);
+  assert.equal(buildAlternatingLabPac(settings,lab,context,at+20),firstPac);
+  assert.equal(evaluate(firstPac,host,at-1),'PROXY 127.0.0.1:7890');
+  assert.equal(lab.observe(sample('direct'),context,at+21),true);
+  trial(lab,at+INTERVAL_MS);
+  trial(lab,at+2*INTERVAL_MS);
+  const decidedAt=at+2*INTERVAL_MS+1;
+  const decision=lab.directSnapshot(context,decidedAt);
+  assert.equal(decision[0].createdAt,decidedAt);
+  const decisionPac=buildAlternatingLabPac(settings,lab,context,decidedAt);
+  assert.deepEqual(lab.directSnapshot(context,decidedAt+100),decision);
+  assert.equal(buildAlternatingLabPac(settings,lab,context,decidedAt+100),decisionPac);
+  assert.equal(evaluate(decisionPac,host,decidedAt-1),'PROXY 127.0.0.1:7890');
+  assert.equal(evaluate(decisionPac,host,decidedAt+DECISION_MS),'PROXY 127.0.0.1:7890');
+});
+
 test('direct failure immediately changes future simulated decisions only and imposes cooldown', () => {
   const lab = createAlternatingLab(); baseline(lab);
   const at = base+100;

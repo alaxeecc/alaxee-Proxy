@@ -69,7 +69,7 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS, trialDurat
       // the first later proxy observation. Established decisions instead age
       // out for normal re-evaluation.
       if (record.trial) { record.cooldownUntil = now + COOLDOWN_MS; record.trialCount = 0; }
-      record.route = 'proxy'; record.expiresAt = 0; record.trial = false;
+      record.route = 'proxy'; record.createdAt = 0; record.expiresAt = 0; record.trial = false;
     }
   }
   function directIsBetter(record) {
@@ -121,7 +121,7 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS, trialDurat
         if (!victim) return false;
         records.delete(victim.host);
       }
-      record = { route:'proxy', trial:false, expiresAt:0, lastTrialAt:null, cooldownUntil:0, trialCount:0, lastObservedAt:now, groups:new Map(), outcomes:new Map() };
+      record = { route:'proxy', trial:false, createdAt:0, expiresAt:0, lastTrialAt:null, cooldownUntil:0, trialCount:0, lastObservedAt:now, groups:new Map(), outcomes:new Map() };
       records.set(sample.host, record);
     }
     clean(record, now);
@@ -130,7 +130,7 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS, trialDurat
       record.lastObservedAt = now;
       recordOutcome(record, sample, now);
       if (sample.route === 'direct') {
-        record.route = 'proxy'; record.trial = false; record.expiresAt = 0;
+        record.route = 'proxy'; record.trial = false; record.createdAt = 0; record.expiresAt = 0;
         record.cooldownUntil = now + COOLDOWN_MS;
         record.trialCount = 0;
         record.groups.clear();
@@ -153,9 +153,9 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS, trialDurat
     if (sample.route === 'direct' && record.trial) {
       // Each trial consumes at most one observation, then returns to proxy so
       // neither route is stuck on a brief experiment indefinitely.
-      record.route = 'proxy'; record.trial = false; record.expiresAt = 0;
+      record.route = 'proxy'; record.trial = false; record.createdAt = 0; record.expiresAt = 0;
       if (directIsBetter(record)) {
-        record.route = 'direct'; record.expiresAt = now + DECISION_MS;
+        record.route = 'direct'; record.createdAt = now; record.expiresAt = now + DECISION_MS;
         record.trialCount = 0;
       } else if (record.trialCount >= MIN_SAMPLES) {
         // Do not keep disturbing traffic when direct is slower or samples from
@@ -165,7 +165,7 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS, trialDurat
       }
     } else if (sample.route === 'direct' && !directIsBetter(record)) {
       // The trial winner may stop being faster as more samples arrive.
-      record.route = 'proxy'; record.expiresAt = 0;
+      record.route = 'proxy'; record.createdAt = 0; record.expiresAt = 0;
       record.cooldownUntil = now + COOLDOWN_MS;
     }
     return true;
@@ -178,7 +178,7 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS, trialDurat
     if (record.route !== 'proxy' || record.cooldownUntil > now ||
         (record.lastTrialAt !== null && now - record.lastTrialAt < trialIntervalMs) ||
         ![...record.groups.values()].some(g => g.proxy.length >= MIN_SAMPLES)) return false;
-    record.route = 'direct'; record.trial = true; record.lastTrialAt = now; record.expiresAt = now + trialDurationMs;
+    record.route = 'direct'; record.trial = true; record.createdAt = now; record.lastTrialAt = now; record.expiresAt = now + trialDurationMs;
     record.trialCount++;
     return true;
   }
@@ -191,7 +191,7 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS, trialDurat
     if (!record) return false;
     clean(record, now);
     if (record.route !== 'direct' || !record.trial) return false;
-    record.route = 'proxy'; record.trial = false; record.expiresAt = 0;
+    record.route = 'proxy'; record.trial = false; record.createdAt = 0; record.expiresAt = 0;
     record.cooldownUntil = now + COOLDOWN_MS; record.trialCount = 0;
     return true;
   }
@@ -200,7 +200,9 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS, trialDurat
     const entries = [];
     for (const [host, record] of records) {
       clean(record, now);
-      if (record.route === 'direct') entries.push({host, createdAt:now, expiresAt:record.expiresAt});
+      // Keep the creation time of the current trial/decision stable. Using the
+      // snapshot time here rewrites the global PAC on unrelated observations.
+      if (record.route === 'direct') entries.push({host, createdAt:record.createdAt, expiresAt:record.expiresAt});
     }
     return entries.sort((a,b) => a.host.localeCompare(b.host));
   }

@@ -20,7 +20,7 @@ test('experimental worker discards requests starting during PAC write/readback',
     await writeFile(join(dir, 'package.json'), '{"type":"module"}');
     const listeners = {};
     const event = name => ({addListener(fn) { listeners[name] = fn; }});
-    let current, blockNext = false, releaseWrite, reachedWrite;
+    let current, blockNext = false, releaseWrite, reachedWrite, setCalls = 0;
     const writing = new Promise(resolve => { reachedWrite = resolve; });
     globalThis.chrome = {
       webRequest: {onBeforeRequest:event('start'), onBeforeRedirect:event('redirect'),
@@ -28,6 +28,7 @@ test('experimental worker discards requests starting during PAC write/readback',
       runtime: {id:'fixture', onMessage:event('message')},
       proxy: {settings: {
         async set({value}) {
+          setCalls++;
           if (blockNext) { blockNext = false; reachedWrite(); await new Promise(resolve => { releaseWrite = resolve; }); }
           current = value;
         },
@@ -95,6 +96,25 @@ test('experimental worker discards requests starting during PAC write/readback',
     }
     assert.equal((await message('LAB_ALTERNATING_STATE','other.alaxee.test')).route,'direct');
     assert.equal((await message('LAB_ALTERNATING_STATE','route.alaxee.test')).route,'proxy');
+
+    // One domain's unchanged direct trial must not be reinstalled merely
+    // because another domain produced a proxy observation. Force wall time to
+    // advance so a regenerated snapshot timestamp would cause a real rewrite.
+    await message('LAB_ALTERNATING_INIT');
+    for (let i=0;i<3;i++) {
+      const requestId=`fresh-other-${i}`;
+      listeners.start({...other,requestId,timeStamp:100});
+      listeners.headers({...other,requestId,responseHeaders:[{name:'Content-Length',value:'1024'}]});
+      listeners.complete({...other,requestId,timeStamp:600,statusCode:200,fromCache:false});
+      assert.equal((await message('LAB_ALTERNATING_STATE','other.alaxee.test')).handled,i+1);
+    }
+    assert.equal((await message('LAB_ALTERNATING_STATE','other.alaxee.test')).route,'direct');
+    const beforeOtherObservation=setCalls;
+    await new Promise(resolve=>setTimeout(resolve,15));
+    start('unrelated-proxy'); finish('unrelated-proxy');
+    assert.equal((await message('LAB_ALTERNATING_STATE')).handled,4);
+    assert.equal(setCalls,beforeOtherObservation);
+    assert.equal((await message('LAB_ALTERNATING_STATE','other.alaxee.test')).route,'direct');
   } finally {
     globalThis.chrome = oldChrome;
     await rm(dir, {recursive:true,force:true});
