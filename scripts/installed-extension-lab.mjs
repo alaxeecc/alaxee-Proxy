@@ -3,10 +3,9 @@
  * It uses a new profile, a temporary synthetic extension and loopback servers.
  * No extension, profile or network destination belonging to a user is touched.
  * Requires a full headed Edge/Chromium and Node 22. */
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import {generateKeyPairSync,createHash} from 'node:crypto';
 import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import http from 'node:http';
 
@@ -34,7 +33,7 @@ async function server(label) {
 }
 let dir, child, cdp; const servers=[];
 try {
-  dir=await mkdtemp(join(tmpdir(),'alaxee-installed-lab-'));
+  dir=await mkdtemp(join('/tmp','alaxee-installed-lab-'));
   const extension=join(dir,'fixture'), profile=join(dir,'profile'); await mkdir(extension);
   const key=generateKeyPairSync('rsa',{modulusLength:2048}).publicKey.export({type:'spki',format:'der'});
   const id=[...createHash('sha256').update(key).digest().subarray(0,16)].flatMap(n=>[n>>>4,n&15]).map(n=>String.fromCharCode(97+n)).join('');
@@ -58,26 +57,20 @@ try {
   await until(()=>evaluate(manager.session,"Boolean(chrome.developerPrivate && document.readyState==='complete')"),'扩展管理页');
   await evaluate(manager.session,'chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true}).then(()=>true)');
   await until(()=>evaluate(manager.session,'chrome.developerPrivate.getProfileConfiguration().then(info=>info.inDeveloperMode && info.canLoadUnpacked)'),'开发者模式');
-  // A genuine drop on this isolated management page should install an unpacked
-  // fixture persistently. No --load-extension command-line flag is used.
-  await evaluate(manager.session,`(()=>{globalThis.fixtureDrag=[]; globalThis.fixtureInstall=null;
-    document.addEventListener('dragenter',e=>{chrome.developerPrivate.notifyDragInstallInProgress(); e.preventDefault();},true);
-    document.addEventListener('dragover',e=>e.preventDefault(),true);
-    document.addEventListener('drop',e=>{
-      const item=e.dataTransfer?.items?.[0]; const entry=item?.webkitGetAsEntry?.();
-      fixtureDrag.push({types:[...(e.dataTransfer?.types??[])],files:e.dataTransfer?.files?.length??0,kind:item?.kind??null,directory:entry?.isDirectory??null});
-      if(entry?.isDirectory) {e.preventDefault();e.stopImmediatePropagation();
-        chrome.developerPrivate.loadUnpacked({useDraggedPath:true,failQuietly:true,populateError:true})
-          .then(result=>fixtureInstall={ok:!result,error:result?.error??null},err=>fixtureInstall={ok:false,error:String(err)});
-      }
-    },true);return true;})()`);
-  const drag={items:[],files:[extension],dragOperationsMask:1};
-  for (const type of ['dragEnter','dragOver','drop']) await cdp.send('Input.dispatchDragEvent',{type,x:200,y:200,data:drag},manager.session);
+  // Use the management API's real native folder picker, confined to the
+  // isolated X display and generated fixture path. No --load-extension flag.
+  await evaluate(manager.session,`(()=>{globalThis.fixtureInstall=null;
+    chrome.developerPrivate.loadUnpacked({failQuietly:true,populateError:true})
+      .then(result=>fixtureInstall={ok:!result,error:result?.error??null},err=>fixtureInstall={ok:false,error:String(err)});
+    return true;})()`);
+  await delay(2000);
+  const picker=spawnSync('python3',[new URL('./fixture-folder-picker.py',import.meta.url).pathname,extension],{encoding:'utf8',timeout:10000,env:process.env});
+  if(picker.status!==0)throw new Error(`隔离文件夹选择失败：${picker.stderr}`);
   try {
     await until(()=>evaluate(manager.session,`chrome.developerPrivate.getExtensionsInfo({includeDisabled:true}).then(items=>items.some(x=>x.id===${JSON.stringify(id)}))`),'临时扩展安装');
   } catch(error) {
-    const events=await evaluate(manager.session,'({events:globalThis.fixtureDrag,install:globalThis.fixtureInstall})').catch(()=>null);
-    throw new Error(`${error.message}，拖放事件=${JSON.stringify(events)}`);
+    const result=await evaluate(manager.session,'globalThis.fixtureInstall').catch(()=>null);
+    throw new Error(`${error.message}，选择结果=${JSON.stringify(result)}`);
   }
   await evaluate(manager.session,`chrome.developerPrivate.updateExtensionConfiguration({extensionId:${JSON.stringify(id)},incognitoAccess:true}).then(()=>true)`);
   const fixture=await page(`chrome-extension://${id}/fixture.html`);
@@ -97,6 +90,6 @@ try {
   await until(()=>evaluate(afterPage.session,"location.protocol==='chrome-extension:' && Boolean(chrome.proxy?.settings)"),'重启后扩展测试页');
   const state=await evaluate(afterPage.session,"(async()=>{const r=await chrome.proxy.settings.get({incognito:false});const p=await chrome.proxy.settings.get({incognito:true});return {normal:{level:r.levelOfControl,mode:r.value?.mode},private:{level:p.levelOfControl,mode:p.value?.mode,specific:p.incognitoSpecific}}})()");
   const after={normal:await visit('after-normal',false,afterPage.session,afterPage.target),private:await visit('after-private',true,afterPage.session,afterPage.target)};
-  console.log(`隔离 Edge 管理页安装对照：临时解压扩展通过管理页拖放安装，不使用 --load-extension。重启前=${JSON.stringify(before)}；重启后配置=${JSON.stringify(state)}，请求=${JSON.stringify(after)}。只使用本机合成请求，非商店扩展或用户配置。`);
+  console.log(`隔离 Edge 管理页安装对照：临时解压扩展通过管理页文件夹选择安装，不使用 --load-extension。重启前=${JSON.stringify(before)}；重启后配置=${JSON.stringify(state)}，请求=${JSON.stringify(after)}。只使用本机合成请求，非商店扩展或用户配置。`);
 } catch(error){console.error(`隔离管理页安装对照未完成：${error.message}`);process.exitCode=1;}
 finally {cdp?.close();if(child?.pid&&child.exitCode===null&&child.signalCode===null){const exited=new Promise(resolve=>child.once('exit',resolve));child.kill('SIGTERM');await timeout(exited,3000,'停止超时').catch(()=>child.kill('SIGKILL'));}for(const s of servers){s.closeAllConnections();await new Promise(resolve=>s.close(resolve));}if(dir)await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200}).catch(()=>{});}
