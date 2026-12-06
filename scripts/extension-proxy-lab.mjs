@@ -349,6 +349,9 @@ try {
       ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}) } };
   child = spawn(binary, args, browserOptions);
   cdp = await createCdp(await devtoolsUrl(child));
+  const version = await cdp.send('Browser.getVersion');
+  if (typeof version.product !== 'string') throw new Error('无法确认隔离浏览器版本');
+  console.log(`隔离浏览器：${version.product}`);
   const deadline = Date.now() + 10000;
   let worker;
   do {
@@ -583,8 +586,9 @@ try {
         const regrantedEvents = await hostUiVisit('regranted');
         // Required-API comparison is the positive event-delivery control.
         // Optional-API counts are diagnostic: do not assume either outcome.
-        if (hostUiRequiredApi && [acceptedEvents,earlyAfterLate,lateAfterGrant,regrantedEvents].some(count => count !== 1)) {
-          throw new Error("必需 API 对照未收到预期的授权后事件");
+        if ((hostUiRequiredApi || process.env.ALAXEE_LAB_OPTIONAL_BASELINE === '1') &&
+            [acceptedEvents,earlyAfterLate,lateAfterGrant,regrantedEvents].some(count => count !== 1)) {
+          throw new Error("必需 API 正对照或无 host 辅助扩展对照未收到预期的授权后事件");
         }
         console.log(`隔离 Edge 首次可选 host UI（webRequest=${hostUiRequiredApi ? '必需' : '可选'}，顺序=${combinedGrantLab ? '同时请求' : hostFirstLab ? 'host先' : 'API先'}）：拒绝、接受、撤销和重新授权状态均按预期；原监听器分别观察到拒绝=${deniedEvents === null ? '未测试' : deniedEvents}、接受=${acceptedEvents}、撤销=${removedEvents}、重新授权=${regrantedEvents} 个本机合成完成事件；授权后新增监听器对照中原监听器=${earlyAfterLate}、新增监听器=${lateAfterGrant}。仅该浏览器和有界观察窗口。`);
         // Reinitialize only the extension worker, not the browser. Its fixture
@@ -607,7 +611,8 @@ try {
         const pageAfterWorkerWake = await hostUiVisit('worker-wake');
         const workerCount = await cdp.send('Runtime.evaluate',{expression:"chrome.storage.session.get('fixtureHostWakeCount').then(v => v.fixtureHostWakeCount)",awaitPromise:true,returnByValue:true},sessionId);
         if (!Number.isInteger(workerCount.result?.value) || workerCount.result.value > 1) throw new Error('后台观察对照事件计数无效');
-        if (hostUiRequiredApi && (pageAfterWorkerWake !== 1 || workerCount.result.value !== 1)) throw new Error('必需 API 的后台唤醒对照未收到事件');
+        if ((hostUiRequiredApi || process.env.ALAXEE_LAB_OPTIONAL_BASELINE === '1') &&
+            (pageAfterWorkerWake !== 1 || workerCount.result.value !== 1)) throw new Error('必需 API 或无 host 辅助扩展的后台唤醒对照未收到事件');
         console.log(`隔离 Edge 仅重启扩展后台（webRequest=${hostUiRequiredApi ? '必需' : '可选'}）：后台监听器已注册；同一独立合成请求页面监听器=${pageAfterWorkerWake}、后台监听器=${workerCount.result.value} 个完成事件；浏览器本身未重启。`);
         if (extensionReloadLab) {
           // Reload only the disposable extension, not Edge. Unlike stopping a

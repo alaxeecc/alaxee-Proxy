@@ -200,6 +200,32 @@ jobs:
           fi
           exit "$status"
 
+      # Diagnostic only: an inert second extension has required webRequest but
+      # no host access. It ships nowhere and cannot observe fixture hosts.
+      - name: Compare optional API with inert required-API extension
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_OPTIONAL_BASELINE: "1"
+          ALAXEE_LAB_HOST_UI: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-api-helper.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-api-helper.log"
+          details=$(tail -15 "$RUNNER_TEMP/edge-api-helper.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge inert required API contrast::$details"
+          else
+            echo "::error title=Edge inert required API contrast::$details"
+          fi
+          exit "$status"
+
       # Contrast only in a second disposable extension: required webRequest API,
       # with the same first-time optional host UI sequence as above.
       - name: Compare host permission UI with required observation API
