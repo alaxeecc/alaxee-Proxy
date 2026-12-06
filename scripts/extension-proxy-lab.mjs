@@ -229,8 +229,9 @@ try {
     await copyFile(join(root, "scripts/smart-alternating-lab.mjs"), join(extension, "scripts/smart-alternating-lab.mjs"));
     await copyFile(join(root, "src/smart-proxy-identity.js"), join(extension, "src/smart-proxy-identity.js"));
     await copyFile(join(root, "tests/fixtures/browser-lab/alternating-worker.js"), join(extension, "alternating-worker.js"));
+    await copyFile(join(root, "tests/fixtures/browser-lab/restart-recovery-worker.js"), join(extension, "restart-recovery-worker.js"));
     const backgroundPath = join(extension, "background.js");
-    await writeFile(backgroundPath, `${await readFile(backgroundPath, "utf8")}\nimport "./alternating-worker.js";\n`);
+    await writeFile(backgroundPath, `${await readFile(backgroundPath, "utf8")}\nimport "./alternating-worker.js";\nimport "./restart-recovery-worker.js";\n`);
   }
   if (optionalApi && process.env.ALAXEE_LAB_RESTART_AFTER_GRANT === "1") {
     // Only the copied test worker observes the synthetic URL and stores a
@@ -747,21 +748,60 @@ try {
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
       for (let i=1; i<=3; i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
       if ((await autoMessage({type:'LAB_ALTERNATING_STATE'})).route !== 'direct') throw new Error("重启对照未进入直连试验");
-      await cdp.send("ServiceWorker.enable", {}, sessionId);
-      await cdp.send("ServiceWorker.stopAllWorkers", {}, sessionId);
-      let workerStopped = false;
-      const workerStopUntil = Date.now() + 10000;
-      do {
-        const targets = await cdp.send("Target.getTargets");
-        workerStopped = !targets.targetInfos.some(target => target.type === 'service_worker' && target.url === `chrome-extension://${extensionId}/background.js`);
-        if (!workerStopped) await new Promise(done => setTimeout(done,100));
-      } while (!workerStopped && Date.now() < workerStopUntil);
-      if (!workerStopped) throw new Error("重启对照未确认后台停止");
+      async function stopFixtureWorker() {
+        await cdp.send("ServiceWorker.enable", {}, sessionId);
+        await cdp.send("ServiceWorker.stopAllWorkers", {}, sessionId);
+        let workerStopped = false;
+        const workerStopUntil = Date.now() + 10000;
+        do {
+          const targets = await cdp.send("Target.getTargets");
+          workerStopped = !targets.targetInfos.some(target => target.type === 'service_worker' && target.url === `chrome-extension://${extensionId}/background.js`);
+          if (!workerStopped) await new Promise(done => setTimeout(done,100));
+        } while (!workerStopped && Date.now() < workerStopUntil);
+        if (!workerStopped) throw new Error("重启对照未确认后台停止");
+      }
+      await stopFixtureWorker();
       const restartedFetch = await cdp.send("Runtime.evaluate", {expression:"fetch('/lab-alternating',{cache:'no-store'}).then(r=>r.text()).catch(()=>'FAILED')",awaitPromise:true,returnByValue:true},autoSession);
       if (restartedFetch.exceptionDetails || restartedFetch.result?.value !== 'DIRECT_FIXTURE') throw new Error("重启对照的独立请求没有按保留的直连 PAC 执行");
       const restarted = await autoMessage({type:'LAB_ALTERNATING_STATE'});
       if (restarted.route !== null || restarted.handled !== 0) throw new Error("重启对照未重现临时后台内存状态丢失");
       console.log("隔离 Edge 后台重启风险对照：直连试验时停止实验后台，后续请求仍走保留的直连 PAC，而唤醒后的后台状态已丢失；不能将该实验后台用于产品。");
+      async function recoveryMessage(message) {
+        const result = await cdp.send("Runtime.evaluate", {expression:`chrome.runtime.sendMessage(${JSON.stringify(message)})`,awaitPromise:true,returnByValue:true},sessionId);
+        if (result.exceptionDetails || !result.result?.value?.status) throw new Error("实验恢复后台未响应");
+        return result.result.value.status;
+      }
+      async function currentProxy() {
+        const result = await cdp.send("Runtime.evaluate", {expression:'chrome.proxy.settings.get({incognito:false})',awaitPromise:true,returnByValue:true},sessionId);
+        if (result.exceptionDetails || result.result?.value?.levelOfControl !== 'controlled_by_this_extension') throw new Error("实验恢复缺少代理控制权");
+        return result.result.value.value;
+      }
+      async function configMatches(value) {
+        const result = await cdp.send("Runtime.evaluate", {expression:`(async () => globalThis.labCore.isOwnedProxyConfig(await chrome.proxy.settings.get({incognito:false}), ${JSON.stringify(value)}))()`,awaitPromise:true,returnByValue:true},sessionId);
+        return result.result?.value === true;
+      }
+      async function armTrialRecovery() {
+        await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
+        for (let i=1; i<=3; i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
+        if ((await autoMessage({type:'LAB_ALTERNATING_STATE'})).route !== 'direct') throw new Error("恢复对照未进入直连试验");
+        if (await recoveryMessage({type:'LAB_RECOVERY_ARM',expected:await currentProxy(),fallback:proxyConfig}) !== 'armed') throw new Error("恢复对照未保存意图");
+      }
+      // This fixture arms AFTER the write solely to test startup behavior; it
+      // is not a crash-safe write-ahead journal and cannot protect that gap.
+      await armTrialRecovery();
+      await stopFixtureWorker();
+      if (await recoveryMessage({type:'LAB_RECOVERY_STATE'}) !== 'restored' || !await configMatches(proxyConfig)) throw new Error("重启后相同配置未保守恢复代理");
+      const afterRestore = await cdp.send("Runtime.evaluate", {expression:"fetch('/lab-alternating',{cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true},autoSession);
+      if (afterRestore.exceptionDetails || afterRestore.result?.value !== 'PROXY_FIXTURE') throw new Error("恢复后的独立请求没有走代理");
+      // Simulate a user/other writer replacing the PAC before shutdown. Startup
+      // must report conflict and leave that unrelated exact configuration alone.
+      await armTrialRecovery();
+      const replace = await cdp.send("Runtime.evaluate", {expression:`chrome.proxy.settings.set({value:${JSON.stringify(directConfig)},scope:'regular'})`,awaitPromise:true},sessionId);
+      if (replace.exceptionDetails || !await configMatches(directConfig)) throw new Error("恢复冲突对照未设置不同配置");
+      await stopFixtureWorker();
+      if (await recoveryMessage({type:'LAB_RECOVERY_STATE'}) !== 'conflict' || !await configMatches(directConfig)) throw new Error("恢复冲突时改写了不同配置");
+      await recoveryMessage({type:'LAB_RECOVERY_CLEAR'});
+      console.log("隔离 Edge 恢复对照：唤醒后仅当完整配置和控制权匹配时恢复代理；预先替换配置则报告冲突且不改写。读写非原子，首个唤醒请求可能先于恢复，仅为实验。");
       await autoMessage({type:'LAB_ALTERNATING_STOP'});
       const restoreProxy = await cdp.send("Runtime.evaluate", {expression:`chrome.proxy.settings.set({value:${JSON.stringify(proxyConfig)},scope:'regular'})`,awaitPromise:true},sessionId);
       if (restoreProxy.exceptionDetails) throw new Error("重启对照清理代理设置失败");
