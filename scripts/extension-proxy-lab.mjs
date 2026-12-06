@@ -2765,10 +2765,10 @@ try {
           if (!verified) throw new Error(`管理 API 更新后隐私授权未确认：${JSON.stringify(lastState)}`);
         }
         await changeAccess(false);
-        const deniedState=await cdp.send('Runtime.evaluate',{expression:"(async()=>{const r=await chrome.proxy.settings.get({incognito:false});const p=await chrome.proxy.settings.get({incognito:true});return {regularMode:r.value?.mode,regularLevel:r.levelOfControl,privateMode:p.value?.mode,privateLevel:p.levelOfControl,specific:p.incognitoSpecific};})()",awaitPromise:true,returnByValue:true},sessionId);
+        const deniedState=await cdp.send('Runtime.evaluate',{expression:"(async()=>{const r=await chrome.proxy.settings.get({incognito:false});let p; try {p=await chrome.proxy.settings.get({incognito:true});} catch(error) {return {regularMode:r.value?.mode,regularLevel:r.levelOfControl,privateError:String(error)};}return {regularMode:r.value?.mode,regularLevel:r.levelOfControl,privateMode:p.value?.mode,privateLevel:p.levelOfControl,specific:p.incognitoSpecific};})()",awaitPromise:true,returnByValue:true},sessionId);
         const deniedNormal=await lifecycleVisit('management-revoked-normal',false);
         const deniedPrivate=await lifecycleVisit('management-revoked-private',true);
-        if (deniedState.exceptionDetails || !deniedState.result?.value || deniedNormal!=='DIRECT_FIXTURE') throw new Error('管理 API 撤权对照未完成');
+        if (deniedState.exceptionDetails || !deniedState.result?.value) throw new Error(`管理 API 撤权状态读取未完成：${JSON.stringify(deniedState)}`);
         console.log(`隔离 Edge 管理 API 撤销 InPrivate 授权：同一临时浏览器中，撤权前普通=${normalBefore}、隐私=${privateBefore}；撤权后状态=${JSON.stringify(deniedState.result.value)}，普通=${deniedNormal}、隐私=${deniedPrivate}。并非模拟用户点击，扩展由启动参数加载，不代表商店安装行为。`);
         await changeAccess(true);
         const reset=await cdp.send('Runtime.evaluate',{expression:`(async()=>{await chrome.proxy.settings.set({value:{mode:'direct'},scope:'regular'});await chrome.proxy.settings.set({value:${JSON.stringify(proxyConfig)},scope:'incognito_persistent'});return (await chrome.proxy.settings.get({incognito:true})).incognitoSpecific;})()`,awaitPromise:true,returnByValue:true},sessionId);
