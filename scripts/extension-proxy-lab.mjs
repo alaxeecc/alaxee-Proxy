@@ -245,7 +245,9 @@ try {
     // Only the copied test worker observes the synthetic URL and stores a
     // counter. Production worker and package remain unchanged.
     const backgroundPath = join(extension, "background.js");
-    await writeFile(backgroundPath, `${await readFile(backgroundPath, "utf8")}\nimport "./lab-worker.js";\n`);
+    await copyFile(join(root, "src/smart-proxy-identity.js"), join(extension, "src/smart-proxy-identity.js"));
+    await copyFile(join(root, "tests/fixtures/browser-lab/permission-recovery-worker.js"), join(extension, "permission-recovery-worker.js"));
+    await writeFile(backgroundPath, `${await readFile(backgroundPath, "utf8")}\nimport "./lab-worker.js";\nimport "./permission-recovery-worker.js";\n`);
     await writeFile(join(extension, "lab-worker.js"), `
       if (chrome.webRequest?.onCompleted) {
         chrome.webRequest.onCompleted.addListener((d) => {
@@ -542,6 +544,73 @@ try {
         await visit();
         await expectWorkerIncrement(observed);
         console.log("隔离 Edge：可选权限已获准并重启后，实验后台停止后可由本机合成事件唤醒并计数；未测试真实网站。");
+        // Test the permissions.onRemoved event in the disposable worker. The
+        // harness arms only synthetic settings and does not touch user data.
+        const fallback = buildChromeProxyConfig({...settings,whitelist:[]});
+        const changed = structuredClone(config);
+        changed.pacScript.data += '\n// unrelated fixture write';
+        async function setPermissionConfig(value) {
+          const state = await cdp.send("Runtime.evaluate", {expression:`(async () => { await chrome.proxy.settings.set({value:${JSON.stringify(value)},scope:'regular'}); return globalThis.labCore.isOwnedProxyConfig(await chrome.proxy.settings.get({incognito:false}), ${JSON.stringify(value)}); })()`,awaitPromise:true,returnByValue:true},sessionId);
+          if (state.exceptionDetails || state.result?.value !== true) throw new Error("权限恢复对照设置未生效");
+        }
+        async function armPermissionRecovery() {
+          const result = await cdp.send("Runtime.evaluate", {expression:`chrome.storage.session.set({fixturePermissionRecoveryIntent:{expected:${JSON.stringify(config)},fallback:${JSON.stringify(fallback)}},fixturePermissionRecoveryResult:'pending'})`,awaitPromise:true},sessionId);
+          if (result.exceptionDetails) throw new Error("权限恢复对照未保存意图");
+        }
+        async function stopPermissionWorker() {
+          await cdp.send("ServiceWorker.stopAllWorkers", {}, sessionId);
+          const end = Date.now() + 10000;
+          do {
+            const targets = await cdp.send("Target.getTargets");
+            if (!targets.targetInfos.some(target => target.type === 'service_worker' && target.url === `chrome-extension://${extensionId}/background.js`)) return;
+            await new Promise(done => setTimeout(done,100));
+          } while (Date.now() < end);
+          throw new Error("权限恢复对照后台未停止");
+        }
+        async function revokeAndWait(expected) {
+          const removal = await cdp.send("Runtime.evaluate", {expression:`chrome.permissions.remove(${JSON.stringify(permissions)})`,awaitPromise:true,returnByValue:true},sessionId);
+          if (removal.exceptionDetails || removal.result?.value !== true || await hasPermission()) throw new Error("权限恢复对照未撤销权限");
+          let state;
+          const end = Date.now() + 5000;
+          do {
+            const value = await cdp.send("Runtime.evaluate", {expression:"chrome.storage.session.get('fixturePermissionRecoveryResult')",awaitPromise:true,returnByValue:true},sessionId);
+            state = value.result?.value?.fixturePermissionRecoveryResult;
+            if (state !== 'pending') break;
+            await new Promise(done => setTimeout(done,50));
+          } while (Date.now() < end);
+          if (state !== expected) throw new Error(`权限撤销处理结果不符：期望=${expected}，实际=${state}`);
+        }
+        async function matchesPermissionConfig(value) {
+          const result = await cdp.send("Runtime.evaluate", {expression:`(async () => globalThis.labCore.isOwnedProxyConfig(await chrome.proxy.settings.get({incognito:false}),${JSON.stringify(value)}))()`,awaitPromise:true,returnByValue:true},sessionId);
+          return result.result?.value === true;
+        }
+        await setPermissionConfig(config);
+        await armPermissionRecovery();
+        await stopPermissionWorker();
+        await revokeAndWait('restored');
+        if (!await matchesPermissionConfig(fallback)) throw new Error("权限撤销后未恢复代理配置");
+        const {targetId: proxyAfterRevoke} = await cdp.send("Target.createTarget", {url:`http://route.alaxee.test:${originPort}/lab-permission`});
+        const {sessionId: proxyAfterSession} = await cdp.send("Target.attachToTarget", {targetId:proxyAfterRevoke,flatten:true});
+        let proxyAfterReady = false;
+        const proxyAfterUntil = Date.now() + 20000;
+        do {
+          try { const page = await cdp.send("Runtime.evaluate", {expression:"document.readyState === 'complete' && document.body?.innerText === 'PROXY_FIXTURE'",returnByValue:true},proxyAfterSession); proxyAfterReady = page.result?.value === true; }
+          catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+          if (!proxyAfterReady) await new Promise(done => setTimeout(done,100));
+        } while (!proxyAfterReady && Date.now() < proxyAfterUntil);
+        if (!proxyAfterReady) throw new Error("权限撤销恢复后的独立请求未走代理");
+        await cdp.send("Target.closeTarget", {targetId:proxyAfterRevoke});
+        await grant();
+        await setPermissionConfig(changed);
+        await armPermissionRecovery();
+        await stopPermissionWorker();
+        await revokeAndWait('conflict');
+        if (!await matchesPermissionConfig(changed)) throw new Error("权限撤销冲突对照改写了不同设置");
+        const clear = await cdp.send("Runtime.evaluate", {expression:"chrome.storage.session.remove(['fixturePermissionRecoveryIntent','fixturePermissionRecoveryResult'])",awaitPromise:true},sessionId);
+        if (clear.exceptionDetails) throw new Error("权限恢复对照清理失败");
+        await grant();
+        await setPermissionConfig(config);
+        console.log("隔离 Edge 权限撤销恢复对照：停止临时后台后撤销可选 API，事件唤醒后台并在配置完全匹配时恢复代理；预先替换配置则报告冲突，不改写。仅本机测试，读取与写入仍非原子。");
       }
       console.log("隔离 Edge 可选权限实验：授予后可观察、撤销后不再收到事件、重新授予后恢复；仅该实验的虚构域名 host 权限为必需权限，未测试 host 授权提示。");
     }
