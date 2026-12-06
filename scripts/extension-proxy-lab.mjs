@@ -448,8 +448,12 @@ try {
           const start = await cdp.send("Runtime.evaluate", {expression:`globalThis.fixtureHostDecision = chrome.permissions.request(${JSON.stringify(hostPermission)}).catch(() => 'error'); true`,userGesture:true,returnByValue:true},sessionId);
           if (start.exceptionDetails || start.result?.value !== true) throw new Error("host 授权提示未发起");
           await new Promise(done => setTimeout(done,1000));
-          const keypress = spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),key],{encoding:'utf8',timeout:5000,env:process.env});
-          if (keypress.status !== 0) throw new Error(`隔离授权提示按键失败：${keypress.stderr}`);
+          const keys = expected ? ['Tab',key] : [key];
+          for (const nextKey of keys) {
+            const keypress = spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),nextKey],{encoding:'utf8',timeout:5000,env:process.env});
+            if (keypress.status !== 0) throw new Error(`隔离授权提示按键失败：${keypress.stderr}`);
+            await new Promise(done => setTimeout(done,150));
+          }
           const decision = await cdp.send("Runtime.evaluate", {expression:'globalThis.fixtureHostDecision',awaitPromise:true,returnByValue:true},sessionId);
           if (decision.exceptionDetails || decision.result?.value !== expected || await hasHostPermission() !== expected) throw new Error(`host 授权提示结果不符：按键=${key}，结果=${JSON.stringify(decision.result?.value)}`);
         }
