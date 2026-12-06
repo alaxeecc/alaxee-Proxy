@@ -139,6 +139,13 @@ async function startFixture(label) {
       res.writeHead(200, {'Content-Type':'application/javascript','Cache-Control':'no-store'});
       res.end(`self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
         self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+        self.addEventListener('message', event => {
+          if (event.data?.type !== 'FIXTURE_NETWORK' || !event.ports[0]) return;
+          const target = new URL(event.data.url);
+          if (target.hostname !== 'route.alaxee.test' || target.pathname !== '/lab-alternating') return;
+          event.waitUntil(fetch(target.href, {cache:'no-store'}).then(r => r.text()).then(
+            body => event.ports[0].postMessage(body), () => event.ports[0].postMessage('FAILED')));
+        });
         self.addEventListener('fetch', event => {
           const url = new URL(event.request.url);
           if (url.hostname === 'route.alaxee.test' && url.pathname === '/lab-alternating' && url.searchParams.get('sw') === '1') {
@@ -1560,6 +1567,29 @@ try {
         if (!controlled) await new Promise(done=>setTimeout(done,100));
       } while(!controlled && Date.now()<controlledUntil);
       if (!controlled) throw new Error('页面 service worker 未取得对测试页面的控制');
+      // Distinguish a worker-initiated network request from a synthesized page
+      // response. It is a single explicit local fixture request, never a replay.
+      const swObserver=await cdp.send('Runtime.evaluate',{expression:`(() => {
+        globalThis.swNetworkEvents=[];
+        chrome.webRequest.onCompleted.addListener(d=>{
+          if (new URL(d.url).searchParams.get('sw-network')==='1') swNetworkEvents.push({tabId:d.tabId,type:d.type,fromCache:d.fromCache});
+        },{urls:['http://route.alaxee.test/*']}); return true;
+      })()`,returnByValue:true},sessionId);
+      if (swObserver.exceptionDetails || swObserver.result?.value!==true) throw new Error('页面 worker 网络观察器未就绪');
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
+      const swNetworkUrl=`http://route.alaxee.test:${originPort}/lab-alternating?sw-network=1`;
+      const swNetworkBefore=alternatingProxy;
+      const swNetwork=await cdp.send('Runtime.evaluate',{expression:`new Promise(resolve=>{
+        const channel=new MessageChannel(); const timer=setTimeout(()=>resolve('TIMEOUT'),5000);
+        channel.port1.onmessage=event=>{clearTimeout(timer); channel.port1.close(); resolve(event.data);};
+        navigator.serviceWorker.controller.postMessage({type:'FIXTURE_NETWORK',url:${JSON.stringify(swNetworkUrl)}},[channel.port2]);
+      })`,awaitPromise:true,returnByValue:true},swSession);
+      if (swNetwork.exceptionDetails || swNetwork.result?.value!=='PROXY_FIXTURE' || alternatingProxy!==swNetworkBefore+1) throw new Error('页面 worker 发起的本机网络请求未走代理');
+      await new Promise(done=>setTimeout(done,500));
+      const swNetworkEvents=(await cdp.send('Runtime.evaluate',{expression:'swNetworkEvents',returnByValue:true},sessionId)).result?.value;
+      const swNetworkState=await autoMessage({type:'LAB_ALTERNATING_STATE'});
+      if (!Array.isArray(swNetworkEvents) || swNetworkEvents.length>1 || swNetworkState.handled>1 || swNetworkState.route!=='proxy') throw new Error('页面 worker 网络观察结果异常');
+      console.log(`隔离 Edge 页面 worker 主动网络请求对照：服务器收到代理请求，完成事件=${JSON.stringify(swNetworkEvents)}，实验后台计入=${swNetworkState.handled}；只覆盖本机合成请求。`);
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings,shortTrial:true});
       for (let i=1;i<=3;i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
       if ((await autoMessage({type:'LAB_ALTERNATING_STATE'})).route!=='direct') throw new Error('页面 service worker 对照未进入直连试验');
