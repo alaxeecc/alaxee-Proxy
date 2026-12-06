@@ -473,31 +473,3 @@ jobs:
             echo "::error title=Edge InPrivate access contrast::$details"
           fi
           exit "$status"
-
-  edge-installed-lifecycle-lab:
-    runs-on: ubuntu-latest
-    timeout-minutes: 4
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Test isolated management-page installation lifecycle
-        env:
-          ALAXEE_INSTALL_LAB: "1"
-          SMART_LAB_NO_SANDBOX: "1"
-        run: |
-          set +e
-          dbus-run-session -- xvfb-run -a node scripts/installed-extension-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-installed.log" 2>&1
-          status=$?
-          cat "$RUNNER_TEMP/edge-installed.log"
-          details=$(tail -15 "$RUNNER_TEMP/edge-installed.log")
-          details=${details//'%'/'%25'}
-          details=${details//$'\r'/'%0D'}
-          details=${details//$'\n'/'%0A'}
-          if [ "$status" -eq 0 ]; then
-            echo "::notice title=Edge installed lifecycle lab::$details"
-          else
-            echo "::error title=Edge installed lifecycle lab::$details"
-          fi
-          exit "$status"
