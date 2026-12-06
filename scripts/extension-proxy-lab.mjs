@@ -321,7 +321,10 @@ try {
       const limit = Date.now() + 5000;
       while (await count() < 1 && Date.now() < limit) await new Promise((done) => setTimeout(done, 100));
       const firstCount = await count();
-      if (firstCount !== 1) throw new Error(`授予权限后测试事件数不符：${firstCount}`);
+      if (firstCount !== 1) {
+        const diagnostic = await cdp.send("Runtime.evaluate", { expression:`(async () => ({api:await chrome.permissions.contains({permissions:['webRequest']}), host:await chrome.permissions.contains({origins:['http://route.alaxee.test/*']}), listener:chrome.webRequest.onCompleted.hasListener(permissionListener)}))()`,awaitPromise:true,returnByValue:true }, sessionId);
+        throw new Error(`授予权限后测试事件数不符：${firstCount}，状态=${JSON.stringify(diagnostic.result?.value)}`);
+      }
       const removed = await cdp.send("Runtime.evaluate", { expression:`chrome.permissions.remove(${JSON.stringify(permissions)})`, awaitPromise:true, returnByValue:true }, sessionId);
       if (removed.exceptionDetails || removed.result?.value !== true || await hasPermission()) throw new Error("可选观察权限未撤销");
       await visit();
