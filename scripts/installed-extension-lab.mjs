@@ -57,11 +57,21 @@ try {
   const manager=await page('edge://extensions/');
   await until(()=>evaluate(manager.session,"Boolean(chrome.developerPrivate && document.readyState==='complete')"),'扩展管理页');
   await evaluate(manager.session,'chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true}).then(()=>true)');
+  await until(()=>evaluate(manager.session,'chrome.developerPrivate.getProfileConfiguration().then(info=>info.inDeveloperMode && info.canLoadUnpacked)'),'开发者模式');
   // A genuine drop on this isolated management page should install an unpacked
   // fixture persistently. No --load-extension command-line flag is used.
+  await evaluate(manager.session,`(()=>{globalThis.fixtureDrag=[];for(const name of ['dragenter','dragover','drop']) document.addEventListener(name,e=>{
+    const item=e.dataTransfer?.items?.[0]; const entry=item?.webkitGetAsEntry?.();
+    fixtureDrag.push({name,types:[...(e.dataTransfer?.types??[])],files:e.dataTransfer?.files?.length??0,kind:item?.kind??null,directory:entry?.isDirectory??null});
+  },true);return true;})()`);
   const drag={items:[],files:[extension],dragOperationsMask:1};
   for (const type of ['dragEnter','dragOver','drop']) await cdp.send('Input.dispatchDragEvent',{type,x:200,y:200,data:drag},manager.session);
-  await until(()=>evaluate(manager.session,`chrome.developerPrivate.getExtensionsInfo({includeDisabled:true}).then(items=>items.some(x=>x.id===${JSON.stringify(id)}))`),'临时扩展安装');
+  try {
+    await until(()=>evaluate(manager.session,`chrome.developerPrivate.getExtensionsInfo({includeDisabled:true}).then(items=>items.some(x=>x.id===${JSON.stringify(id)}))`),'临时扩展安装');
+  } catch(error) {
+    const events=await evaluate(manager.session,'globalThis.fixtureDrag').catch(()=>null);
+    throw new Error(`${error.message}，拖放事件=${JSON.stringify(events)}`);
+  }
   await evaluate(manager.session,`chrome.developerPrivate.updateExtensionConfiguration({extensionId:${JSON.stringify(id)},incognitoAccess:true}).then(()=>true)`);
   const fixture=await page(`chrome-extension://${id}/fixture.html`);
   await until(()=>evaluate(fixture.session,"location.protocol==='chrome-extension:' && Boolean(chrome.proxy?.settings)"),'扩展测试页');
