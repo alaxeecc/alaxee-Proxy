@@ -83,3 +83,14 @@ test('rejects malformed values and copies caller-owned configuration',async()=>{
   const next=pac('immutable'), pending=writer.apply(next); next.pacScript.data='altered';
   assert.equal((await pending).status,'applied'); assert.deepEqual(f.proxy,pac('immutable'));
 });
+
+test('uncertain write disables later automatic writes until recovery',async()=>{
+  const f=setup(), writer=createSmartBetaWriter(f.io);assert.equal((await writer.start(base)).status,'started');
+  const original=f.io.writeProxy;f.io.writeProxy=async value=>{await original(value);throw new Error('unknown result');};
+  await assert.rejects(writer.apply(pac('uncertain')),/unknown result/);
+  assert.equal(writer.active,false);
+  assert.equal((await writer.apply(pac('later'))).status,'cancelled');
+  assert.deepEqual(f.proxy,pac('uncertain'));
+  f.io.writeProxy=original;assert.equal((await writer.recover()).status,'restored');
+  assert.deepEqual(f.proxy,base);
+});

@@ -81,6 +81,7 @@ export function createSmartBetaWriter(io) {
     if (!valid(value)) return Promise.reject(new TypeError('invalid proxy configuration'));
     const next=copy(value), token=generation;
     return enqueue(async()=>{
+      try {
       if (!active || !journal || token!==generation) return {status:'cancelled'};
       const current=await io.readProxy();
       if (token!==generation || !active) return {status:'cancelled'};
@@ -99,6 +100,12 @@ export function createSmartBetaWriter(io) {
       await io.writeJournal(copy(confirmed));
       journal=confirmed;
       return {status:'applied'};
+      } catch (error) {
+        // Browser or storage failures can leave an uncertain write. Require
+        // explicit recovery before accepting any more automatic writes.
+        active=false;
+        throw error;
+      }
     });
   }
   return {start,apply,stop,recover,get active() {return active;}};
