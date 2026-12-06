@@ -183,12 +183,13 @@ try {
   if (optionalApi && process.env.ALAXEE_LAB_DISABLE_WEBREQUEST_OPT === "1") args.push("--disable-features=OptimizeWebRequestProxy");
   if (process.env.ALAXEE_LAB_HEADED !== "1") args.push("--headless=new");
   if (process.env.SMART_LAB_NO_SANDBOX === "1") args.push("--no-sandbox");
-  child = spawn(binary, args, { stdio: ["ignore", "ignore", "pipe"],
+  const browserOptions = { stdio: ["ignore", "ignore", "pipe"],
     env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir, LANG: "C",
       ...(process.env.DISPLAY ? { DISPLAY: process.env.DISPLAY } : {}),
       ...(process.env.XAUTHORITY ? { XAUTHORITY: process.env.XAUTHORITY } : {}),
       ...(process.env.DBUS_SESSION_BUS_ADDRESS ? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS } : {}),
-      ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}) } });
+      ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}) } };
+  child = spawn(binary, args, browserOptions);
   cdp = await createCdp(await devtoolsUrl(child));
   const deadline = Date.now() + 10000;
   let worker;
@@ -200,7 +201,7 @@ try {
   } while (!worker && Date.now() < deadline);
   if (!worker) throw new Error("浏览器未加载扩展后台；不能将该实验记为通过");
   const { targetId } = await cdp.send("Target.createTarget", { url: `chrome-extension://${extensionId}/lab.html` });
-  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+  let { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   const pageDeadline = Date.now() + 35000;
   let ready = false, diagnostics;
   do {
@@ -274,6 +275,27 @@ try {
       }
       if (await hasPermission()) throw new Error("可选观察权限不应默认授予");
       await grant();
+      if (process.env.ALAXEE_LAB_RESTART_AFTER_GRANT === "1") {
+        // Test-only browser restart with the same disposable profile. This is
+        // not a product workaround and must not touch a user's browser.
+        const exited = new Promise((done) => child.once("exit", done));
+        cdp.close();
+        child.kill("SIGTERM");
+        await timeout(exited, 10000, "实验浏览器未退出");
+        child = spawn(binary, args, browserOptions);
+        cdp = await createCdp(await devtoolsUrl(child));
+        const newPage = await cdp.send("Target.createTarget", {url:`chrome-extension://${extensionId}/lab.html`});
+        ({ sessionId } = await cdp.send("Target.attachToTarget", {targetId:newPage.targetId, flatten:true}));
+        let pageReady = false;
+        const end = Date.now() + 35000;
+        do {
+          try { const state = await cdp.send("Runtime.evaluate", {expression:"!!globalThis.labCore && !!chrome?.webRequest", returnByValue:true}, sessionId); pageReady = state.result?.value === true; }
+          catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+          if (!pageReady) await new Promise((done) => setTimeout(done, 150));
+        } while (!pageReady && Date.now() < end);
+        if (!pageReady || !await hasPermission()) throw new Error("实验浏览器重启后权限或页面未就绪");
+        console.log("权限实验仅重启了隔离浏览器并保留其临时配置。");
+      }
       const setupPermission = await cdp.send("Runtime.evaluate", { expression: `(() => {
         globalThis.permissionEvents = [];
         globalThis.permissionAllEvents = [];
