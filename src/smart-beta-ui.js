@@ -89,7 +89,8 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
       cancelButton.disabled=true;
       if(result?.status==='completed'){
         const description=make('p','同一地址各 4 次普通配置和 4 次智能配置，顺序交错；不等于页面加载或真实路线。成功请求的中位数与 P90 不包含失败；失败数单独列出。');
-        const rows=result.results.map((r,i)=>make('p',`地址 ${r.target}（智能配置开始时策略：${result.planned?.[i]==='direct'?'暂定直连':'代理'}）：普通 ${r.baseline.successes}/${r.baseline.attempts} 成功，中位数 ${r.baseline.medianMs??'—'} ms，P90 ${r.baseline.p90Ms??'—'} ms；智能 ${r.smart.successes}/${r.smart.attempts} 成功，中位数 ${r.smart.medianMs??'—'} ms，P90 ${r.smart.p90Ms??'—'} ms。`));
+        const failureText=s=>s.failures ? `（失败：HTTP ${s.failuresByReason?.http??0}，超时 ${s.failuresByReason?.timeout??0}，超限 ${s.failuresByReason?.oversize??0}，网络或跳转 ${s.failuresByReason?.network??0}）` : '';
+        const rows=result.results.map((r,i)=>make('p',`地址 ${r.target}（智能配置开始时策略：${result.planned?.[i]==='direct'?'暂定直连':'代理'}）：普通 ${r.baseline.successes}/${r.baseline.attempts} 成功，中位数 ${r.baseline.medianMs??'—'} ms，P90 ${r.baseline.p90Ms??'—'} ms${failureText(r.baseline)}；智能 ${r.smart.successes}/${r.smart.attempts} 成功，中位数 ${r.smart.medianMs??'—'} ms，P90 ${r.smart.p90Ms??'—'} ms${failureText(r.smart)}。`));
         compareResult.replaceChildren(description,...rows,make('p','样本仅各 4 次，P90 即最大值；结果可能受时间、连接复用、DNS 和系统 VPN 等干扰。策略是代理时两组可能没有路线差异；仅用于对照这些资源，不能证明总体体验或出口。'));
       }else compareResult.textContent=({cancelled:'测试已取消，已尝试恢复智能配置。', 'invalid-targets':'地址无效：请填 1 至 3 个不同的 HTTPS 地址，不含查询、片段、凭据或端口。', 'not-ready':'请先开启智能试用并等待配置更新完成。', 'recovery-required':'测试中断或恢复未确认，请立即停止试用并检查浏览器代理设置。'})[result?.status]??'测试未完成；已尝试恢复智能配置，请检查代理设置。';
       refresh();

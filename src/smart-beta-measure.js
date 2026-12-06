@@ -23,7 +23,9 @@ export function validateComparisonTargets(input) {
 function median(a){const sorted=[...a].sort((x,y)=>x-y),n=sorted.length;return n%2 ? sorted[(n-1)/2] : (sorted[n/2-1]+sorted[n/2])/2;}
 function stats(attempts){
   const successful=attempts.filter(x=>x.ok).map(x=>x.ms).sort((a,b)=>a-b);
-  return {attempts:attempts.length,successes:successful.length,failures:attempts.length-successful.length,
+  const failuresByReason={http:0,timeout:0,oversize:0,network:0};
+  for(const attempt of attempts)if(!attempt.ok)failuresByReason[attempt.reason]++;
+  return {attempts:attempts.length,successes:successful.length,failures:attempts.length-successful.length,failuresByReason,
     medianMs:successful.length?Math.round(median(successful)):null,
     p90Ms:successful.length?Math.round(successful[Math.ceil(successful.length*0.9)-1]):null};
 }
@@ -48,7 +50,7 @@ export async function compareTargets({targets,switchMode,verify,probe,signal}){
         check();const outcome=await probe(urls[index],signal);
         check();if(await verify(mode)!==true)throw new Error('configuration changed during request');
         if(!outcome || typeof outcome.ok!=='boolean' || (outcome.ok && (!Number.isFinite(outcome.ms)||outcome.ms<0||outcome.ms>120000)))throw new Error('invalid measurement');
-        rows[index][mode].push(outcome.ok?{ok:true,ms:outcome.ms}:{ok:false});
+        rows[index][mode].push(outcome.ok?{ok:true,ms:outcome.ms}:{ok:false,reason:['http','timeout','oversize','network'].includes(outcome.reason)?outcome.reason:'network'});
       }
     }
   }
@@ -60,17 +62,17 @@ export async function probeComparisonTarget(url,outerSignal,fetchImpl=fetch){
   const controller=new AbortController();
   const abort=()=>controller.abort();
   if(outerSignal?.aborted)controller.abort();else outerSignal?.addEventListener('abort',abort,{once:true});
-  const timer=setTimeout(abort,8000), start=performance.now();
+  let timedOut=false;const timer=setTimeout(()=>{timedOut=true;abort();},8000), start=performance.now();
   let reader;
   try{
     const response=await fetchImpl(url,{method:'GET',credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal});
-    if(!response.ok || response.redirected)return {ok:false};
+    if(!response.ok || response.redirected)return {ok:false,reason:'http'};
     let size=0;
     if(response.body){
       reader=response.body.getReader();
-      for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>2*1024*1024){await reader.cancel();return {ok:false};}}
+      for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>2*1024*1024){await reader.cancel();return {ok:false,reason:'oversize'};}}
     }
     return {ok:true,ms:performance.now()-start};
-  }catch{return {ok:false};}
+  }catch{return {ok:false,reason:timedOut?'timeout':'network'};}
   finally{clearTimeout(timer);outerSignal?.removeEventListener('abort',abort);if(reader)reader.releaseLock();}
 }
