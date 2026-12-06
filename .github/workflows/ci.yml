@@ -100,9 +100,9 @@ jobs:
           fi
           exit "$status"
 
-      # Separate experiment: the helper has no host permissions or listeners.
-      # This control does not establish that the standalone optional grant works.
-      - name: Compare optional observation API with inert control extension
+      # A restart of the disposable browser tests persisted optional grants and
+      # worker wake-up; it is not a workaround applied to a user's browser.
+      - name: Test optional observation after isolated browser restart
         env:
           ALAXEE_LAB_OBSERVE: "1"
           ALAXEE_LAB_OPTIONAL_API: "1"

@@ -155,6 +155,20 @@ try {
   // service workers cannot use dynamic import(). It is not part of the package.
   await writeFile(join(extension, "lab.html"), '<!doctype html><script type="module" src="lab.js"></script>');
   await writeFile(join(extension, "lab.js"), 'import * as core from "./src/core.js"; globalThis.labCore = core;');
+  if (optionalApi && process.env.ALAXEE_LAB_RESTART_AFTER_GRANT === "1") {
+    // Only the copied test worker observes the synthetic URL and stores a
+    // counter. Production worker and package remain unchanged.
+    const backgroundPath = join(extension, "background.js");
+    await writeFile(backgroundPath, `${await readFile(backgroundPath, "utf8")}\nimport "./lab-worker.js";\n`);
+    await writeFile(join(extension, "lab-worker.js"), `
+      if (chrome.webRequest?.onCompleted) {
+        chrome.webRequest.onCompleted.addListener((d) => {
+          if (new URL(d.url).pathname !== '/lab-permission') return;
+          chrome.storage.session.get('labCount').then(v => chrome.storage.session.set({labCount:(v.labCount || 0) + 1}));
+        }, {urls:['http://route.alaxee.test/*']});
+      }
+    `);
+  }
   let labExtensions = extension;
   if (optionalApi && process.env.ALAXEE_LAB_OPTIONAL_BASELINE === "1") {
     // Experimental control only: a second inert extension requests the API but
@@ -348,6 +362,36 @@ try {
       while (await count() < 1 && Date.now() < regrantLimit) await new Promise((done) => setTimeout(done, 100));
       const finalCount = await count();
       if (finalCount !== 1) throw new Error(`重新授权后测试事件数不符：${finalCount}`);
+      if (process.env.ALAXEE_LAB_RESTART_AFTER_GRANT === "1") {
+        async function workerCount() {
+          const state = await cdp.send("Runtime.evaluate", {expression:"chrome.storage.session.get('labCount').then(x => x.labCount || 0)",awaitPromise:true,returnByValue:true}, sessionId);
+          if (!Number.isInteger(state.result?.value)) throw new Error("实验后台计数不可读");
+          return state.result.value;
+        }
+        async function expectWorkerIncrement(previous) {
+          const end = Date.now() + 5000;
+          let current;
+          do { current = await workerCount(); if (current > previous) break; await new Promise((done) => setTimeout(done,100)); } while (Date.now() < end);
+          if (current !== previous + 1) throw new Error(`实验后台未观察到唯一请求：前=${previous}，后=${current}`);
+          return current;
+        }
+        const before = await workerCount();
+        await visit();
+        const observed = await expectWorkerIncrement(before);
+        await cdp.send("ServiceWorker.enable", {}, sessionId);
+        await cdp.send("ServiceWorker.stopAllWorkers", {}, sessionId);
+        const stopEnd = Date.now() + 10000;
+        let stopped = false;
+        do {
+          const targets = await cdp.send("Target.getTargets");
+          stopped = !targets.targetInfos.some((target) => target.type === "service_worker" && target.url === `chrome-extension://${extensionId}/background.js`);
+          if (!stopped) await new Promise((done) => setTimeout(done,100));
+        } while (!stopped && Date.now() < stopEnd);
+        if (!stopped) throw new Error("未确认实验扩展后台已停止");
+        await visit();
+        await expectWorkerIncrement(observed);
+        console.log("隔离 Edge：可选权限已获准并重启后，实验后台停止后可由本机合成事件唤醒并计数；未测试真实网站。");
+      }
       console.log("隔离 Edge 可选权限实验：授予后可观察、撤销后不再收到事件、重新授予后恢复；仅该实验的虚构域名 host 权限为必需权限，未测试 host 授权提示。");
     }
     const setup = await cdp.send("Runtime.evaluate", {
