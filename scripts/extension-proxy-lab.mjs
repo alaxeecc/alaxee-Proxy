@@ -72,6 +72,7 @@ async function createCdp(url) {
 }
 
 const observe = process.env.ALAXEE_LAB_OBSERVE === "1";
+const optionalApi = observe && process.env.ALAXEE_LAB_OPTIONAL_API === "1";
 const httpsPort = process.env.ALAXEE_LAB_HTTPS_PORT;
 if (httpsPort && (!observe || !/^\d{1,5}$/.test(httpsPort) || Number(httpsPort) < 1 || Number(httpsPort) > 65535)) {
   console.error("隔离 HTTPS 测试端口无效"); process.exit(2);
@@ -104,7 +105,7 @@ async function startFixture(label) {
       let body = "";
       req.on("data", (chunk) => { body += chunk.toString(); if (body.length > 4) req.destroy(); });
       req.on("end", () => { if (body === "TEST") postBodies++; req.socket.destroy(); });
-    } else if (hostname === "route.alaxee.test" && ["/lab-direct", "/lab-proxy", "/lab-alias", "/lab-post-page", "/lab-fallback", "/lab-recovery-next"].includes(url.pathname)) {
+    } else if (hostname === "route.alaxee.test" && ["/lab-direct", "/lab-proxy", "/lab-alias", "/lab-post-page", "/lab-fallback", "/lab-recovery-next", "/lab-permission"].includes(url.pathname)) {
       if (url.pathname === "/lab-recovery-next") {
         if (label === "DIRECT_FIXTURE") recoveryNextDirect++; else recoveryNextProxy++;
       }
@@ -143,7 +144,8 @@ try {
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   manifest.key = key.toString("base64");
   if (observe) {
-    manifest.permissions = [...manifest.permissions, "webRequest"];
+    if (optionalApi) manifest.optional_permissions = [...(manifest.optional_permissions ?? []), "webRequest"];
+    else manifest.permissions = [...manifest.permissions, "webRequest"];
     manifest.host_permissions = ["http://route.alaxee.test/*", "http://page.alaxee.test/*", "http://asset.alaxee.test/*", "http://redirect.alaxee.test/*", "https://secure.alaxee.test/*"];
   }
   await writeFile(manifestPath, JSON.stringify(manifest));
@@ -241,6 +243,71 @@ try {
     const externalPort = process.env.ALAXEE_LAB_LOCAL_PROXY_PORT;
     if (externalPort && (!/^\d{1,5}$/.test(externalPort) || Number(externalPort) < 1 || Number(externalPort) > 65535)) throw new Error("测试代理端口无效");
     const proxyPort = externalPort ? Number(externalPort) : localProxyPort;
+    if (optionalApi) {
+      // Test only the optional webRequest API permission. Synthetic host access
+      // is still required in this disposable manifest; no host-grant UI is tested.
+      const permissions = { permissions: ["webRequest"] };
+      async function hasPermission() {
+        const result = await cdp.send("Runtime.evaluate", { expression: `chrome.permissions.contains(${JSON.stringify(permissions)})`, awaitPromise: true, returnByValue: true }, sessionId);
+        if (result.exceptionDetails || typeof result.result?.value !== "boolean") throw new Error("可选权限状态无法读取");
+        return result.result.value;
+      }
+      async function grant() {
+        const result = await cdp.send("Runtime.evaluate", { expression: `chrome.permissions.request(${JSON.stringify(permissions)})`, userGesture: true, awaitPromise: true, returnByValue: true }, sessionId);
+        if (result.exceptionDetails || result.result?.value !== true || !await hasPermission()) throw new Error("隔离测试的可选观察权限未授予");
+      }
+      if (await hasPermission()) throw new Error("可选观察权限不应默认授予");
+      await grant();
+      const setupPermission = await cdp.send("Runtime.evaluate", { expression: `(() => {
+        globalThis.permissionEvents = [];
+        globalThis.permissionListener = d => { if (new URL(d.url).pathname === '/lab-permission') permissionEvents.push(d.statusCode); };
+        chrome.webRequest.onCompleted.addListener(permissionListener, {urls:['http://route.alaxee.test/*']});
+        return true;
+      })()`, returnByValue: true }, sessionId);
+      if (setupPermission.exceptionDetails || setupPermission.result?.value !== true) throw new Error("可选权限事件监听器未就绪");
+      const settings = { mode:"proxy", scheme:"http", host:"127.0.0.1", port:String(proxyPort),
+        whitelist:[{host:"route.alaxee.test",includeSubdomains:false}], blacklist:[] };
+      const config = buildChromeProxyConfig(settings);
+      const set = await cdp.send("Runtime.evaluate", { expression: `(async () => { await chrome.proxy.settings.set({value:${JSON.stringify(config)},scope:'regular'}); return true; })()`, awaitPromise: true, returnByValue: true }, sessionId);
+      if (set.exceptionDetails || set.result?.value !== true) throw new Error("权限实验代理设置失败");
+      const { targetId } = await cdp.send("Target.createTarget", { url:`http://route.alaxee.test:${originPort}/lab-post-page` });
+      const { sessionId: targetSession } = await cdp.send("Target.attachToTarget", { targetId, flatten:true });
+      let ready = false;
+      const until = Date.now() + 20000;
+      do {
+        try { const page = await cdp.send("Runtime.evaluate", {expression:"document.readyState === 'complete' && document.body?.innerText === 'DIRECT_FIXTURE'",returnByValue:true}, targetSession); ready = page.result?.value === true; }
+        catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+        if (!ready) await new Promise((done) => setTimeout(done, 150));
+      } while (!ready && Date.now() < until);
+      if (!ready) throw new Error("权限实验页面未就绪");
+      async function visit() {
+        const result = await cdp.send("Runtime.evaluate", { expression:`(async () => (await fetch('/lab-permission', {cache:'no-store'})).text())()`, awaitPromise:true, returnByValue:true }, targetSession);
+        if (result.exceptionDetails || result.result?.value !== "DIRECT_FIXTURE") throw new Error("权限实验请求失败");
+      }
+      async function count() {
+        const result = await cdp.send("Runtime.evaluate", {expression:"permissionEvents.length",returnByValue:true}, sessionId);
+        if (!Number.isInteger(result.result?.value)) throw new Error("权限实验事件计数无法读取");
+        return result.result.value;
+      }
+      await visit();
+      const limit = Date.now() + 5000;
+      while (await count() < 1 && Date.now() < limit) await new Promise((done) => setTimeout(done, 100));
+      if (await count() !== 1) throw new Error("授予权限后未收到测试事件");
+      const removed = await cdp.send("Runtime.evaluate", { expression:`chrome.permissions.remove(${JSON.stringify(permissions)})`, awaitPromise:true, returnByValue:true }, sessionId);
+      if (removed.exceptionDetails || removed.result?.value !== true || await hasPermission()) throw new Error("可选观察权限未撤销");
+      await visit();
+      await new Promise((done) => setTimeout(done, 500));
+      if (await count() !== 1) throw new Error("撤销权限后仍收到测试事件");
+      await grant();
+      const restoreListener = await cdp.send("Runtime.evaluate", { expression:`(() => { chrome.webRequest.onCompleted.addListener(permissionListener, {urls:['http://route.alaxee.test/*']}); return true; })()`,returnByValue:true }, sessionId);
+      if (restoreListener.exceptionDetails || restoreListener.result?.value !== true) throw new Error("重新授权后监听器未就绪");
+      await visit();
+      const regrantLimit = Date.now() + 5000;
+      while (await count() < 2 && Date.now() < regrantLimit) await new Promise((done) => setTimeout(done, 100));
+      if (await count() !== 2) throw new Error("重新授权后未收到测试事件");
+      await cdp.send("Target.closeTarget", { targetId });
+      console.log("隔离 Edge：可选 webRequest 权限默认未授予，授予后可观察，撤销后不再收到事件，重新授予后恢复；虚构域名 host 权限为实验必需权限，未测试授予提示。");
+    }
     const setup = await cdp.send("Runtime.evaluate", {
       expression: `(() => {
         globalThis.labEvents = [];
