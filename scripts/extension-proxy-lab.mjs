@@ -570,6 +570,35 @@ try {
         if (!Number.isInteger(workerCount.result?.value) || workerCount.result.value > 1) throw new Error('后台观察对照事件计数无效');
         if (hostUiRequiredApi && (pageAfterWorkerWake !== 1 || workerCount.result.value !== 1)) throw new Error('必需 API 的后台唤醒对照未收到事件');
         console.log(`隔离 Edge 仅重启扩展后台（webRequest=${hostUiRequiredApi ? '必需' : '可选'}）：后台监听器已注册；同一独立合成请求页面监听器=${pageAfterWorkerWake}、后台监听器=${workerCount.result.value} 个完成事件；浏览器本身未重启。`);
+        if (hostFirstLab) {
+          // Diagnostic only: let a deliberately short synthetic PAC entry
+          // expire without controller activity or a proxy-setting rewrite.
+          const expiryPage = await cdp.send('Target.createTarget',{url:`http://route.alaxee.test:${originPort}/lab-permission`});
+          const expirySession = (await cdp.send('Target.attachToTarget',{targetId:expiryPage.targetId,flatten:true})).sessionId;
+          let expiryPageReady = false;
+          const expiryReadyUntil = Date.now() + 20000;
+          do {
+            try { const state = await cdp.send('Runtime.evaluate',{expression:"document.readyState === 'complete' && document.body?.innerText === 'DIRECT_FIXTURE'",returnByValue:true},expirySession); expiryPageReady = state.result?.value === true; }
+            catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+            if (!expiryPageReady) await new Promise(done => setTimeout(done,100));
+          } while (!expiryPageReady && Date.now() < expiryReadyUntil);
+          if (!expiryPageReady) throw new Error('PAC 过期对照页面未就绪');
+          const createdAt = Date.now(), expiresAt = createdAt + 8000;
+          const expiringConfig = buildChromeProxyConfig({mode:'proxy',scheme:'http',host:'127.0.0.1',port:String(proxyPort),
+            whitelist:[],blacklist:[],failoverDirect:false,smartRoutingEnabled:true,smartRoutingConsent:true,
+            smartDirectRoutes:[{host:'route.alaxee.test',createdAt,expiresAt}]});
+          const setExpiry = await cdp.send('Runtime.evaluate',{expression:`(async () => { await chrome.proxy.settings.set({value:${JSON.stringify(expiringConfig)},scope:'regular'}); return labCore.isOwnedProxyConfig(await chrome.proxy.settings.get({incognito:false}),${JSON.stringify(expiringConfig)}); })()`,awaitPromise:true,returnByValue:true},sessionId);
+          if (setExpiry.exceptionDetails || setExpiry.result?.value !== true) throw new Error('PAC 过期对照设置未生效');
+          const beforeExpiry = await cdp.send('Runtime.evaluate',{expression:"fetch('/lab-permission?case=expiry-before',{cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true},expirySession);
+          if (beforeExpiry.exceptionDetails || beforeExpiry.result?.value !== 'DIRECT_FIXTURE' || Date.now() >= expiresAt) throw new Error('PAC 过期前请求未按预期走直连');
+          await new Promise(done => setTimeout(done,Math.max(0,expiresAt-Date.now())+250));
+          const afterExpiry = await cdp.send('Runtime.evaluate',{expression:"fetch('/lab-permission?case=expiry-after',{cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true},expirySession);
+          if (afterExpiry.exceptionDetails || afterExpiry.result?.value !== 'PROXY_FIXTURE') throw new Error('PAC 过期后独立请求未走代理');
+          const unchanged = await cdp.send('Runtime.evaluate',{expression:`(async () => labCore.isOwnedProxyConfig(await chrome.proxy.settings.get({incognito:false}),${JSON.stringify(expiringConfig)}))()`,awaitPromise:true,returnByValue:true},sessionId);
+          if (unchanged.exceptionDetails || unchanged.result?.value !== true) throw new Error('PAC 过期对照期间设置被改写');
+          await cdp.send('Target.closeTarget',{targetId:expiryPage.targetId});
+          console.log('隔离 Edge PAC 过期对照：短期合成直连项在无后台写入时按时间过期，独立后续请求走代理且 PAC 未改写；仅本机 HTTP，不代表失败可立即恢复或真实流量归因。');
+        }
         if (!hostUiRequiredApi) {
           // Experiment only: restart this disposable browser with the same
           // profile after the actual host UI grant. Never restart a user browser.
