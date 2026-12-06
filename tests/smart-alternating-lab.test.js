@@ -101,3 +101,24 @@ test('local, IP, malformed hosts, URLs and unauthorised contexts cannot start tr
   assert.equal(lab.observe(sample('proxy'),{...context,simulationOnly:false},base),false);
   assert.equal(lab.size,0);
 });
+
+test('a learned direct route returns to proxy when later direct observations become slow', () => {
+  const lab=createAlternatingLab(); baseline(lab);
+  for (let n=0;n<3;n++) trial(lab,base+100+n*INTERVAL_MS);
+  const now = base+102+2*INTERVAL_MS;
+  assert.equal(lab.route(host,context,now),'direct');
+  for (let n=0; n<3 && lab.route(host,context,now+n)==='direct'; n++) {
+    assert.equal(lab.observe(sample('direct',{durationMs:1000}),context,now+n),true);
+  }
+  assert.equal(lab.route(host,context,now+3),'proxy');
+});
+
+test('a late failure from an old route cannot change the current simulated plan', () => {
+  const lab=createAlternatingLab(); baseline(lab);
+  const now=base+100;
+  assert.equal(lab.startTrial(host,context,now),true);
+  assert.equal(lab.observe(sample('proxy',{result:'failure'}),context,now+1),false);
+  assert.equal(lab.route(host,context,now+1),'direct');
+  assert.equal(lab.route(host,context,now+TRIAL_MS),'proxy');
+  assert.equal(lab.observe(sample('direct',{result:'failure'}),context,now+TRIAL_MS+1),false);
+});
