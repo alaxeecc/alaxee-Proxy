@@ -59,7 +59,13 @@ chrome.webRequest.onBeforeRequest.addListener(d => {
   const requestHost = relevantHost(d);
   if (!lab || !expected || applying || failure || redirected.has(d.requestId) || !requestHost || d.method !== 'GET' || (d.tabId < 0 && !fixtureWorkerRequest(d)) || !['xmlhttprequest','script','image','stylesheet','sub_frame'].includes(d.type)) return;
   if (starts.size >= 100) starts.clear();
-  starts.set(d.requestId,{revision, host:requestHost, route:lab.route(requestHost,context,Date.now()), at:d.timeStamp});
+  // In spanning mode, an enabled InPrivate tab can send webRequest events to
+  // the regular worker. Determine tab privacy before using the sample. Failure,
+  // disappearing tabs and missing data must all be discarded. The -1 exception
+  // is only the explicitly enabled, hardcoded local worker test above.
+  const eligible = d.tabId < 0 ? Promise.resolve(fixtureWorkerRequest(d)) :
+    Promise.resolve().then(()=>chrome.tabs.get(d.tabId)).then(tab=>tab?.id===d.tabId && tab.incognito===false,()=>false);
+  starts.set(d.requestId,{revision, lab, eligible, host:requestHost, route:lab.route(requestHost,context,Date.now()), at:d.timeStamp});
 }, filter);
 chrome.webRequest.onBeforeRedirect.addListener(d => {
   starts.delete(d.requestId);
@@ -84,7 +90,7 @@ function finish(d, result) {
   starts.delete(d.requestId);
   if (!start || start.host !== requestHost) { if (lab) discarded++; return; }
   enqueue(async () => {
-    if (!lab || start.revision !== revision) return;
+    if (!await start.eligible || !lab || start.lab !== lab || start.revision !== revision) return;
     const current = await chrome.proxy.settings.get({incognito:false});
     if (current.levelOfControl !== 'controlled_by_this_extension' || !exactProxyConfigEquals(current.value,expected)) throw new Error('fixture PAC changed');
     const now = Date.now();

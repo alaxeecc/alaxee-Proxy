@@ -21,11 +21,13 @@ test('experimental worker discards requests starting during PAC write/readback',
     const listeners = {};
     const event = name => ({addListener(fn) { listeners[name] = fn; }});
     let current, blockNext = false, releaseWrite, reachedWrite, setCalls = 0;
+    const tabs = new Map([[1,{id:1,incognito:false}],[2,{id:2,incognito:true}]]);
     const writing = new Promise(resolve => { reachedWrite = resolve; });
     globalThis.chrome = {
       webRequest: {onBeforeRequest:event('start'), onBeforeRedirect:event('redirect'),
         onHeadersReceived:event('headers'), onCompleted:event('complete'), onErrorOccurred:event('error')},
       runtime: {id:'fixture', onMessage:event('message')},
+      tabs: {async get(id) { if (!tabs.has(id)) throw new Error('tab unavailable'); return tabs.get(id); }},
       proxy: {settings: {
         async set({value}) {
           setCalls++;
@@ -65,6 +67,13 @@ test('experimental worker discards requests starting during PAC write/readback',
     emitWorker('allowed');
     assert.equal((await message('LAB_ALTERNATING_STATE')).handled,1);
     await message('LAB_ALTERNATING_INIT');
+    tabs.set(3,{id:3}); // Missing privacy information must fail closed.
+    for (const [id, tabId] of [['private-1',2],['private-2',2],['private-3',2],['closed',99],['unknown',3]]) {
+      emitWorker(id,{...common,tabId});
+    }
+    const privateState=await message('LAB_ALTERNATING_STATE');
+    assert.equal(privateState.handled,0);
+    assert.equal(privateState.route,'proxy');
     // Redirects reuse the same request id; their destination must not turn
     // into a fresh independent observation, even after a global PAC write.
     start('redirected');

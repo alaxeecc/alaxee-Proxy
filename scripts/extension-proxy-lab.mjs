@@ -1475,7 +1475,8 @@ try {
         if (!privateLearning.body || privateLearning.samples?.length!==3) throw new Error('隐私窗口样本对照未完成');
         const learningState=await autoMessage({type:'LAB_ALTERNATING_STATE'});
         const sampleEvents=(await cdp.send('Runtime.evaluate',{expression:'privateSampleEvents',returnByValue:true},sessionId)).result?.value;
-        if (!Array.isArray(sampleEvents) || sampleEvents.length>3) throw new Error('隐私窗口样本对照事件数异常');
+        if (!Array.isArray(sampleEvents) || sampleEvents.length!==3 || sampleEvents.some(event=>event.incognito!==true) ||
+            privateLearning.samples.some(body=>body!=='PROXY_FIXTURE') || learningState.handled!==0 || learningState.route!=='proxy') throw new Error(`隐私窗口样本未被保守丢弃：${JSON.stringify({sampleEvents,learningState})}`);
         console.log(`隔离 Edge 隐私窗口样本对照：三条本机请求响应=${JSON.stringify(privateLearning.samples)}，观察事件=${JSON.stringify(sampleEvents)}，实验后台计入=${learningState.handled}，普通配置路线=${learningState.route}。仅临时扩展，不代表产品实现。`);
       }
       // Invert the artificial delay and start with fresh simulated memory. A
