@@ -84,6 +84,8 @@ const hostUiLab = process.env.ALAXEE_LAB_HOST_UI === "1";
 const hostUiRequiredApi = hostUiLab && process.env.ALAXEE_LAB_HOST_UI_REQUIRED_API === "1";
 const hostFirstLab = hostUiLab && process.env.ALAXEE_LAB_HOST_FIRST === "1";
 const combinedGrantLab = hostUiLab && process.env.ALAXEE_LAB_COMBINED_GRANT === "1";
+// Separate disposable-profile experiment; never reload a user's extension.
+const extensionReloadLab = hostUiLab && process.env.ALAXEE_LAB_EXTENSION_RELOAD === '1';
 if ((hostFirstLab && hostUiRequiredApi) || (combinedGrantLab && (hostUiRequiredApi || hostFirstLab))) {
   console.error("权限顺序对照必须独立使用可选 API"); process.exit(2);
 }
@@ -607,6 +609,44 @@ try {
         if (!Number.isInteger(workerCount.result?.value) || workerCount.result.value > 1) throw new Error('后台观察对照事件计数无效');
         if (hostUiRequiredApi && (pageAfterWorkerWake !== 1 || workerCount.result.value !== 1)) throw new Error('必需 API 的后台唤醒对照未收到事件');
         console.log(`隔离 Edge 仅重启扩展后台（webRequest=${hostUiRequiredApi ? '必需' : '可选'}）：后台监听器已注册；同一独立合成请求页面监听器=${pageAfterWorkerWake}、后台监听器=${workerCount.result.value} 个完成事件；浏览器本身未重启。`);
+        if (extensionReloadLab) {
+          // Reload only the disposable extension, not Edge. Unlike stopping a
+          // worker, this unloads and reinstalls its process-side registrations.
+          const before = await cdp.send('Target.getTargets');
+          const previous = before.targetInfos.find(target => target.type === 'service_worker' && target.url === `chrome-extension://${extensionId}/background.js`);
+          if (!previous) throw new Error('扩展重载对照未找到重载前后台');
+          const requestReload = await cdp.send('Runtime.evaluate',{expression:'setTimeout(() => chrome.runtime.reload(), 100); true',returnByValue:true},sessionId);
+          if (requestReload.exceptionDetails || requestReload.result?.value !== true) throw new Error('实验扩展重载未发起');
+          const reloadUntil=Date.now()+20000;
+          let replacement;
+          do {
+            const targets=await cdp.send('Target.getTargets');
+            replacement=targets.targetInfos.find(target => target.type === 'service_worker' && target.url === `chrome-extension://${extensionId}/background.js` && target.targetId !== previous.targetId);
+            if (!replacement) await new Promise(done=>setTimeout(done,150));
+          } while (!replacement && Date.now()<reloadUntil);
+          if (!replacement) throw new Error('实验扩展重载后未找到新后台');
+          const reloadPage = await cdp.send('Target.createTarget',{url:`chrome-extension://${extensionId}/lab.html`});
+          ({sessionId} = await cdp.send('Target.attachToTarget',{targetId:reloadPage.targetId,flatten:true}));
+          let reloadReady=false;
+          const pageUntil=Date.now()+20000;
+          do {
+            try { const state=await cdp.send('Runtime.evaluate',{expression:'!!globalThis.labCore && !!chrome?.webRequest',returnByValue:true},sessionId); reloadReady=state.result?.value === true; }
+            catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+            if (!reloadReady) await new Promise(done=>setTimeout(done,150));
+          } while(!reloadReady && Date.now()<pageUntil);
+          if (!reloadReady || !await hasPermission() || !await hasHostPermission()) throw new Error('实验扩展重载后页面或权限未保留');
+          const initReload=await cdp.send('Runtime.evaluate',{expression:`(async () => {
+            await chrome.proxy.settings.set({value:${JSON.stringify(fixtureConfig)},scope:'regular'});
+            globalThis.hostUiEvents=[];
+            globalThis.hostUiListener=d=>{const u=new URL(d.url); if(u.pathname==='/lab-permission') hostUiEvents.push({fixtureCase:u.searchParams.get('case'),status:d.statusCode});};
+            chrome.webRequest.onCompleted.addListener(hostUiListener,{urls:['http://route.alaxee.test/*']});
+            return chrome.webRequest.onCompleted.hasListener(hostUiListener);
+          })()`,awaitPromise:true,returnByValue:true},sessionId);
+          if (initReload.exceptionDetails || initReload.result?.value !== true) throw new Error('实验扩展重载后监听器注册失败');
+          const afterReload=await hostUiVisit('after-extension-reload');
+          if (hostUiRequiredApi && afterReload !== 1) throw new Error('必需 API 扩展重载对照未收到事件');
+          console.log(`隔离 Edge 扩展重载对照：仅重载临时扩展并保留临时配置，webRequest=${hostUiRequiredApi ? '必需' : '可选'}，权限仍存在；重载后的独立本机请求完成事件数=${afterReload}；未重启浏览器，不代表可用于真实配置。`);
+        }
         if (hostFirstLab) {
           // Diagnostic only: let a deliberately short synthetic PAC entry
           // expire without controller activity or a proxy-setting rewrite.

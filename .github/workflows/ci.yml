@@ -181,6 +181,7 @@ jobs:
           ALAXEE_LAB_OBSERVE: "1"
           ALAXEE_LAB_OPTIONAL_API: "1"
           ALAXEE_LAB_HOST_UI: "1"
+          ALAXEE_LAB_EXTENSION_RELOAD: "1"
           ALAXEE_LAB_HEADED: "1"
           SMART_LAB_NO_SANDBOX: "1"
         run: |
@@ -207,6 +208,7 @@ jobs:
           ALAXEE_LAB_OPTIONAL_API: "1"
           ALAXEE_LAB_HOST_UI: "1"
           ALAXEE_LAB_HOST_UI_REQUIRED_API: "1"
+          ALAXEE_LAB_EXTENSION_RELOAD: "1"
           ALAXEE_LAB_HEADED: "1"
           SMART_LAB_NO_SANDBOX: "1"
         run: |
