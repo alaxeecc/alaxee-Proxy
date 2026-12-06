@@ -2684,6 +2684,26 @@ try {
         const stopped=await cdp.send('Runtime.evaluate',{expression:`(async()=>{const stopped=await chrome.runtime.sendMessage({type:'BETA_FIXTURE_STOP'});const state=await chrome.proxy.settings.get({incognito:false});return {stopped,restored:labCore.isOwnedProxyConfig(state,${JSON.stringify(proxyConfig)})};})()`,awaitPromise:true,returnByValue:true},sessionId);
         if(stopped.exceptionDetails || stopped.result?.value?.stopped?.ok!==true || stopped.result.value.restored!==true)throw new Error(`试用版停止恢复未确认：${JSON.stringify(stopped.result?.value)}`);
         console.log('隔离 Edge 试用版写入对照：停止后确认临时原始代理配置已恢复；仅测试副本，检查与写入之间仍可能竞争。');
+        const restartCase=await cdp.send('Runtime.evaluate',{expression:`chrome.runtime.sendMessage({type:'BETA_FIXTURE_START',settings:${JSON.stringify(routeSettings)}})`,awaitPromise:true,returnByValue:true},sessionId);
+        if(restartCase.exceptionDetails || restartCase.result?.value?.ok!==true)throw new Error('试用版后台恢复对照启动失败');
+        for(let i=1;i<=3;i++) {
+          const response=await cdp.send('Runtime.evaluate',{expression:`fetch('/lab-alternating?beta=1&restart=${i}',{cache:'no-store'}).then(r=>r.text())`,awaitPromise:true,returnByValue:true},betaSession);
+          if(response.exceptionDetails || response.result?.value!=='PROXY_FIXTURE')throw new Error('试用版后台恢复对照基线失败');
+          let state;const limit=Date.now()+10000;
+          do {state=(await cdp.send('Runtime.evaluate',{expression:"chrome.runtime.sendMessage({type:'BETA_FIXTURE_STATE'})",awaitPromise:true,returnByValue:true},sessionId)).result?.value;if(!state?.ok)throw new Error(`试用版后台恢复对照状态异常：${JSON.stringify(state)}`);if(state.handled<i)await new Promise(done=>setTimeout(done,100));}while(state.handled<i && Date.now()<limit);
+          if(state.handled!==i || (i===3 && state.route!=='direct'))throw new Error('试用版后台恢复对照未开始直连试验');
+        }
+        await cdp.send('ServiceWorker.enable',{},sessionId);
+        let betaStopped=false;const workerDeadline=Date.now()+10000;
+        do {
+          await cdp.send('ServiceWorker.stopAllWorkers',{},sessionId);
+          await new Promise(done=>setTimeout(done,150));
+          betaStopped=!(await cdp.send('Target.getTargets')).targetInfos.some(item=>item.type==='service_worker' && item.url===`chrome-extension://${extensionId}/background.js`);
+        } while(!betaStopped && Date.now()<workerDeadline);
+        if(!betaStopped)throw new Error('试用版后台恢复对照未停止后台');
+        const wake=await cdp.send('Runtime.evaluate',{expression:`(async()=>{const result=await chrome.runtime.sendMessage({type:'BETA_FIXTURE_STATE'});const state=await chrome.proxy.settings.get({incognito:false});const journal=await chrome.storage.session.get('fixtureSmartBetaJournal');return {result,restored:labCore.isOwnedProxyConfig(state,${JSON.stringify(proxyConfig)}),journalCleared:!Object.hasOwn(journal,'fixtureSmartBetaJournal')};})()`,awaitPromise:true,returnByValue:true},sessionId);
+        if(wake.exceptionDetails || wake.result?.value?.result?.ok!==true || wake.result.value.result.route!==null || wake.result.value.restored!==true || wake.result.value.journalCleared!==true)throw new Error(`试用版后台恢复对照失败：${JSON.stringify(wake.result?.value)}`);
+        console.log('隔离 Edge 试用版后台恢复对照：已确认停止临时后台，消息唤醒后会话日志匹配当前设置并恢复原代理配置，日志已清除；此前首个唤醒请求不保证等待恢复。');
       } finally {await cdp.send('Target.closeTarget',{targetId:target.targetId}).catch(()=>{});await cdp.send('Runtime.evaluate',{expression:"chrome.runtime.sendMessage({type:'BETA_FIXTURE_STOP'})",awaitPromise:true},sessionId).catch(()=>{});}
     }
     await cdp.send("Runtime.evaluate", { expression: "chrome.proxy.settings.clear({scope:'regular'})", awaitPromise: true }, sessionId);
