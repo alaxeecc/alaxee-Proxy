@@ -558,13 +558,16 @@ test("existing single-endpoint PAC remains recognised after upgrading", () => {
   assert.equal(readPacFingerprint(buildPacScript(BASE)), "4ec2fe0d");
 });
 
-test("direct fallback is opt-in and applies to forced-proxy rules too", () => {
+test("direct fallback is opt-in and never overrides forced-proxy rules", () => {
   const settings = { ...BASE, mode: "direct", blacklist: [{ host: "forced.example", includeSubdomains: false }], failoverEndpoints: [{ scheme: "socks5", host: "10.0.0.2", port: 1080 }] };
   const find = new Function(`${buildPacScript(settings)}\nreturn FindProxyForURL;`)();
   assert.equal(find("https://forced.example/", "forced.example"), "PROXY 127.0.0.1:7890; SOCKS5 10.0.0.2:1080");
   const withDirect = { ...settings, failoverDirect: true };
   const findDirect = new Function(`${buildPacScript(withDirect)}\nreturn FindProxyForURL;`)();
-  assert.equal(findDirect("https://forced.example/", "forced.example"), "PROXY 127.0.0.1:7890; SOCKS5 10.0.0.2:1080; DIRECT");
+  assert.equal(findDirect("https://forced.example/", "forced.example"), "PROXY 127.0.0.1:7890; SOCKS5 10.0.0.2:1080");
+  const proxyMode = new Function(`${buildPacScript({ ...withDirect, mode: "proxy" })}\nreturn FindProxyForURL;`)();
+  assert.equal(proxyMode("https://other.example/", "other.example"), "PROXY 127.0.0.1:7890; SOCKS5 10.0.0.2:1080; DIRECT");
+  assert.equal(proxyMode("https://forced.example/", "forced.example"), "PROXY 127.0.0.1:7890; SOCKS5 10.0.0.2:1080");
   assert.notEqual(readPacFingerprint(buildPacScript(settings)), readPacFingerprint(buildPacScript(withDirect)));
 });
 
@@ -622,10 +625,10 @@ test("proxy routes with opt-in DIRECT failover have an unknown actual path", () 
   const state = stateFor(settings);
   assert.equal(resolveTabRoute("https://allow.example/", state, settings), "direct");
   assert.equal(resolveTabRoute("http://localhost/", state, settings), "direct");
-  assert.equal(resolveTabRoute("https://forced.example/", state, settings), "unknown");
+  assert.equal(resolveTabRoute("https://forced.example/", state, settings), "proxy");
   assert.equal(resolveTabRoute("https://other.example/", state, settings), "unknown");
   assert.equal(resolveGlobalRoute(state, settings), "unknown");
   const directMode = { ...settings, mode: "direct" };
   assert.equal(resolveTabRoute("https://other.example/", stateFor(directMode), directMode), "direct");
-  assert.equal(resolveTabRoute("https://forced.example/", stateFor(directMode), directMode), "unknown");
+  assert.equal(resolveTabRoute("https://forced.example/", stateFor(directMode), directMode), "proxy");
 });

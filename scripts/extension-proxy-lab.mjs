@@ -76,7 +76,7 @@ if (httpsPort && (!observe || !/^\d{1,5}$/.test(httpsPort) || Number(httpsPort) 
 }
 let dir, child, cdp;
 const servers = [];
-let proxiedAssetCount = 0, directAssetCount = 0, postBodies = 0;
+let proxiedAssetCount = 0, directAssetCount = 0, postBodies = 0, directFallbackHits = 0;
 const aliasHosts = {};
 const pixel = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
 async function startFixture(label) {
@@ -98,7 +98,8 @@ async function startFixture(label) {
       let body = "";
       req.on("data", (chunk) => { body += chunk.toString(); if (body.length > 4) req.destroy(); });
       req.on("end", () => { if (body === "TEST") postBodies++; req.socket.destroy(); });
-    } else if (hostname === "route.alaxee.test" && ["/lab-direct", "/lab-proxy", "/lab-alias", "/lab-post-page"].includes(url.pathname)) {
+    } else if (hostname === "route.alaxee.test" && ["/lab-direct", "/lab-proxy", "/lab-alias", "/lab-post-page", "/lab-fallback"].includes(url.pathname)) {
+      if (url.pathname === "/lab-fallback" && label === "DIRECT_FIXTURE") directFallbackHits++;
       if (url.pathname === "/lab-alias") aliasHosts[label] = req.headers.host ?? "";
       res.writeHead(200, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
       res.end(label);
@@ -275,6 +276,47 @@ try {
     const proxyConfig = buildChromeProxyConfig(routeSettings);
     const direct = await executeRoute("direct", directConfig, "DIRECT_FIXTURE");
     const proxy = await executeRoute("proxy", proxyConfig, "PROXY_FIXTURE");
+    if (!externalPort) {
+      // A free local port becomes an intentionally unreachable proxy endpoint.
+      // No external proxy, DNS, or target is involved.
+      const closedPortServer = http.createServer();
+      const closedPort = await new Promise((resolvePort, reject) => {
+        closedPortServer.once("error", reject);
+        closedPortServer.listen(0, "127.0.0.1", () => resolvePort(closedPortServer.address().port));
+      });
+      await new Promise((resolveClose, reject) => closedPortServer.close((error) => error ? reject(error) : resolveClose()));
+      const { targetId: fallbackTarget } = await cdp.send("Target.createTarget", { url: `http://route.alaxee.test:${originPort}/lab-direct` });
+      const { sessionId: fallbackSession } = await cdp.send("Target.attachToTarget", { targetId: fallbackTarget, flatten: true });
+      let ready = false;
+      const deadline = Date.now() + 20000;
+      do {
+        try {
+          const page = await cdp.send("Runtime.evaluate", { expression: "document.readyState === 'complete' && document.body?.innerText === 'DIRECT_FIXTURE'", returnByValue: true }, fallbackSession);
+          ready = page.result?.value === true;
+        } catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+        if (!ready) await new Promise((done) => setTimeout(done, 150));
+      } while (!ready && Date.now() < deadline);
+      if (!ready) throw new Error("直连回退测试页面未就绪");
+      async function setFallback(forced) {
+        const config = buildChromeProxyConfig({ ...routeSettings, port: String(closedPort), failoverDirect: true,
+          blacklist: forced ? [{ host: "route.alaxee.test", includeSubdomains: false }] : [] });
+        const result = await cdp.send("Runtime.evaluate", { expression: `(async () => { await chrome.proxy.settings.set({value:${JSON.stringify(config)},scope:'regular'}); return true; })()`, awaitPromise: true, returnByValue: true }, sessionId);
+        if (result.exceptionDetails || result.result?.value !== true) throw new Error("回退测试 PAC 设置失败");
+      }
+      async function fallbackFetch() {
+        const result = await cdp.send("Runtime.evaluate", { expression: `(async () => { try { return await (await fetch('/lab-fallback', {cache:'no-store'})).text(); } catch { return 'FAILED'; } })()`, awaitPromise: true, returnByValue: true }, fallbackSession);
+        if (result.exceptionDetails) throw new Error("回退测试请求未运行");
+        return result.result?.value;
+      }
+      await setFallback(true);
+      const forced = await fallbackFetch();
+      if (forced !== "FAILED" || directFallbackHits !== 0) throw new Error(`强制代理不应直连：结果=${forced}，直连次数=${directFallbackHits}`);
+      await setFallback(false);
+      const ordinary = await fallbackFetch();
+      await cdp.send("Target.closeTarget", { targetId: fallbackTarget });
+      if (ordinary !== "DIRECT_FIXTURE" || directFallbackHits !== 1) throw new Error(`普通请求直连回退未完成：结果=${ordinary}，直连次数=${directFallbackHits}`);
+      console.log("隔离 Edge：端点拒绝连接时，强制代理规则不回退直连；普通代理请求按用户选项回退直连。");
+    }
     if (httpsPort) {
       const tlsSetup = await cdp.send("Runtime.evaluate", { expression: `(() => {
         globalThis.labHttpsDone = false;

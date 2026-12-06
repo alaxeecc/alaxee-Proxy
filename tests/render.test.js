@@ -605,7 +605,7 @@ test("restore preview warns before enabling direct failover", () => {
   const { plan } = planImport(JSON.stringify(backup));
   renderRestorePlan(ui, plan);
   assert.match(ui.restoreSummary.children[0].textContent, /备用端点 1 个/);
-  assert.match(ui.restoreSummary.children[0].textContent, /强制代理的网站也可能暴露真实地址/);
+  assert.match(ui.restoreSummary.children[0].textContent, /未强制代理的网站直接连接，可能暴露真实地址/);
 });
 
 test("cancelling a restore hides the preview and clears the file input", () => {
@@ -822,8 +822,8 @@ test("optional direct fallback cannot be presented as a guaranteed proxy route",
   const ui = fakeUi();
   const settings = { ...BASE, failoverDirect: true,
     blacklist: [{ host: "blocked.example", includeSubdomains: false }] };
-  const route = renderCurrentPage(ui, { currentTabUrl: "https://blocked.example/",
-    currentHostname: "blocked.example", settings, proxyState: ownedPacState(settings) });
+  const route = renderCurrentPage(ui, { currentTabUrl: "https://other.example/",
+    currentHostname: "other.example", settings, proxyState: ownedPacState(settings) });
   assert.equal(route, "unknown");
   assert.equal(ui.brandMark.dataset.route, "unknown");
   assert.match(ui.currentRoute.textContent, /直连备选/);

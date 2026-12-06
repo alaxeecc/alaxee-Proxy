@@ -565,6 +565,7 @@ export function buildPacScript(settings) {
   // even with an HTTP error - is not retried, so this is availability
   // failover, not load balancing or latency selection.
   const directives = [server, ...normalizeFailoverEndpoints(settings)].map(toDirective);
+  const forcedProxyChain = directives.join("; ");
   if (settings.failoverDirect === true) directives.push("DIRECT");
   const proxyChain = directives.join("; ");
   const whitelist = normalizeDomainEntries(settings.whitelist).map(toPacRule);
@@ -584,7 +585,7 @@ export function buildPacScript(settings) {
 var ALAXEE_ALLOW = ${JSON.stringify(whitelist)};
 var ALAXEE_FORCE_PROXY = ${JSON.stringify(blacklist)};
 var ALAXEE_AUTO_DIRECT = ${JSON.stringify(autoDirect)};
-var ALAXEE_PROXY = ${JSON.stringify(proxyChain)};
+var ALAXEE_PROXY = ${JSON.stringify(forcedProxyChain)};
 var ALAXEE_DEFAULT = ${JSON.stringify(defaultDirective)};
 var ALAXEE_LOCAL_BYPASS = ${localBypass ? "true" : "false"};
 
@@ -755,7 +756,8 @@ export function createTabRouteResolver(proxyState, savedSettings) {
       const configuredRoute = resolveDomainRoute(hostname, savedSettings);
       // When the PAC permits DIRECT as the last fallback, proxy connectivity
       // decides the path and chrome.proxy.settings cannot tell us which was used.
-      if (configuredRoute === "proxy" && savedSettings?.failoverDirect === true) return "unknown";
+      if (configuredRoute === "proxy" && savedSettings?.failoverDirect === true &&
+          !isHostBlacklisted(hostname, savedSettings?.blacklist)) return "unknown";
       return configuredRoute;
     }
     // A legacy fixed-server value does not enforce the saved PAC domain rules;

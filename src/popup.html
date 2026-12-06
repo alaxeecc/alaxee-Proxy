@@ -113,7 +113,7 @@
               <label class="field field-port"><span>端口</span><input id="failoverPortInput" type="number" min="1" max="65535" step="1" value="" inputmode="numeric" placeholder="7891"></label>
             </div>
             <button id="addFailoverButton" class="secondary-button" type="button">添加备用端点</button>
-            <label class="failover-direct"><input id="failoverDirectInput" type="checkbox"> 所有代理连不上时直接连接</label>
+            <label class="failover-direct"><input id="failoverDirectInput" type="checkbox"> 所有代理连不上时直接连接（强制代理网站除外）</label>
             <p class="microcopy">默认关闭。开启后，强制走代理的网站也可能直接连接，真实地址可能被看到；请确认后再开启。备用端点只在连接失败时切换，不能自动选最快的代理。</p>
           </div>
         </div>
@@ -231,7 +231,7 @@
         <div class="sync-privacy" id="syncPrivacy">
           <strong>开启前请确认你接受这一点</strong>
           <p>同步的数据会经过微软的服务器。域名规则会暴露「哪些网站你必须绕过代理」——对使用代理的人来说，这可能正是最敏感的信息。默认关闭，只有你自己打开才会开始上传。</p>
-          <p>“所有代理连不上时直接连接”的设置也会同步并可能在其他已开启同步的设备自动生效；强制代理的网站也可能直接连接，真实地址可能被看到。</p>
+          <p>“所有代理连不上时直接连接”的设置也会同步并可能在其他已开启同步的设备自动生效；未强制代理的网站可能直接连接，真实地址可能被看到。</p>
           <p>不会同步：浏览历史、页面内容、任何网页数据。只同步设置和规则。</p>
         </div>
         <div class="sync-actions">
