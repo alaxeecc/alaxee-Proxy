@@ -1,5 +1,5 @@
 /**
- * Runtime orchestration for a future opt-in beta. Not connected to Chrome/UI.
+ * Runtime orchestration for the explicitly enabled opt-in beta.
  * Samples are best-effort estimates, not proof of route or privacy isolation.
  * Callers must surface the limitations and supply real permission state. The
  * proxy writer must be shared by all in-extension manual and automatic writes.
@@ -69,6 +69,8 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       if (authorized!==true) {status='off';return {status:'permission-required'};}
       const value=structuredClone(await readSettings());
       if (token!==generation) return {status:'cancelled'};
+      // Never silently turn a direct-mode configuration into proxy mode.
+      if(value.mode!=='proxy') {status='off';return {status:'proxy-mode-required'};}
       const normal=buildChromeProxyConfig(value);
       // Validate the proxy endpoint and smart PAC before writing a journal.
       const freshPolicy=createSmartBetaPolicy();

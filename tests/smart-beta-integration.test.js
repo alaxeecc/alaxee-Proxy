@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {setupSmartBeta} from '../src/smart-beta-integration.js';
 import {buildChromeProxyConfig} from '../src/core.js';
 
-function setup({granted=false}={}) {
-  const settings={mode:'proxy',scheme:'http',host:'127.0.0.1',port:'7890',whitelist:[],blacklist:[]};
+function setup({granted=false,mode='proxy'}={}) {
+  const settings={mode,scheme:'http',host:'127.0.0.1',port:'7890',whitelist:[],blacklist:[]};
   let proxy=buildChromeProxyConfig(settings), session={},permission=granted, integration;
   const events={};
   for(const name of ['onBeforeRequest','onHeadersReceived','onBeforeRedirect','onCompleted','onErrorOccurred']) {
@@ -84,4 +84,12 @@ test('sample count contains no browsing details and resets when stopped',async()
   const state=await f.integration.handle({type:'SMART_BETA_STATUS'});
   assert.equal(state.observations,1);assert.equal(JSON.stringify(state).includes('route.example'),false);
   await f.integration.handle({type:'SMART_BETA_STOP'});assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).observations,0);
+});
+
+
+test('beta cannot silently switch direct mode to proxy mode',async()=>{
+  const f=setup({granted:true,mode:'direct'});const before=structuredClone(f.proxy);
+  assert.equal((await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true})).status,'proxy-mode-required');
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).status,'off');
+  assert.deepEqual(f.proxy,before);assert.deepEqual(f.session,{});
 });

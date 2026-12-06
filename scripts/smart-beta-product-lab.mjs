@@ -57,6 +57,8 @@ try {
     if(needsPrompt){await wait(1000);for(const key of ['Tab','Return']){const action=spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),key],{encoding:'utf8',timeout:5000,env:{...process.env,ALAXEE_LAB_HOST_UI:'1'}});if(action.status!==0)throw new Error('隔离权限提示失败');await wait(150);}}
     await until(()=>evaluate(panel.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.status==='active')"),'试用版开启');}
   async function rejectPermission(panel,fixture){
+    const visible=await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;const i=p.querySelector('input'),c=i.nextElementSibling;if(!c?.classList.contains('custom-check')||c.getBoundingClientRect().width<10)return false;i.focus();if(document.activeElement!==i)return false;i.click();const checked=i.checked && getComputedStyle(c,'::after').content.includes('✓');i.click();return checked&&!i.checked})()");
+    if(visible!==true)throw new Error('风险勾选框不可见或无法通过键盘聚焦');
     await cdp.send('Target.activateTarget',{targetId:panel.target});
     await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;p.querySelector('input').click();p.querySelector('button').click();return true})()",true);
     await wait(1000);
