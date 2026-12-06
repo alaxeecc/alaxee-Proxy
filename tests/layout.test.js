@@ -83,6 +83,15 @@ test("long explanatory copy is behind a disclosure, not inline", () => {
   assert.match(html, /<details class="mode-help-details">/);
 });
 
+test("overview warns that InPrivate routing requires separate confirmation", () => {
+  const start=html.indexOf('<p class="microcopy">InPrivate');
+  assert.ok(start>=0, 'the warning must be visible without opening a disclosure');
+  const copy=html.slice(start,html.indexOf('</p>',start));
+  assert.match(copy,/可能不使用本扩展的代理设置/);
+  assert.match(copy,/edge:\/\/extensions/);
+  assert.match(copy,/在 InPrivate 中确认代理状态/);
+});
+
 test("hidden elements are actually hidden", () => {
   // Several panels use the hidden attribute; without this rule a class that sets
   // display would override it and the folded content would show through anyway.
