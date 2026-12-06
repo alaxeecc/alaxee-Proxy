@@ -180,6 +180,7 @@ try {
     const spki = new X509Certificate(cert).publicKey.export({ type: "spki", format: "der" });
     args.push(`--ignore-certificate-errors-spki-list=${createHash("sha256").update(spki).digest("base64")}`);
   }
+  if (optionalApi && process.env.ALAXEE_LAB_DISABLE_WEBREQUEST_OPT === "1") args.push("--disable-features=OptimizeWebRequestProxy");
   if (process.env.ALAXEE_LAB_HEADED !== "1") args.push("--headless=new");
   if (process.env.SMART_LAB_NO_SANDBOX === "1") args.push("--no-sandbox");
   child = spawn(binary, args, { stdio: ["ignore", "ignore", "pipe"],
