@@ -369,7 +369,7 @@ try {
     await copyFile(join(root, "src/smart-proxy-identity.js"), join(extension, "src/smart-proxy-identity.js"));
     await copyFile(join(root, "tests/fixtures/browser-lab/alternating-worker.js"), join(extension, "alternating-worker.js"));
     if (process.env.ALAXEE_LAB_SMART_BETA === '1') {
-      for (const name of ['smart-beta-policy.js','smart-beta-observer.js']) await copyFile(join(root,'src',name),join(extension,'src',name));
+      for (const name of ['smart-beta-policy.js','smart-beta-observer.js','smart-beta-writer.js']) await copyFile(join(root,'src',name),join(extension,'src',name));
       await copyFile(join(root,'tests/fixtures/browser-lab/smart-beta-worker.js'),join(extension,'smart-beta-worker.js'));
     }
     await copyFile(join(root, "tests/fixtures/browser-lab/restart-recovery-worker.js"), join(extension, "restart-recovery-worker.js"));
@@ -2681,6 +2681,9 @@ try {
         }
         if(JSON.stringify(observed)!==JSON.stringify([{response:'PROXY_FIXTURE',route:'proxy'},{response:'PROXY_FIXTURE',route:'proxy'},{response:'PROXY_FIXTURE',route:'direct'},{response:'DIRECT_FIXTURE',route:'proxy'}])) throw new Error(`试用版隔离路线不符：${JSON.stringify(observed)}`);
         console.log(`隔离 Edge 试用版基础对照：实际策略与观察适配器仅用于固定虚构域名；三次代理样本后启动直连试验，第四次请求直连后回代理，结果=${JSON.stringify(observed)}。未接入产品，不证明真实网站归因。`);
+        const stopped=await cdp.send('Runtime.evaluate',{expression:`(async()=>{const stopped=await chrome.runtime.sendMessage({type:'BETA_FIXTURE_STOP'});const state=await chrome.proxy.settings.get({incognito:false});return {stopped,restored:labCore.isOwnedProxyConfig(state,${JSON.stringify(proxyConfig)})};})()`,awaitPromise:true,returnByValue:true},sessionId);
+        if(stopped.exceptionDetails || stopped.result?.value?.stopped?.ok!==true || stopped.result.value.restored!==true)throw new Error(`试用版停止恢复未确认：${JSON.stringify(stopped.result?.value)}`);
+        console.log('隔离 Edge 试用版写入对照：停止后确认临时原始代理配置已恢复；仅测试副本，检查与写入之间仍可能竞争。');
       } finally {await cdp.send('Target.closeTarget',{targetId:target.targetId}).catch(()=>{});await cdp.send('Runtime.evaluate',{expression:"chrome.runtime.sendMessage({type:'BETA_FIXTURE_STOP'})",awaitPromise:true},sessionId).catch(()=>{});}
     }
     await cdp.send("Runtime.evaluate", { expression: "chrome.proxy.settings.clear({scope:'regular'})", awaitPromise: true }, sessionId);

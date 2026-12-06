@@ -1,0 +1,85 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createSmartBetaWriter} from '../src/smart-beta-writer.js';
+
+const base={mode:'direct'};
+const pac=(source)=>({mode:'pac_script',pacScript:{data:source,mandatory:true}});
+const owned=value=>({levelOfControl:'controlled_by_this_extension',value});
+function setup() {
+  let proxy=structuredClone(base), journal=null;
+  const writes=[];
+  const io={async readProxy(){return owned(structuredClone(proxy));}, async writeProxy(value){writes.push(structuredClone(value));proxy=structuredClone(value);},
+    async readJournal(){return structuredClone(journal);},async writeJournal(value){journal=structuredClone(value);},async clearJournal(){journal=null;}};
+  return {io,writes,get proxy(){return proxy;},set proxy(value){proxy=value;},get journal(){return journal;},set journal(value){journal=value;}};
+}
+
+test('writes a session journal before changing proxy and restores the exact baseline on stop',async()=>{
+  const f=setup(), writer=createSmartBetaWriter(f.io), next=pac('fixture-a');
+  assert.deepEqual(await writer.start(base),{status:'started'});
+  const set=f.io.writeProxy; f.io.writeProxy=async value=>{assert.deepEqual(f.journal.pending,next);await set(value);};
+  assert.deepEqual(await writer.apply(next),{status:'applied'});
+  f.io.writeProxy=set;
+  assert.deepEqual(f.journal.expected,next); assert.equal(f.journal.pending,null);
+  assert.deepEqual(await writer.apply(next),{status:'unchanged'});
+  assert.deepEqual(await writer.stop(),{status:'restored'});
+  assert.deepEqual(f.proxy,base); assert.equal(f.journal,null); assert.equal(writer.active,false);
+});
+
+test('manual or external changes cause conflict and are never intentionally overwritten',async()=>{
+  const f=setup(), writer=createSmartBetaWriter(f.io);
+  assert.equal((await writer.start(base)).status,'started');
+  f.proxy=pac('foreign');
+  assert.equal((await writer.apply(pac('ours'))).status,'conflict');
+  assert.equal((await writer.stop()).status,'conflict');
+  assert.deepEqual(f.proxy,pac('foreign')); assert.equal(f.writes.length,0); assert.equal(f.journal,null);
+});
+
+test('new worker can recover after an interrupted write whose result reached the browser',async()=>{
+  const f=setup(), next=pac('planned'); let interrupted=false;
+  const originalWrite=f.io.writeProxy;
+  f.io.writeProxy=async value=>{await originalWrite(value);if(!interrupted){interrupted=true;throw new Error('worker interrupted');}};
+  const first=createSmartBetaWriter(f.io);
+  assert.equal((await first.start(base)).status,'started');
+  await assert.rejects(first.apply(next),/interrupted/);
+  assert.deepEqual(f.journal.pending,next); assert.deepEqual(f.proxy,next);
+  const restarted=createSmartBetaWriter(f.io);
+  assert.equal((await restarted.start(base)).status,'recovery-required');
+  assert.equal((await restarted.recover()).status,'restored');
+  assert.deepEqual(f.proxy,base);assert.equal(f.journal,null);
+});
+
+test('interrupted write before browser change restores without unnecessary proxy write',async()=>{
+  const f=setup();
+  f.journal={version:1,baseline:base,expected:base,pending:pac('planned')};
+  const writer=createSmartBetaWriter(f.io);
+  assert.equal((await writer.recover()).status,'restored');
+  assert.equal(f.writes.length,0); assert.equal(f.journal,null);
+});
+
+test('invalid journal, missing control and failed readback are not called success',async()=>{
+  const f=setup(), writer=createSmartBetaWriter(f.io);
+  f.journal={version:1,baseline:base,expected:pac('bad'),pending:{mode:'system'}};
+  assert.equal((await writer.recover()).status,'invalid-journal');assert.ok(f.journal);
+  f.journal=null; f.io.readProxy=async()=>({levelOfControl:'controlled_by_other_extensions',value:base});
+  assert.equal((await writer.start(base)).status,'conflict'); assert.equal(f.writes.length,0);
+});
+
+test('stop invalidates an in-flight apply before its proxy write',async()=>{
+  const f=setup(), writer=createSmartBetaWriter(f.io); assert.equal((await writer.start(base)).status,'started');
+  const original=f.io.writeJournal; let release, reached;
+  const started=new Promise(resolve=>{reached=resolve;});
+  f.io.writeJournal=async record=>{await original(record);reached();await new Promise(resolve=>{release=resolve;});};
+  const applying=writer.apply(pac('pending'));await started;
+  const stopping=writer.stop(); release();
+  assert.equal((await applying).status,'cancelled'); assert.equal((await stopping).status,'restored');
+  assert.equal(f.writes.length,0);assert.deepEqual(f.proxy,base);
+});
+
+test('rejects malformed values and copies caller-owned configuration',async()=>{
+  const f=setup(), writer=createSmartBetaWriter(f.io);
+  await assert.rejects(writer.start({mode:'system'}),/invalid/);
+  assert.equal((await writer.start(base)).status,'started');
+  await assert.rejects(writer.apply({mode:'pac_script',pacScript:{data:'x',mandatory:false}}),/invalid/);
+  const next=pac('immutable'), pending=writer.apply(next); next.pacScript.data='altered';
+  assert.equal((await pending).status,'applied'); assert.deepEqual(f.proxy,pac('immutable'));
+});

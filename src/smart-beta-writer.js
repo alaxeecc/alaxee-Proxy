@@ -1,0 +1,105 @@
+/**
+ * Serialized smart-beta proxy writer, not wired to the extension yet.
+ *
+ * A session-only journal is written before a proxy change, allowing a worker
+ * that wakes in the same browser session to restore the original configuration
+ * only if the browser still exactly matches a configuration this writer made or
+ * attempted. Chrome provides no compare-and-swap: another extension or policy
+ * may still race between our read and set. Session storage can also disappear
+ * across browser restarts. Neither limitation is a safety guarantee.
+ */
+import { isOwnedProxyConfig, proxyConfigEquals } from './core.js';
+
+function valid(value) {
+  if (!value || typeof value !== 'object') return false;
+  if (value.mode === 'direct') return true;
+  return value.mode === 'pac_script' && typeof value.pacScript?.data === 'string' &&
+    value.pacScript.data.length > 0 && value.pacScript.mandatory === true && value.pacScript.url === undefined;
+}
+function copy(value) { return structuredClone(value); }
+
+/** io: readProxy(), writeProxy(value), readJournal(), writeJournal(record), clearJournal(). */
+export function createSmartBetaWriter(io) {
+  for (const key of ['readProxy','writeProxy','readJournal','writeJournal','clearJournal']) {
+    if (typeof io?.[key] !== 'function') throw new TypeError(`missing ${key}`);
+  }
+  let queue=Promise.resolve(), generation=0, active=false, journal=null;
+  function enqueue(fn) {
+    const task=queue.then(fn);
+    queue=task.catch(()=>{});
+    return task;
+  }
+  function owned(state,value) { return valid(value) && isOwnedProxyConfig(state,value); }
+  function validJournal(record) {
+    return record?.version===1 && valid(record.baseline) && valid(record.expected) &&
+      (record.pending===null || valid(record.pending));
+  }
+  async function restore() {
+    const record=await io.readJournal();
+    active=false; journal=null;
+    if (record == null) return {status:'nothing'};
+    if (!validJournal(record)) return {status:'invalid-journal'};
+    const current=await io.readProxy();
+    if (!owned(current,record.expected) && !(record.pending && owned(current,record.pending))) {
+      // Never overwrite a setting that cannot be identified exactly as ours.
+      await io.clearJournal();
+      return {status:'conflict'};
+    }
+    if (!owned(current,record.baseline)) {
+      // Journal remains intact on errors, allowing a later retry.
+      await io.writeProxy(copy(record.baseline));
+      const after=await io.readProxy();
+      if (!owned(after,record.baseline)) return {status:'unconfirmed'};
+    }
+    await io.clearJournal();
+    return {status:'restored'};
+  }
+  function recover() {
+    generation++; active=false;
+    return enqueue(restore);
+  }
+  function stop() { return recover(); }
+  function start(baseline) {
+    if (!valid(baseline)) return Promise.reject(new TypeError('invalid baseline'));
+    const token=++generation;
+    active=false;
+    const original=copy(baseline);
+    return enqueue(async()=>{
+      if (token!==generation) return {status:'cancelled'};
+      if (await io.readJournal() != null) return {status:'recovery-required'};
+      const state=await io.readProxy();
+      if (token!==generation) return {status:'cancelled'};
+      if (!owned(state,original)) return {status:'conflict'};
+      const record={version:1,baseline:original,expected:copy(original),pending:null};
+      await io.writeJournal(copy(record));
+      if (token!==generation) return {status:'cancelled'};
+      journal=record; active=true;
+      return {status:'started'};
+    });
+  }
+  function apply(value) {
+    if (!valid(value)) return Promise.reject(new TypeError('invalid proxy configuration'));
+    const next=copy(value), token=generation;
+    return enqueue(async()=>{
+      if (!active || !journal || token!==generation) return {status:'cancelled'};
+      const current=await io.readProxy();
+      if (token!==generation || !active) return {status:'cancelled'};
+      if (!owned(current,journal.expected)) { active=false; return {status:'conflict'}; }
+      if (proxyConfigEquals(journal.expected,next)) return {status:'unchanged'};
+      // Write the intended value first: an interrupted set can leave either
+      // the previously confirmed value or this target in the browser.
+      const pending={...journal,pending:copy(next)};
+      await io.writeJournal(copy(pending));
+      journal=pending;
+      if (token!==generation || !active) return {status:'cancelled'};
+      await io.writeProxy(copy(next));
+      const after=await io.readProxy();
+      if (!owned(after,next)) { active=false; return {status:'unconfirmed'}; }
+      const confirmed={...journal,expected:copy(next),pending:null};
+      await io.writeJournal(copy(confirmed));
+      journal=confirmed;
+      return {status:'applied'};
+    });
+  }
+  return {start,apply,stop,recover,get active() {return active;}};
+}
