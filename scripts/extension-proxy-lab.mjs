@@ -1497,7 +1497,19 @@ try {
           const protectedFirst=await ordinaryIncognitoVisit('override-first');
           const protectedReopened=await ordinaryIncognitoVisit('override-reopened');
           if (protectedFirst.body!=='PROXY_FIXTURE' || protectedReopened.body!=='PROXY_FIXTURE') throw new Error('普通直连试验影响隐私窗口独立代理');
-          console.log('隔离 Edge InPrivate 独立配置对照：普通请求走直连时，临时 incognito_persistent 代理配置使两个先后打开的隐私窗口请求走代理；仅本机合成请求。');
+          await cdp.send('ServiceWorker.enable',{},sessionId);
+          await cdp.send('ServiceWorker.stopAllWorkers',{},sessionId);
+          let stopped=false;
+          const stopUntil=Date.now()+10000;
+          do {
+            stopped=!(await cdp.send('Target.getTargets')).targetInfos.some(item=>item.type==='service_worker' && item.url===`chrome-extension://${extensionId}/background.js`);
+            if (!stopped) await new Promise(done=>setTimeout(done,100));
+          } while(!stopped && Date.now()<stopUntil);
+          if (!stopped) throw new Error('隐私窗口独立代理对照未停止实验后台');
+          const protectedAfterStop=await ordinaryIncognitoVisit('override-worker-stopped');
+          const normalAfterStop=await cdp.send('Runtime.evaluate',{expression:"fetch('/lab-permission?case=private-worker-stopped',{cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true},autoSession);
+          if (protectedAfterStop.body!=='PROXY_FIXTURE' || normalAfterStop.exceptionDetails || normalAfterStop.result?.value!=='DIRECT_FIXTURE') throw new Error('后台停止后隐私窗口独立代理或普通直连状态不符');
+          console.log('隔离 Edge InPrivate 独立配置对照：普通请求走直连时，临时 incognito_persistent 代理配置使两个先后打开的隐私窗口请求走代理；停止实验后台后另一隐私窗口仍走代理。仅本机合成请求。');
         } finally {
           const clearPrivate=await cdp.send('Runtime.evaluate',{expression:"chrome.proxy.settings.clear({scope:'incognito_persistent'})",awaitPromise:true,returnByValue:true},sessionId);
           if (clearPrivate.exceptionDetails) throw new Error('隐私窗口独立配置未清除');
