@@ -335,7 +335,7 @@ jobs:
   # It is neither used nor requested by the packaged extension.
   edge-optional-dnr-lab:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -363,6 +363,31 @@ jobs:
             echo "::notice title=Edge optional declarative API contrast::$details"
           else
             echo "::error title=Edge optional declarative API contrast::$details"
+          fi
+          exit "$status"
+      # Separate required host-scoped DNR control in the disposable extension.
+      # No rules are installed and this is not a proposed product permission.
+      - name: Compare unused host-scoped declarative API control
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_HOST_UI: "1"
+          ALAXEE_LAB_DNR_HOST_CONTROL: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-dnr-host-control.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-dnr-host-control.log"
+          details=$(tail -20 "$RUNNER_TEMP/edge-dnr-host-control.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge required host-scoped declarative API contrast::$details"
+          else
+            echo "::error title=Edge required host-scoped declarative API contrast::$details"
           fi
           exit "$status"
       # Broader declaration, but DNS/network isolation and the listener still

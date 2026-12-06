@@ -97,10 +97,15 @@ const extensionReloadLab = hostUiLab && process.env.ALAXEE_LAB_EXTENSION_RELOAD 
 // Investigate Chromium's internal request-proxy activation only. This unused
 // required API permission belongs solely to the disposable test manifest.
 const dnrControlLab = hostUiLab && process.env.ALAXEE_LAB_DNR_CONTROL === '1';
+// Separate required host-scoped DNR control, never part of the product. Unlike
+// the earlier unfinished optional-permission UI experiment this declaration
+// is present before the disposable browser starts and never installs rules.
+const dnrHostControlLab = hostUiLab && process.env.ALAXEE_LAB_DNR_HOST_CONTROL === '1';
+if (dnrControlLab && dnrHostControlLab) { console.error('DNR 对照必须独立进行'); process.exit(2); }
 // Test-only optional DNR, combined with optional webRequest and a synthetic
 // host. Never included in the production manifest or suggested to the user.
 const optionalDnrLab = process.env.ALAXEE_LAB_OPTIONAL_DNR === '1';
-if (optionalDnrLab && (!combinedGrantLab || dnrControlLab || hostUiRequiredApi)) {
+if (optionalDnrLab && (!combinedGrantLab || dnrControlLab || dnrHostControlLab || hostUiRequiredApi)) {
   console.error('可选 DNR 对照需要单独的组合授权实验'); process.exit(2);
 }
 if ((hostFirstLab && hostUiRequiredApi) || (combinedGrantLab && (hostUiRequiredApi || hostFirstLab))) {
@@ -330,6 +335,7 @@ try {
     if (optionalApi && !hostUiRequiredApi) manifest.optional_permissions = [...(manifest.optional_permissions ?? []), "webRequest"];
     else manifest.permissions = [...manifest.permissions, "webRequest"];
     if (dnrControlLab) manifest.permissions.push('declarativeNetRequest');
+    if (dnrHostControlLab) manifest.permissions.push('declarativeNetRequestWithHostAccess');
     if (optionalDnrLab) manifest.optional_permissions.push('declarativeNetRequest');
     manifest.host_permissions = ["http://route.alaxee.test/*", "http://page.alaxee.test/*", "http://asset.alaxee.test/*", "http://redirect.alaxee.test/*", "https://secure.alaxee.test/*"];
     if (process.env.ALAXEE_LAB_ALTERNATE === "1") manifest.host_permissions.push('http://other.alaxee.test/*','http://127.0.0.1/*');
@@ -525,7 +531,7 @@ try {
     if (externalPort && (!/^\d{1,5}$/.test(externalPort) || Number(externalPort) < 1 || Number(externalPort) > 65535)) throw new Error("测试代理端口无效");
     const proxyPort = externalPort ? Number(externalPort) : localProxyPort;
     if (optionalApi) {
-      console.log(`可选权限对照：同时加载无 host 权限的必需 API 测试扩展=${process.env.ALAXEE_LAB_OPTIONAL_BASELINE === "1"}；临时副本额外必需 declarativeNetRequest=${dnrControlLab}（无规则）；可选 host 范围=${allHostsLab ? '<all_urls>' : '合成域名'}。`);
+      console.log(`可选权限对照：同时加载无 host 权限的必需 API 测试扩展=${process.env.ALAXEE_LAB_OPTIONAL_BASELINE === "1"}；临时副本额外必需 declarativeNetRequest=${dnrControlLab}、declarativeNetRequestWithHostAccess=${dnrHostControlLab}（均无规则）；可选 host 范围=${allHostsLab ? '<all_urls>' : '合成域名'}。`);
       // Test only the optional webRequest API permission. Synthetic host access
       // is still required in this disposable manifest; no host-grant UI is tested.
       const permissions = { permissions: ["webRequest", ...(optionalDnrLab ? ['declarativeNetRequest'] : [])] };
