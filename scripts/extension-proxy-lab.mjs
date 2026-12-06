@@ -673,6 +673,7 @@ try {
           if (hostUiRequiredApi && afterReload !== 1) throw new Error('必需 API 扩展重载对照未收到事件');
           console.log(`隔离 Edge 扩展重载对照：仅重载临时扩展并保留临时配置，webRequest=${hostUiRequiredApi ? '必需' : '可选'}，权限仍存在；重载后的独立本机请求完成事件数=${afterReload}；未重启浏览器，不代表可用于真实配置。`);
         }
+        let statefulClockConfig;
         if (hostFirstLab) {
           // Diagnostic only: let a deliberately short synthetic PAC entry
           // expire without controller activity or a proxy-setting rewrite.
@@ -699,8 +700,28 @@ try {
           if (afterExpiry.exceptionDetails || afterExpiry.result?.value !== 'PROXY_FIXTURE') throw new Error('PAC 过期后独立请求未走代理');
           const unchanged = await cdp.send('Runtime.evaluate',{expression:`(async () => labCore.isOwnedProxyConfig(await chrome.proxy.settings.get({incognito:false}),${JSON.stringify(expiringConfig)}))()`,awaitPromise:true,returnByValue:true},sessionId);
           if (unchanged.exceptionDetails || unchanged.result?.value !== true) throw new Error('PAC 过期对照期间设置被改写');
-          await cdp.send('Target.closeTarget',{targetId:expiryPage.targetId});
           console.log('隔离 Edge PAC 过期对照：短期合成直连项在无后台写入时按时间过期，独立后续请求走代理且 PAC 未改写；仅本机 HTTP，不代表失败可立即恢复或真实流量归因。');
+          // Simulated timestamps are encoded in fixed fixture URLs; do not
+          // modify system clocks. Investigate whether PAC script globals can
+          // remember expiry across lookups, then separately after restart.
+          const statefulSource = `var fixtureExpired = false;
+            function FindProxyForURL(url, host) {
+              if (host !== 'route.alaxee.test') return 'DIRECT';
+              if (url.indexOf('pacclock=') < 0) return 'DIRECT';
+              if (url.indexOf('pacclock=late') >= 0) fixtureExpired = true;
+              return fixtureExpired ? 'PROXY 127.0.0.1:${proxyPort}' : 'DIRECT';
+            }`;
+          statefulClockConfig={mode:'pac_script',pacScript:{mandatory:true,data:statefulSource}};
+          const installClock=await cdp.send('Runtime.evaluate',{expression:`(async()=>{await chrome.proxy.settings.set({value:${JSON.stringify(statefulClockConfig)},scope:'regular'});return labCore.isOwnedProxyConfig(await chrome.proxy.settings.get({incognito:false}),${JSON.stringify(statefulClockConfig)});})()`,awaitPromise:true,returnByValue:true},sessionId);
+          if (installClock.exceptionDetails || installClock.result?.value!==true) throw new Error('状态 PAC 对照未安装');
+          const clockResults=[];
+          for (const marker of ['early','late','rollback']) {
+            const reply=await cdp.send('Runtime.evaluate',{expression:`fetch('/lab-permission?pacclock=${marker}',{cache:'no-store'}).then(r=>r.text())`,awaitPromise:true,returnByValue:true},expirySession);
+            if (reply.exceptionDetails || !['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(reply.result?.value)) throw new Error('状态 PAC 对照请求未完成');
+            clockResults.push(reply.result.value);
+          }
+          console.log(`隔离 Edge 有状态 PAC 合成时间对照：早于期限、超过期限、回拨到期限内的独立请求结果=${clockResults.join(',')}；不修改系统时钟，不能证明真实 PAC 状态持久性。`);
+          await cdp.send('Target.closeTarget',{targetId:expiryPage.targetId});
         }
         if (!hostUiRequiredApi) {
           // Experiment only: restart this disposable browser with the same
@@ -720,6 +741,24 @@ try {
             if (!pageReady) await new Promise(done => setTimeout(done,150));
           } while (!pageReady && Date.now() < readyUntil);
           if (!pageReady || !await hasPermission() || !await hasHostPermission()) throw new Error('隔离浏览器重启后授权状态或测试页面未就绪');
+          if (statefulClockConfig) {
+            const persisted=await cdp.send('Runtime.evaluate',{expression:`(async()=>labCore.isOwnedProxyConfig(await chrome.proxy.settings.get({incognito:false}),${JSON.stringify(statefulClockConfig)}))()`,awaitPromise:true,returnByValue:true},sessionId);
+            if (persisted.exceptionDetails || typeof persisted.result?.value!=='boolean') throw new Error('重启后的状态 PAC 身份不可读');
+            if (persisted.result.value) {
+              const clockPage=await cdp.send('Target.createTarget',{url:`http://route.alaxee.test:${originPort}/lab-permission?pacclock=rollback-after-restart`});
+              const clockSession=(await cdp.send('Target.attachToTarget',{targetId:clockPage.targetId,flatten:true})).sessionId;
+              let marker;
+              const end=Date.now()+20000;
+              do {
+                try { const state=await cdp.send('Runtime.evaluate',{expression:"document.readyState==='complete' ? document.body?.innerText : null",returnByValue:true},clockSession); marker=state.result?.value; }
+                catch(error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+                if (!['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(marker)) await new Promise(done=>setTimeout(done,100));
+              } while (!['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(marker) && Date.now()<end);
+              if (!['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(marker)) throw new Error('重启后状态 PAC 对照未完成');
+              await cdp.send('Target.closeTarget',{targetId:clockPage.targetId});
+              console.log(`隔离 Edge 有状态 PAC 重启对照：临时浏览器保留同一 PAC 后重启，合成回拨请求结果=${marker}；不修改系统时钟。`);
+            } else console.log('隔离 Edge 有状态 PAC 重启对照：重启后原 PAC 未保持，未推断状态。');
+          }
           const reset = await cdp.send('Runtime.evaluate',{expression:`(async () => {
             await chrome.proxy.settings.set({value:${JSON.stringify(fixtureConfig)},scope:'regular'});
             globalThis.hostUiEvents = [];
