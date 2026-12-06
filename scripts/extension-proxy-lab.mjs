@@ -336,6 +336,12 @@ try {
   const manifestPath = join(extension, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   manifest.key = key.toString("base64");
+  if (inPrivateEnabledLab) {
+    // Only this disposable fixture needs tab URLs to verify per-tab titles.
+    // Product permission declarations are not changed.
+    manifest.permissions.push('tabs');
+    manifest.optional_permissions = (manifest.optional_permissions ?? []).filter(p => p !== 'tabs');
+  }
   if (debuggerContextLab) manifest.permissions = [...manifest.permissions, "debugger"];
   if (observe) {
     if (optionalApi && !hostUiRequiredApi) manifest.optional_permissions = [...(manifest.optional_permissions ?? []), "webRequest"];
@@ -1394,7 +1400,7 @@ try {
       // CDP's isolated browser context is not necessarily Edge's ordinary
       // InPrivate profile. Separately ask the disposable extension to open a
       // real incognito window, without enabling the extension there.
-      async function ordinaryIncognitoVisit(label, sampleCount=0) {
+      async function ordinaryIncognitoVisit(label, sampleCount=0, checkTitle=false) {
         const url=`http://route.alaxee.test:${originPort}/lab-permission?incognito-case=window-${label}`;
         const created=await cdp.send('Runtime.evaluate',{expression:`new Promise(resolve=>chrome.windows.create({url:${JSON.stringify(url)},incognito:true,type:'popup'},win=>{
           const error=chrome.runtime.lastError; resolve({error:error?.message ?? null,id:win?.id ?? null,incognito:win?.incognito ?? null,resultType:typeof win});
@@ -1435,7 +1441,20 @@ try {
               await new Promise(done=>setTimeout(done,50));
             } while(Date.now()<waitUntil);
           }
-          return {body,apiResult,samples};
+          let titleState=null;
+          if (checkTitle) {
+            const status=await cdp.send('Runtime.evaluate',{expression:`(async()=>{
+              const tabs=await chrome.tabs.query({});
+              const privateTab=tabs.find(tab=>tab.url===${JSON.stringify(url)} && tab.incognito===true);
+              const regularTab=tabs.find(tab=>tab.url===${JSON.stringify(`http://route.alaxee.test:${originPort}/lab-post-page`)} && tab.incognito===false);
+              if (!privateTab || !regularTab) return {error:'fixture tabs not found'};
+              const sync=await chrome.runtime.sendMessage({type:'SYNC_ALL_TABS'});
+              return {sync,privateTitle:await chrome.action.getTitle({tabId:privateTab.id}),regularTitle:await chrome.action.getTitle({tabId:regularTab.id})};
+            })()`,awaitPromise:true,returnByValue:true},sessionId);
+            if (status.exceptionDetails) throw new Error('读取测试工具栏状态失败');
+            titleState=status.result?.value;
+          }
+          return {body,apiResult,samples,titleState};
         } finally {
           // The disposable extension may not be permitted to inspect this
           // window. CDP closes only the exact test target it just created.
@@ -1478,6 +1497,34 @@ try {
         if (!Array.isArray(sampleEvents) || sampleEvents.length!==3 || sampleEvents.some(event=>event.incognito!==true) ||
             privateLearning.samples.some(body=>body!=='PROXY_FIXTURE') || learningState.handled!==0 || learningState.route!=='proxy') throw new Error(`隐私窗口样本未被保守丢弃：${JSON.stringify({sampleEvents,learningState})}`);
         console.log(`隔离 Edge 隐私窗口样本对照：三条本机请求响应=${JSON.stringify(privateLearning.samples)}，观察事件=${JSON.stringify(sampleEvents)}，实验后台计入=${learningState.handled}，普通配置路线=${learningState.route}。仅临时扩展，不代表产品实现。`);
+        // Exercise the real packaged toolbar code with conflicting profile
+        // configurations. Added tabs access is restricted to this test copy.
+        // Restore the temporary profile's storage and proxy afterwards.
+        const oldSettings=(await cdp.send('Runtime.evaluate',{expression:"chrome.storage.local.get('settings')",awaitPromise:true,returnByValue:true},sessionId)).result?.value;
+        try {
+          const configured=await cdp.send('Runtime.evaluate',{expression:`(async()=>{
+            await chrome.storage.local.set({settings:${JSON.stringify(routeSettings)}});
+            await chrome.proxy.settings.set({value:{mode:'direct'},scope:'regular'});
+            await chrome.proxy.settings.set({value:${JSON.stringify(proxyConfig)},scope:'incognito_persistent'});
+            return true;
+          })()`,awaitPromise:true,returnByValue:true},sessionId);
+          if (configured.exceptionDetails || configured.result?.value!==true) throw new Error('工具栏配置对照准备失败');
+          const privateStatus=await ordinaryIncognitoVisit('toolbar-profile',0,true);
+          if (privateStatus.body!=='PROXY_FIXTURE' || privateStatus.titleState?.sync?.ok!==true ||
+              !privateStatus.titleState.privateTitle?.includes('交给代理') ||
+              !privateStatus.titleState.regularTitle?.includes('浏览器直连')) {
+            throw new Error(`工具栏配置对照不符：${JSON.stringify(privateStatus.titleState)}`);
+          }
+          console.log('隔离 Edge 工具栏对照：普通配置直连、InPrivate 独立配置代理时，真实扩展分别显示浏览器直连和交给代理；仅测试副本额外获得 tabs 权限。');
+        } finally {
+          const restore=await cdp.send('Runtime.evaluate',{expression:`(async()=>{
+            await chrome.proxy.settings.clear({scope:'incognito_persistent'});
+            const previous=${JSON.stringify(oldSettings ?? {})};
+            if (Object.hasOwn(previous,'settings')) await chrome.storage.local.set({settings:previous.settings});
+            else await chrome.storage.local.remove('settings');
+          })()`,awaitPromise:true,returnByValue:true},sessionId);
+          if (restore.exceptionDetails) throw new Error('工具栏对照临时配置未恢复');
+        }
         // A persistent, proxy-only incognito override may isolate the InPrivate
         // route from regular-profile direct trials. This is only a disposable
         // API experiment; it does not resolve ownership races or implement UI.
