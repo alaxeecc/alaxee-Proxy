@@ -84,6 +84,7 @@ const servers = [];
 let proxiedAssetCount = 0, directAssetCount = 0, postBodies = 0, directFallbackHits = 0;
 let recoveryDirectFailures = 0, recoveryProxyFailures = 0, recoveryNextDirect = 0, recoveryNextProxy = 0;
 let inFlightResponse, inFlightDirect = 0, inFlightProxy = 0;
+let inFlightFailureResponse, inFlightFailureDirect = 0, inFlightFailureProxy = 0;
 const aliasHosts = {};
 const pixel = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
 async function startFixture(label) {
@@ -110,6 +111,20 @@ async function startFixture(label) {
         res.setTimeout(10000, () => res.destroy());
       } else {
         inFlightProxy++;
+        res.writeHead(200, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
+        res.end(label);
+      }
+    } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-inflight-failure") {
+      if (label === "PROXY_FIXTURE") {
+        inFlightFailureProxy++;
+        // Send a partial response to ensure this is an established request,
+        // then hold it until the proxy settings change.
+        res.writeHead(200, { "Content-Type": "text/plain", "Content-Length": "20", "Cache-Control": "no-store" });
+        res.write("partial");
+        inFlightFailureResponse = res;
+        res.setTimeout(10000, () => res.destroy());
+      } else {
+        inFlightFailureDirect++;
         res.writeHead(200, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
         res.end(label);
       }
@@ -461,6 +476,10 @@ try {
         chrome.webRequest.onCompleted.addListener(d => {
           if (new URL(d.url).pathname === '/lab-inflight') inflightEvents.push({status:d.statusCode, fromCache:d.fromCache});
         }, {urls:['http://route.alaxee.test/*']});
+        globalThis.inflightFailureEvents = [];
+        chrome.webRequest.onErrorOccurred.addListener(d => {
+          if (new URL(d.url).pathname === '/lab-inflight-failure') inflightFailureEvents.push({requestId:d.requestId});
+        }, {urls:['http://route.alaxee.test/*']});
         return true;
       })()`, returnByValue:true }, sessionId);
       if (listener.exceptionDetails || listener.result?.value !== true) throw new Error("在途请求观察器未就绪");
@@ -495,11 +514,32 @@ try {
         if (body !== "pending" && events?.length) break;
         await new Promise((done) => setTimeout(done,100));
       } while (Date.now() < finishUntil);
-      await cdp.send("Target.closeTarget", {targetId:inflightTarget});
       if (body !== "DIRECT_FIXTURE" || inFlightDirect !== 1 || inFlightProxy !== 0 || events?.length !== 1 || events[0].status !== 200 || events[0].fromCache !== false) {
         throw new Error(`在途请求对照结果不符：正文=${body}，直连=${inFlightDirect}，代理=${inFlightProxy}，完成事件=${events?.length ?? 0}`);
       }
       console.log("隔离 Edge 在途对照：请求已到直连服务后切换为代理 PAC，完成事件仍属于原直连响应；终态时的当前 PAC 不能单独证明该请求的路线。");
+      // Reverse the direction for a failure: the request enters the proxy,
+      // then the current PAC becomes direct before its partial body is cut off.
+      const failureStarted = await cdp.send("Runtime.evaluate", {expression:`(() => { globalThis.inflightFailureResult='pending'; fetch('/lab-inflight-failure',{cache:'no-store'}).then(r=>r.text()).then(()=>{inflightFailureResult='complete'},()=>{inflightFailureResult='failed'}); return true; })()`,returnByValue:true}, inflightSession);
+      if (failureStarted.exceptionDetails || failureStarted.result?.value !== true) throw new Error("在途失败请求未发起");
+      const failureRequestUntil = Date.now() + 5000;
+      while (!inFlightFailureResponse && Date.now() < failureRequestUntil) await new Promise((done) => setTimeout(done,100));
+      if (!inFlightFailureResponse || inFlightFailureProxy !== 1 || inFlightFailureDirect !== 0) throw new Error("在途失败请求未到达代理测试服务");
+      await setInflightConfig(directConfig);
+      inFlightFailureResponse.destroy();
+      let failureBody, failureEvents;
+      const failureFinishUntil = Date.now() + 5000;
+      do {
+        failureBody = (await cdp.send("Runtime.evaluate", {expression:"globalThis.inflightFailureResult",returnByValue:true}, inflightSession)).result?.value;
+        failureEvents = (await cdp.send("Runtime.evaluate", {expression:"globalThis.inflightFailureEvents",returnByValue:true}, sessionId)).result?.value;
+        if (failureBody !== "pending" && failureEvents?.length) break;
+        await new Promise((done) => setTimeout(done,100));
+      } while (Date.now() < failureFinishUntil);
+      await cdp.send("Target.closeTarget", {targetId:inflightTarget});
+      if (failureBody !== "failed" || inFlightFailureProxy !== 1 || inFlightFailureDirect !== 0 || failureEvents?.length !== 1) {
+        throw new Error(`在途失败对照结果不符：结果=${failureBody}，代理=${inFlightFailureProxy}，直连=${inFlightFailureDirect}，失败事件=${failureEvents?.length ?? 0}`);
+      }
+      console.log("隔离 Edge 在途失败对照：请求已到代理后切换为直连 PAC，随后收到失败事件；不能把该事件仅凭当前直连设置归因于直连。");
     }
     if (!externalPort) {
       // A free local port becomes an intentionally unreachable proxy endpoint.
