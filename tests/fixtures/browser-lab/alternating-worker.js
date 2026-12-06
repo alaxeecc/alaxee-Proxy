@@ -19,7 +19,7 @@ const redirected = new Set();
 const filter = {urls:['http://route.alaxee.test/*','http://other.alaxee.test/*']};
 const relevantHost = d => {
   try { const url = new URL(d.url); return hosts.has(url.hostname) &&
-    (url.pathname === '/lab-alternating' || url.pathname === '/lab-alternating-fail' || url.pathname === '/lab-resource.js' || url.pathname === '/lab-resource.gif') ? url.hostname : null; }
+    (url.pathname === '/lab-alternating' || url.pathname === '/lab-alternating-fail' || url.pathname === '/lab-resource.js' || url.pathname === '/lab-resource.gif' || url.pathname === '/lab-resource.css') ? url.hostname : null; }
   catch { return null; }
 };
 async function apply() {
@@ -46,7 +46,7 @@ function enqueue(fn) {
 }
 chrome.webRequest.onBeforeRequest.addListener(d => {
   const requestHost = relevantHost(d);
-  if (!lab || !expected || applying || failure || redirected.has(d.requestId) || !requestHost || d.method !== 'GET' || d.tabId < 0 || !['xmlhttprequest','script','image'].includes(d.type)) return;
+  if (!lab || !expected || applying || failure || redirected.has(d.requestId) || !requestHost || d.method !== 'GET' || d.tabId < 0 || !['xmlhttprequest','script','image','stylesheet'].includes(d.type)) return;
   if (starts.size >= 100) starts.clear();
   starts.set(d.requestId,{revision, host:requestHost, route:lab.route(requestHost,context,Date.now()), at:d.timeStamp});
 }, filter);
