@@ -88,8 +88,8 @@ const combinedGrantLab = hostUiLab && process.env.ALAXEE_LAB_COMBINED_GRANT === 
 // Broader optional-host declaration only in a disposable extension/profile;
 // the host resolver still prevents access to non-fixture external hosts.
 const allHostsLab = process.env.ALAXEE_LAB_ALL_HOSTS === '1';
-if (allHostsLab && (!hostUiLab || hostUiRequiredApi || hostFirstLab || combinedGrantLab)) {
-  console.error('全部 host 对照需要独立的可选 API 与首次授权实验'); process.exit(2);
+if (allHostsLab && (!hostUiLab || hostFirstLab || combinedGrantLab)) {
+  console.error('全部 host 对照需要独立的首次授权实验'); process.exit(2);
 }
 // Separate disposable-profile experiment; never reload a user's extension.
 const extensionReloadLab = hostUiLab && process.env.ALAXEE_LAB_EXTENSION_RELOAD === '1';
