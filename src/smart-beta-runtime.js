@@ -100,7 +100,13 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     if(status!=='active' || !expected || applying || comparison)return {status:'not-ready'};
     const token=generation, controller=new AbortController(), smart=structuredClone(expected);
     const baseline=buildChromeProxyConfig(settings);
-    const planned=urls.map(url=>policy.route(new URL(url).hostname,context,now()));
+    const startedAt=now();
+    // PAC decisions expire independently of the worker while the comparison
+    // runs. Remember the initial deadline so a mixed-plan run is not presented
+    // as an interpretable route comparison. No hostnames are returned.
+    const directPlans=new Map(policy.directSnapshot(context,startedAt).map(entry=>[entry.host,entry]));
+    const planned=urls.map(url=>directPlans.has(new URL(url).hostname)?'direct':'proxy');
+    const deadlines=urls.map(url=>directPlans.get(new URL(url).hostname)??null);
     const baselinePlanned=urls.map(url=>resolveDomainRoute(new URL(url).hostname,{...settings,smartRoutingEnabled:false}));
     comparison=controller;observer.invalidate();applying=true;
     let report=null, failure='failed', restored=false;
@@ -124,7 +130,10 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       }
     }
     if(!restored)return {status:'recovery-required'};
-    return report ? {status:'completed',results:report,planned,baselinePlanned} : {status:failure};
+    const endedAt=now();
+    const uncertainClock=!Number.isSafeInteger(startedAt) || !Number.isSafeInteger(endedAt) || endedAt<startedAt;
+    const planExpired=deadlines.map(entry=>uncertainClock || (entry!==null && (endedAt>=entry.expiresAt || endedAt<entry.createdAt)));
+    return report ? {status:'completed',results:report,planned,baselinePlanned,planExpired} : {status:failure};
   }
   function cancelComparison(){if(!comparison)return {status:'not-running'};comparison.abort();return {status:'cancelling'};}
   async function checkControl() {

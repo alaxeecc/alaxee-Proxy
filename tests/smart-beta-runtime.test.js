@@ -13,7 +13,7 @@ function setup(probe){
     writeJournal:async value=>{journal=structuredClone(value);},clearJournal:async()=>{journal=null;}};
   const writer=createSmartBetaWriter(io);
   const runtime=createSmartBetaRuntime({writer,readSettings:async()=>settings,hasPermissions:async()=>permission,isRegularTab:async id=>id===1,now:()=>clock,...(probe?{probe}:{})});
-  return {runtime,baseline,writes,get config(){return config;},set config(value){config=value;},get journal(){return journal;},tick(){clock++;},deny(){permission=false;},get clock(){return clock;}};
+  return {runtime,baseline,writes,get config(){return config;},set config(value){config=value;},get journal(){return journal;},tick(){clock++;},advance(ms){clock+=ms;},deny(){permission=false;},get clock(){return clock;}};
 }
 function route(config,host,now) {return new Function('Date',`${config.pacScript.data}\nreturn FindProxyForURL` )({now:()=>now})(`https://${host}/`,host);}
 async function sample(f,n,tabId=1) {
@@ -108,7 +108,7 @@ test('paired comparison alternates configurations, pauses learning and restores 
   assert.deepEqual(calls.map(c=>JSON.stringify(c.config)===JSON.stringify(f.baseline)),[true,false,false,true,true,false,false,true]);
   assert.deepEqual(f.config,smart);assert.equal(f.runtime.getStatus().status,'active');assert.equal(f.runtime.getStatus().comparing,false);
   assert.equal(result.results[0].baseline.successes,4);assert.equal(result.results[0].smart.successes,4);
-  assert.deepEqual(result.planned,['proxy']);assert.deepEqual(result.baselinePlanned,['proxy']);
+  assert.deepEqual(result.planned,['proxy']);assert.deepEqual(result.baselinePlanned,['proxy']);assert.deepEqual(result.planExpired,[false]);
   assert.equal(JSON.stringify(result).includes('site.example'),false);
 });
 
@@ -145,4 +145,21 @@ test('comparison reports configured baseline and smart plans separately',async()
   const f=setup(async()=>({ok:true,ms:5}));await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
   const report=await f.runtime.compare({targets:['https://direct.example/'],consent:true});
   assert.equal(report.status,'completed');assert.deepEqual(report.baselinePlanned,['direct']);assert.deepEqual(report.planned,['proxy']);
+});
+
+
+test('comparison marks a direct trial expiring during measurement as uninterpretable',async()=>{
+  let f,probes=0;f=setup(async()=>{if(++probes===1)f.advance(121000);return {ok:true,ms:10};});
+  await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  for(let n=0;n<3;n++)await sample(f,n);
+  const result=await f.runtime.compare({targets:['https://media.example/'],consent:true});
+  assert.equal(result.status,'completed');assert.deepEqual(result.planned,['direct']);assert.deepEqual(result.planExpired,[true]);
+  assert.equal(JSON.stringify(result).includes('media.example'),false);
+});
+
+test('comparison reports clock rollback as uncertain instead of claiming a route difference',async()=>{
+  let f,probes=0;f=setup(async()=>{if(++probes===1)f.advance(-100);return {ok:true,ms:10};});
+  await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  const result=await f.runtime.compare({targets:['https://direct.example/'],consent:true});
+  assert.equal(result.status,'completed');assert.deepEqual(result.planExpired,[true]);
 });

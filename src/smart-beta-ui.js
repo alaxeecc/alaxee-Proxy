@@ -95,7 +95,8 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
           const normal=result.baselinePlanned?.[i], smart=result.planned?.[i];
           const complete=r.baseline.successes===r.baseline.attempts && r.smart.successes===r.smart.attempts && Number.isSafeInteger(r.baseline.medianMs) && Number.isSafeInteger(r.smart.medianMs);
           const difference=complete?r.smart.medianMs-r.baseline.medianMs:null;
-          const interpretation=normal==='unknown'||!normal||!smart ? '计划路线未知，不能判断路线切换收益。'
+          const interpretation=result.planExpired?.[i]!==false ? '测试期间计划可能到期或时钟异常，不能判断路线切换收益。'
+            : normal==='unknown'||!normal||!smart ? '计划路线未知，不能判断路线切换收益。'
             : normal===smart ? '开始时计划路线相同，不能据此评估路线切换收益。'
             : difference===null ? '开始时计划路线不同，但有失败，不能只比较耗时；实际路线未经验证。'
             : `本次中位数差（智能减普通）${difference>0?'+':''}${difference} ms；实际路线未经验证。`;
