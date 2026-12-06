@@ -217,6 +217,16 @@ try {
   // service workers cannot use dynamic import(). It is not part of the package.
   await writeFile(join(extension, "lab.html"), '<!doctype html><script type="module" src="lab.js"></script>');
   await writeFile(join(extension, "lab.js"), 'import * as core from "./src/core.js"; globalThis.labCore = core;');
+  if (observe && process.env.ALAXEE_LAB_ALTERNATE === "1") {
+    // Add an automatic controller only to the disposable extension copy. The
+    // original product worker, manifest and runtime closure remain untouched.
+    await mkdir(join(extension, "scripts"), {recursive:true});
+    await copyFile(join(root, "scripts/smart-alternating-lab.mjs"), join(extension, "scripts/smart-alternating-lab.mjs"));
+    await copyFile(join(root, "src/smart-proxy-identity.js"), join(extension, "src/smart-proxy-identity.js"));
+    await copyFile(join(root, "tests/fixtures/browser-lab/alternating-worker.js"), join(extension, "alternating-worker.js"));
+    const backgroundPath = join(extension, "background.js");
+    await writeFile(backgroundPath, `${await readFile(backgroundPath, "utf8")}\nimport "./alternating-worker.js";\n`);
+  }
   if (optionalApi && process.env.ALAXEE_LAB_RESTART_AFTER_GRANT === "1") {
     // Only the copied test worker observes the synthetic URL and stores a
     // counter. Production worker and package remain unchanged.
@@ -622,6 +632,55 @@ try {
       if (alternatingProxy !== 6 || alternatingFailureDirect !== 1 || alternatingFailureProxy !== 0) throw new Error("交替试验后续请求没有交给代理");
       await cdp.send("Target.closeTarget", {targetId:altTarget});
       console.log("隔离 Edge 交替对照：测试脚本调度三次代理基线、三次直连和两次代理请求；模拟策略基于事件耗时选中人为设为更快的直连。随后直连失败，独立后续请求交给代理；无真实网站、生产自动接线或实验脚本重放。");
+      // Repeat with the temporary extension worker scheduling trial switches and
+      // observing events itself. The harness only initiates the independent
+      // fixture requests and checks results; it does not switch PAC per request.
+      const setDirect = await cdp.send("Runtime.evaluate", {expression:`chrome.proxy.settings.set({value:${JSON.stringify(directConfig)},scope:'regular'})`,awaitPromise:true}, sessionId);
+      if (setDirect.exceptionDetails) throw new Error("后台自动交替页面配置失败");
+      const {targetId: autoTarget} = await cdp.send("Target.createTarget", {url:`http://route.alaxee.test:${originPort}/lab-post-page`});
+      const {sessionId: autoSession} = await cdp.send("Target.attachToTarget", {targetId:autoTarget,flatten:true});
+      let autoReady = false;
+      const autoReadyUntil = Date.now() + 20000;
+      do {
+        try { const page = await cdp.send("Runtime.evaluate", {expression:"document.readyState === 'complete' && document.body?.innerText === 'DIRECT_FIXTURE'",returnByValue:true}, autoSession); autoReady = page.result?.value === true; }
+        catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+        if (!autoReady) await new Promise((done) => setTimeout(done,100));
+      } while (!autoReady && Date.now() < autoReadyUntil);
+      if (!autoReady) throw new Error("后台自动交替页面未就绪");
+      async function autoMessage(message) {
+        const result = await cdp.send("Runtime.evaluate", {expression:`chrome.runtime.sendMessage(${JSON.stringify(message)})`,awaitPromise:true,returnByValue:true}, sessionId);
+        if (result.exceptionDetails || result.result?.value?.ok !== true) throw new Error(`实验后台未就绪：${JSON.stringify(result.result?.value ?? result.exceptionDetails)}`);
+        return result.result.value;
+      }
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
+      async function autoRequest(path, expectedBody, processed) {
+        const fetchResult = await cdp.send("Runtime.evaluate", {expression:`fetch(${JSON.stringify(path)},{cache:'no-store'}).then(r=>r.text()).catch(()=>'FAILED')`,awaitPromise:true,returnByValue:true}, autoSession);
+        if (fetchResult.exceptionDetails || fetchResult.result?.value !== expectedBody) throw new Error(`后台自动交替请求结果不符：期望=${expectedBody}，实际=${fetchResult.result?.value}`);
+        const until = Date.now() + 5000;
+        let state;
+        do {
+          state = await autoMessage({type:'LAB_ALTERNATING_STATE'});
+          if (state.handled === processed) return state;
+          await new Promise((done) => setTimeout(done,50));
+        } while (Date.now() < until);
+        throw new Error(`实验后台没有处理事件：期望=${processed}，实际=${state?.handled}`);
+      }
+      const sequence = [
+        ['PROXY_FIXTURE','proxy'], ['PROXY_FIXTURE','proxy'], ['PROXY_FIXTURE','direct'],
+        ['DIRECT_FIXTURE','proxy'], ['PROXY_FIXTURE','direct'], ['DIRECT_FIXTURE','proxy'],
+        ['PROXY_FIXTURE','direct'], ['DIRECT_FIXTURE','direct']
+      ];
+      for (let i=0; i<sequence.length; i++) {
+        const state = await autoRequest('/lab-alternating',sequence[i][0],i+1);
+        if (state.route !== sequence[i][1]) throw new Error(`后台自动交替路线不符：步骤=${i+1}，实际=${state.route}`);
+      }
+      const autoFailed = await autoRequest('/lab-alternating-fail','FAILED',9);
+      if (autoFailed.route !== 'proxy') throw new Error("后台自动交替失败后未恢复代理");
+      const afterFailure = await autoRequest('/lab-alternating','PROXY_FIXTURE',10);
+      if (afterFailure.route !== 'proxy') throw new Error("后台自动交替失败后冷却失效");
+      await autoMessage({type:'LAB_ALTERNATING_STOP'});
+      await cdp.send("Target.closeTarget", {targetId:autoTarget});
+      console.log("隔离 Edge 临时扩展后台自动交替：后台自行读取合成事件、安排试用并切换 PAC；选择人为更快的直连，失败后独立后续请求交给代理。仅虚构域名，不代表生产可用。");
     }
     if (!externalPort) {
       // A request is accepted on the direct fixture, then the PAC is changed
