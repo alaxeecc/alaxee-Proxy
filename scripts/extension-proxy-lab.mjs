@@ -7,7 +7,8 @@
  * browser profile, real proxy, controller, credentials or network target is
  * touched. The normal test verifies proxy settings only. ALAXEE_LAB_OBSERVE=1
  * additionally adds test-only webRequest permission and uses two loopback HTTP
- * fixtures; it does not test real routes, HTTPS, or Smart functionality.
+ * fixtures and a disposable local TLS fixture; it does not test real routes
+ * or the behavior of real proxy services.
  */
 import { spawn } from "node:child_process";
 import http from "node:http";
