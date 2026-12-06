@@ -2646,6 +2646,100 @@ try {
       console.log("隔离 Edge 权限覆盖对照：已授权的图片域名被未授权页面加载并到达代理，但扩展未收到该图片的完成事件；没有事件不表示没有请求。");
     }
     await cdp.send("Runtime.evaluate", { expression: "chrome.proxy.settings.clear({scope:'regular'})", awaitPromise: true }, sessionId);
+    if (inPrivateEnabledLab) {
+      // Separate lifecycle control in the disposable profile only. Never edit a
+      // real browser profile or present this preference edit as a UI action.
+      const startState=await cdp.send('Runtime.evaluate',{expression:`(async()=>{
+        await chrome.proxy.settings.set({value:{mode:'direct'},scope:'regular'});
+        await chrome.proxy.settings.set({value:${JSON.stringify(proxyConfig)},scope:'incognito_persistent'});
+        return (await chrome.proxy.settings.get({incognito:true})).incognitoSpecific;
+      })()`,awaitPromise:true,returnByValue:true},sessionId);
+      if (startState.exceptionDetails || startState.result?.value!==true) throw new Error('隐私窗口生命周期配置失败');
+      async function restartFixtureBrowser(allowPrivate) {
+        const stopped=new Promise(resolveExit=>child.once('exit',resolveExit));
+        child.kill('SIGTERM'); await timeout(stopped,10000,'临时浏览器停止超时'); cdp.close();
+        if (allowPrivate!==undefined) {
+          const prefsPath=join(profile,'Default','Preferences');
+          const prefs=JSON.parse(await readFile(prefsPath,'utf8'));
+          const entry=prefs.extensions?.settings?.[extensionId];
+          if (!entry || typeof entry!=='object') throw new Error('临时扩展首选项不存在');
+          entry.incognito=allowPrivate;
+          await writeFile(prefsPath,JSON.stringify(prefs));
+        }
+        child=spawn(binary,args,browserOptions); cdp=await createCdp(await devtoolsUrl(child));
+        const page=await cdp.send('Target.createTarget',{url:`chrome-extension://${extensionId}/lab.html`});
+        ({sessionId}=await cdp.send('Target.attachToTarget',{targetId:page.targetId,flatten:true}));
+        let ready=false,allowed;
+        const until=Date.now()+35000;
+        do {
+          try {
+            const result=await cdp.send('Runtime.evaluate',{expression:`new Promise(resolve=>{
+              if (!globalThis.labCore || !chrome?.extension?.isAllowedIncognitoAccess) return resolve(null);
+              chrome.extension.isAllowedIncognitoAccess(resolve);
+            })`,awaitPromise:true,returnByValue:true},sessionId);
+            allowed=result.result?.value; ready=typeof allowed==='boolean';
+          } catch(error) {if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error;}
+          if (!ready) await new Promise(done=>setTimeout(done,150));
+        } while(!ready && Date.now()<until);
+        if (!ready || (allowPrivate!==undefined && allowed!==allowPrivate)) throw new Error('重启后隐私窗口授权状态未确认');
+        return allowed;
+      }
+      async function lifecycleVisit(label, isPrivate) {
+        const url=`http://route.alaxee.test:${originPort}/lab-permission?lifecycle=${label}`;
+        let target;
+        if (isPrivate) {
+          const opened=await cdp.send('Runtime.evaluate',{expression:`new Promise(resolve=>chrome.windows.create({url:${JSON.stringify(url)},incognito:true,type:'popup'},win=>{
+            const error=chrome.runtime.lastError; resolve({error:error?.message ?? null});
+          }))`,awaitPromise:true,returnByValue:true},sessionId);
+          if (opened.exceptionDetails || opened.result?.value?.error) throw new Error('生命周期隐私窗口创建失败');
+          const until=Date.now()+10000;
+          do {
+            target=(await cdp.send('Target.getTargets')).targetInfos.find(item=>item.type==='page' && item.url===url);
+            if (!target) await new Promise(done=>setTimeout(done,100));
+          } while(!target && Date.now()<until);
+          if (!target?.browserContextId) throw new Error('生命周期隐私目标未找到');
+          const extensionTarget=await cdp.send('Target.getTargetInfo',{targetId:pageTargetForLifecycle});
+          if (!extensionTarget.targetInfo?.browserContextId || target.browserContextId===extensionTarget.targetInfo.browserContextId) throw new Error('生命周期隐私上下文未隔离');
+        } else {
+          const created=await cdp.send('Target.createTarget',{url}); target={targetId:created.targetId};
+        }
+        try {
+          const pageSession=(await cdp.send('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
+          let body; const until=Date.now()+20000;
+          do {
+            try {body=(await cdp.send('Runtime.evaluate',{expression:"document.readyState==='complete' ? document.body?.innerText : null",returnByValue:true},pageSession)).result?.value;}
+            catch(error) {if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error;}
+            if (!['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(body)) await new Promise(done=>setTimeout(done,100));
+          } while(!['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(body) && Date.now()<until);
+          if (!['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(body)) throw new Error('生命周期测试页面未完成');
+          return body;
+        } finally {await cdp.send('Target.closeTarget',{targetId:target.targetId}).catch(()=>{});}
+      }
+      // Track the current extension page to independently verify private context.
+      let pageTargetForLifecycle;
+      async function findFixturePage() {
+        const targets=(await cdp.send('Target.getTargets')).targetInfos;
+        const page=targets.find(item=>item.type==='page' && item.url===`chrome-extension://${extensionId}/lab.html`);
+        if (!page) throw new Error('重启后扩展测试页面不存在');
+        pageTargetForLifecycle=page.targetId;
+      }
+      if (await restartFixtureBrowser()!==true) throw new Error('重启后隐私授权未保留');
+      await findFixturePage();
+      const restartedState=await cdp.send('Runtime.evaluate',{expression:`(async()=>{
+        const state=await chrome.proxy.settings.get({incognito:true});
+        return {owned:labCore.isOwnedProxyConfig(state,${JSON.stringify(proxyConfig)}),specific:state.incognitoSpecific};
+      })()`,awaitPromise:true,returnByValue:true},sessionId);
+      const normalRestart=await lifecycleVisit('normal-restart',false);
+      const privateRestart=await lifecycleVisit('private-restart',true);
+      if (restartedState.exceptionDetails || restartedState.result?.value?.owned!==true || restartedState.result?.value?.specific!==true ||
+          normalRestart!=='DIRECT_FIXTURE' || privateRestart!=='PROXY_FIXTURE') throw new Error('隐私独立配置重启对照不符');
+      await restartFixtureBrowser(false);
+      await findFixturePage();
+      const normalRevoked=await lifecycleVisit('normal-revoked',false);
+      const privateRevoked=await lifecycleVisit('private-revoked',true);
+      if (normalRevoked!=='DIRECT_FIXTURE') throw new Error('撤销隐私授权后普通对照未直连');
+      console.log(`隔离 Edge 隐私配置生命周期：重启后授权仍存在、独立代理配置仍受本扩展控制；普通=${normalRestart}、隐私=${privateRestart}。停止浏览器后仅改临时首选项以模拟撤销，再重启，API 确认已禁用；普通=${normalRevoked}、隐私=${privateRevoked}。不是用户界面撤权测试，也不证明其他版本或系统网络出口。`);
+    }
     if (externalPort) console.log("隔离 Edge：产品 PAC 的合成代理请求通过外部本机测试混合端口到达测试节点。");
     console.log(`隔离 Edge webRequest：两条本地测试路径均完成；IP 字段均存在=${!!direct.ip && !!proxy.ip}，IP 相同=${!!direct.ip && direct.ip === proxy.ip}。`);
     console.log("仅是合成 HTTP 请求；IP 字段不能单独证明真实请求的实际路线。");
