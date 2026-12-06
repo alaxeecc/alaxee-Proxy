@@ -1517,6 +1517,26 @@ try {
       const restarted = await autoMessage({type:'LAB_ALTERNATING_STATE'});
       if (restarted.route !== null || restarted.handled !== 0) throw new Error("重启对照未重现临时后台内存状态丢失");
       console.log("隔离 Edge 后台重启风险对照：直连试验时停止实验后台，后续请求仍走保留的直连 PAC，而唤醒后的后台状态已丢失；不能将该实验后台用于产品。");
+      // Separate from the previous within-window risk: leave a short direct
+      // trial installed, stop the extension worker, and wait past its embedded
+      // PAC deadline without waking it or writing proxy settings.
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings,shortTrial:true});
+      for (let i=1;i<=3;i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
+      if ((await autoMessage({type:'LAB_ALTERNATING_STATE'})).route!=='direct') throw new Error('后台停止到期对照未进入直连试验');
+      const stoppedExpiryUntil=Date.now()+8250;
+      const stoppedSave=await cdp.send('Runtime.evaluate',{expression:"chrome.proxy.settings.get({incognito:false}).then(s=>{globalThis.stoppedTrialPac=s.value; return s.levelOfControl})",awaitPromise:true,returnByValue:true},sessionId);
+      if (stoppedSave.exceptionDetails || stoppedSave.result?.value!=='controlled_by_this_extension') throw new Error('后台停止到期对照未确认 PAC');
+      await stopFixtureWorker();
+      await new Promise(done=>setTimeout(done,Math.max(0,stoppedExpiryUntil-Date.now())));
+      const stillStopped=await cdp.send('Target.getTargets');
+      if (stillStopped.targetInfos.some(target=>target.type==='service_worker' && target.url===`chrome-extension://${extensionId}/background.js`)) throw new Error('后台停止到期对照中后台自行唤醒');
+      const stoppedUnchanged=await cdp.send('Runtime.evaluate',{expression:'chrome.proxy.settings.get({incognito:false}).then(s=>labCore.isOwnedProxyConfig(s,stoppedTrialPac))',awaitPromise:true,returnByValue:true},sessionId);
+      if (stoppedUnchanged.exceptionDetails || stoppedUnchanged.result?.value!==true) throw new Error('后台停止到期对照 PAC 被改写');
+      const stoppedAfterExpiry=await cdp.send('Runtime.evaluate',{expression:"fetch('/lab-alternating',{cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true},autoSession);
+      if (stoppedAfterExpiry.exceptionDetails || stoppedAfterExpiry.result?.value!=='PROXY_FIXTURE') throw new Error('后台停止时到期后的独立请求未走代理');
+      const stoppedState=await autoMessage({type:'LAB_ALTERNATING_STATE'});
+      if (stoppedState.route!==null || stoppedState.handled!==0) throw new Error('后台停止到期对照意外保留实验内存');
+      console.log('隔离 Edge 后台停止到期对照：短期直连 PAC 到期前后台停止；无需后台写入，到期后的独立请求走代理。后台内存和冷却状态丢失，到期前仍可能直连。');
       async function recoveryMessage(message) {
         const result = await cdp.send("Runtime.evaluate", {expression:`chrome.runtime.sendMessage(${JSON.stringify(message)})`,awaitPromise:true,returnByValue:true},sessionId);
         if (result.exceptionDetails || !result.result?.value?.status) throw new Error("实验恢复后台未响应");
