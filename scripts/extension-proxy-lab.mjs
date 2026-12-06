@@ -2900,6 +2900,60 @@ try {
       const privateRevoked=await lifecycleVisit('private-revoked',true);
       if (normalRevoked!=='DIRECT_FIXTURE') throw new Error(`撤销隐私授权后普通对照未直连：${normalRevoked}`);
       console.log(`隔离 Edge 隐私配置生命周期：停止浏览器后仅改临时首选项以模拟撤销，再重启，API 确认已禁用；普通=${normalRevoked}、隐私=${privateRevoked}。不是用户界面撤权测试，也不证明其他版本或系统网络出口。`);
+      if (process.env.ALAXEE_LAB_PRODUCT_BETA === '1') {
+        // Exercise the shipped panel and background in the disposable profile.
+        // Request broad optional access only in this fixture; host resolution and
+        // HTTP servers remain limited to local synthetic targets.
+        const setup=await cdp.send('Runtime.evaluate',{expression:`(async()=>{await chrome.storage.local.set({settings:${JSON.stringify(routeSettings)}});await chrome.proxy.settings.set({value:${JSON.stringify(proxyConfig)},scope:'regular'});return chrome.permissions.contains({origins:['<all_urls>']});})()`,awaitPromise:true,returnByValue:true},sessionId);
+        if(setup.exceptionDetails || setup.result?.value!==false)throw new Error('产品试用版隔离授权初始状态不符');
+        const popup=await cdp.send('Target.createTarget',{url:`chrome-extension://${extensionId}/src/popup.html?full=1`});
+        const popupSession=(await cdp.send('Target.attachToTarget',{targetId:popup.targetId,flatten:true})).sessionId;
+        try {
+          let ready=false;const readyDeadline=Date.now()+20000;
+          do {try {ready=(await cdp.send('Runtime.evaluate',{expression:"document.querySelector('.smart-beta-panel input[type=checkbox]') && document.querySelector('.smart-beta-panel button')?.disabled===false",returnByValue:true},popupSession)).result?.value===true;}catch(error){if(!/Cannot find default execution context|Execution context was destroyed/.test(error.message))throw error;}if(!ready)await new Promise(done=>setTimeout(done,100));}while(!ready && Date.now()<readyDeadline);
+          if(!ready)throw new Error('产品试用版面板未就绪');
+          await cdp.send('Target.activateTarget',{targetId:popup.targetId});
+          const click=await cdp.send('Runtime.evaluate',{expression:"(()=>{const panel=document.querySelector('.smart-beta-panel');panel.open=true;panel.querySelector('input').click();panel.querySelector('button').click();return true;})()",userGesture:true,returnByValue:true},popupSession);
+          if(click.exceptionDetails || click.result?.value!==true)throw new Error('产品试用版面板操作失败');
+          await new Promise(done=>setTimeout(done,1000));
+          for(const key of ['Tab','Return']) {
+            const pressed=spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),key],{encoding:'utf8',timeout:5000,env:process.env});
+            if(pressed.status!==0)throw new Error('产品试用版权限提示操作失败');
+            await new Promise(done=>setTimeout(done,150));
+          }
+          let status;const activationDeadline=Date.now()+20000;
+          do {status=(await cdp.send('Runtime.evaluate',{expression:"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'})",awaitPromise:true,returnByValue:true},sessionId)).result?.value;if(status?.status!=='active')await new Promise(done=>setTimeout(done,150));}while(status?.status!=='active' && Date.now()<activationDeadline);
+          if(status?.status!=='active')throw new Error(`产品试用版未开启：${JSON.stringify(status)}`);
+          const allowed=await cdp.send('Runtime.evaluate',{expression:"chrome.permissions.contains({permissions:['webRequest'],origins:['<all_urls>']})",awaitPromise:true,returnByValue:true},sessionId);
+          if(allowed.result?.value!==true)throw new Error('产品试用版权限未确认');
+          const target=await cdp.send('Target.createTarget',{url:`http://route.alaxee.test:${originPort}/lab-post-page?product-beta=page`});
+          const testSession=(await cdp.send('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
+          try {
+            let pageReady=false;const end=Date.now()+20000;
+            do {try {pageReady=(await cdp.send('Runtime.evaluate',{expression:"document.readyState==='complete' && location.hostname==='route.alaxee.test'",returnByValue:true},testSession)).result?.value===true;}catch(error){if(!/Cannot find default execution context|Execution context was destroyed/.test(error.message))throw error;}if(!pageReady)await new Promise(done=>setTimeout(done,100));}while(!pageReady && Date.now()<end);
+            if(!pageReady)throw new Error('产品试用版测试页面未就绪');
+            const responses=[];
+            for(let i=1;i<=3;i++) {
+              const result=await cdp.send('Runtime.evaluate',{expression:`fetch('/lab-alternating?product-beta=${i}',{cache:'no-store'}).then(r=>r.text())`,awaitPromise:true,returnByValue:true},testSession);
+              if(result.exceptionDetails || result.result?.value!=='PROXY_FIXTURE')throw new Error('产品试用版代理样本失败');
+              responses.push(result.result.value);await new Promise(done=>setTimeout(done,300));
+            }
+            let direct=false;const switchDeadline=Date.now()+10000;
+            do {const state=await cdp.send('Runtime.evaluate',{expression:"chrome.proxy.settings.get({incognito:false}).then(s=>s.value?.pacScript?.data?.includes('\"route.alaxee.test\":')===true)",awaitPromise:true,returnByValue:true},sessionId);direct=state.result?.value===true;if(!direct)await new Promise(done=>setTimeout(done,100));}while(!direct && Date.now()<switchDeadline);
+            if(!direct)throw new Error('产品试用版未观察到三个合成样本');
+            const next=await cdp.send('Runtime.evaluate',{expression:"fetch('/lab-alternating?product-beta=4',{cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true},testSession);
+            if(next.exceptionDetails || next.result?.value!=='DIRECT_FIXTURE')throw new Error('产品试用版直连试验未到达测试服务');responses.push(next.result.value);
+            console.log(`隔离 Edge 产品试用版面板：在临时扩展中通过面板勾选风险并接受可选 host UI，三个本机代理请求后独立试验请求到达直连服务=${JSON.stringify(responses)}；此副本的观察 API 为必需权限，不验证正式可选 API 首次授权时事件可见性。`);
+          } finally {await cdp.send('Target.closeTarget',{targetId:target.targetId}).catch(()=>{});}
+          const stopClick=await cdp.send('Runtime.evaluate',{expression:"(()=>{document.querySelectorAll('.smart-beta-panel button')[1].click();return true})()",userGesture:true,returnByValue:true},popupSession);
+          if(stopClick.exceptionDetails)throw new Error('产品试用版停止按钮操作失败');
+          let stopped=false;const stopDeadline=Date.now()+15000;
+          do {const result=await cdp.send('Runtime.evaluate',{expression:`(async()=>{const s=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});const p=await chrome.proxy.settings.get({incognito:false});return s.status==='off' && labCore.isOwnedProxyConfig(p,${JSON.stringify(proxyConfig)});})()`,awaitPromise:true,returnByValue:true},sessionId);stopped=result.result?.value===true;if(!stopped)await new Promise(done=>setTimeout(done,100));}while(!stopped && Date.now()<stopDeadline);
+          if(!stopped)throw new Error('产品试用版面板停止与原配置恢复未确认');
+          console.log('隔离 Edge 产品试用版面板：停止按钮恢复临时普通代理配置；仅本机合成流量，不能证明真实流量安全。');
+        } finally {await cdp.send('Target.closeTarget',{targetId:popup.targetId}).catch(()=>{});}
+      }
+
     }
     if (externalPort) console.log("隔离 Edge：产品 PAC 的合成代理请求通过外部本机测试混合端口到达测试节点。");
     console.log(`隔离 Edge webRequest：两条本地测试路径均完成；IP 字段均存在=${!!direct.ip && !!proxy.ip}，IP 相同=${!!direct.ip && direct.ip === proxy.ip}。`);
