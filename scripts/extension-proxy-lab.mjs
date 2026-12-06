@@ -121,7 +121,7 @@ async function startFixture(label) {
       // internet latency; the unique marker identifies the fixture independently.
       setTimeout(() => {
         if (!res.destroyed) { res.writeHead(200, {"Content-Type":"text/plain", "Cache-Control":"no-store"}); res.end(label); }
-      }, label === "DIRECT_FIXTURE" ? 30 : 280);
+      }, (url.searchParams.get("scenario") === "proxy-faster") === (label === "PROXY_FIXTURE") ? 30 : 280);
     } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-alternating-fail") {
       if (label === "DIRECT_FIXTURE") {
         alternatingFailureDirect++;
@@ -678,9 +678,24 @@ try {
       if (autoFailed.route !== 'proxy') throw new Error("后台自动交替失败后未恢复代理");
       const afterFailure = await autoRequest('/lab-alternating','PROXY_FIXTURE',10);
       if (afterFailure.route !== 'proxy') throw new Error("后台自动交替失败后冷却失效");
+      // Invert the artificial delay and start with fresh simulated memory. A
+      // genuine comparison must not simply promote every successful direct path.
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
+      const proxyFastSequence = [
+        ['PROXY_FIXTURE','proxy'], ['PROXY_FIXTURE','proxy'], ['PROXY_FIXTURE','direct'],
+        ['DIRECT_FIXTURE','proxy'], ['PROXY_FIXTURE','direct'], ['DIRECT_FIXTURE','proxy'],
+        ['PROXY_FIXTURE','direct'], ['DIRECT_FIXTURE','proxy']
+      ];
+      for (let i=0; i<proxyFastSequence.length; i++) {
+        const state = await autoRequest('/lab-alternating?scenario=proxy-faster',proxyFastSequence[i][0],i+1);
+        if (state.route !== proxyFastSequence[i][1]) throw new Error(`后台代理较快对照不符：步骤=${i+1}，实际=${state.route}`);
+      }
+      // A new proxy sample can schedule a future trial: the current request has
+      // already completed on the proxy, and no request is replayed.
+      await autoRequest('/lab-alternating?scenario=proxy-faster','PROXY_FIXTURE',9);
       await autoMessage({type:'LAB_ALTERNATING_STOP'});
       await cdp.send("Target.closeTarget", {targetId:autoTarget});
-      console.log("隔离 Edge 临时扩展后台自动交替：后台自行读取合成事件、安排试用并切换 PAC；选择人为更快的直连，失败后独立后续请求交给代理。仅虚构域名，不代表生产可用。");
+      console.log("隔离 Edge 临时扩展后台自动交替：后台自行读取合成事件、安排试用并切换 PAC；选择人为更快的直连，失败后独立后续请求交给代理；反转延迟后保持代理。仅虚构域名，不代表生产可用。");
     }
     if (!externalPort) {
       // A request is accepted on the direct fixture, then the PAC is changed
