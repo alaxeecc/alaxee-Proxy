@@ -835,6 +835,25 @@ try {
       await new Promise(done => setTimeout(done,500));
       const revokedState = await cdp.send("Runtime.evaluate", {expression:`(async () => ({errors:permissionErrors.length, owned:globalThis.labCore.isOwnedProxyConfig(await chrome.proxy.settings.get({incognito:false}), ${JSON.stringify(config)})}))()`,awaitPromise:true,returnByValue:true},sessionId);
       if (revokedState.exceptionDetails || revokedState.result?.value?.errors !== 0 || revokedState.result?.value?.owned !== true || await count() !== 1) throw new Error("权限撤销对照的事件或配置状态不符");
+      // Separate test: install an expiring synthetic entry after revocation,
+      // reproduce a failed direct request and do not write settings until after
+      // an independent post-expiry request. This is not a real recovery handler.
+      const createdAt=Date.now(), expiresAt=createdAt+8000;
+      const expiring=buildChromeProxyConfig({...settings,whitelist:[],blacklist:[],failoverDirect:false,
+        smartRoutingEnabled:true,smartRoutingConsent:true,smartDirectRoutes:[{host:'route.alaxee.test',createdAt,expiresAt}]});
+      const setExpiring=await cdp.send('Runtime.evaluate',{expression:`(async()=>{await chrome.proxy.settings.set({value:${JSON.stringify(expiring)},scope:'regular'}); return labCore.isOwnedProxyConfig(await chrome.proxy.settings.get({incognito:false}),${JSON.stringify(expiring)});})()`,awaitPromise:true,returnByValue:true},sessionId);
+      if (setExpiring.exceptionDetails || setExpiring.result?.value!==true) throw new Error('撤权短期 PAC 对照未安装');
+      const failureCountBefore=permissionDropDirect;
+      const shortFailure=await cdp.send('Runtime.evaluate',{expression:"fetch('/lab-permission-drop?expiry=1',{cache:'no-store'}).then(r=>r.text()).then(()=>'unexpected',()=> 'failed')",awaitPromise:true,returnByValue:true},revokedSession);
+      if (shortFailure.exceptionDetails || shortFailure.result?.value!=='failed' || permissionDropDirect<=failureCountBefore || Date.now()>=expiresAt) throw new Error('撤权短期 PAC 对照未在期限内复现直连失败');
+      await new Promise(done=>setTimeout(done,Math.max(0,expiresAt-Date.now())+250));
+      const expiringUnchanged=await cdp.send('Runtime.evaluate',{expression:`(async()=>labCore.isOwnedProxyConfig(await chrome.proxy.settings.get({incognito:false}),${JSON.stringify(expiring)}))()`,awaitPromise:true,returnByValue:true},sessionId);
+      if (expiringUnchanged.exceptionDetails || expiringUnchanged.result?.value!==true) throw new Error('撤权短期 PAC 对照被改写');
+      const afterRevokedExpiry=await cdp.send('Runtime.evaluate',{expression:"fetch('/lab-permission?case=revoked-expiry',{cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true},revokedSession);
+      if (afterRevokedExpiry.exceptionDetails || afterRevokedExpiry.result?.value!=='PROXY_FIXTURE' || await count()!==1) throw new Error('撤权短期 PAC 到期后的请求或观察结果不符');
+      const restoreConfig=await cdp.send('Runtime.evaluate',{expression:`chrome.proxy.settings.set({value:${JSON.stringify(config)},scope:'regular'})`,awaitPromise:true},sessionId);
+      if (restoreConfig.exceptionDetails) throw new Error('撤权短期 PAC 对照未恢复测试设置');
+      console.log('隔离 Edge 撤权无观察到期对照：撤权后直连失败且没有事件，短期 PAC 未改写并到期后，独立请求走代理；到期前不保证恢复。');
       await cdp.send("Target.closeTarget", {targetId:revokedTarget});
       console.log("隔离 Edge 权限撤销风险对照：撤销可选观察 API 后，原直连 PAC 仍生效；合成直连失败未被监听，独立后续请求仍直连。实验未安装恢复逻辑，仅虚构域名。");
       await grant();
