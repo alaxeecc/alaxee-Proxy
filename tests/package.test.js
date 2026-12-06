@@ -279,7 +279,8 @@ test("the store-facing name and description are in Chinese", () => {
 test("unvalidated smart-routing collectors and recovery code are not shipped in the extension", async () => {
   const { files, manifest: packagedManifest } = await resolveRuntimeFiles(root);
   const experiments = ["smart-observation-buffer.js", "smart-routing-recovery.js", "smart-write-coordinator.js",
-    "smart-recovery-journal.js", "smart-routing-policy.js", "smart-proxy-identity.js", "smart-controller.js"];
+    "smart-recovery-journal.js", "smart-routing-policy.js", "smart-proxy-identity.js", "smart-controller.js",
+    "smart-beta-policy.js", "smart-beta-observer.js"];
   for (const file of experiments) assert.ok(!files.includes(`src/${file}`), `${file} must stay in the lab`);
   assert.ok(!packagedManifest.permissions.includes("webRequest"));
   assert.ok(!packagedManifest.permissions.includes("debugger"));
