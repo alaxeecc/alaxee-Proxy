@@ -72,6 +72,8 @@ async function createCdp(url) {
 }
 
 const observe = process.env.ALAXEE_LAB_OBSERVE === "1";
+// Investigational variant: this currently fails closed on Edge when events are
+// not observed after the optional API grant. It is not part of standard CI.
 const optionalApi = observe && process.env.ALAXEE_LAB_OPTIONAL_API === "1";
 const httpsPort = process.env.ALAXEE_LAB_HTTPS_PORT;
 if (httpsPort && (!observe || !/^\d{1,5}$/.test(httpsPort) || Number(httpsPort) < 1 || Number(httpsPort) > 65535)) {
