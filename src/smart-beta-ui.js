@@ -10,7 +10,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   for(const text of [
     '试用需要先开启并验证普通代理模式。智能模式初始将非本机网站交给代理，并忽略普通白名单、黑名单及代理失败后直连选项，因此原本可访问的网站可能超时。直连试验也可能暴露真实网络地址；系统 VPN 或 TUN 仍可能接管。',
     '同域名的所有请求都可能受影响，包括登录、支付和 POST；InPrivate 窗口也可能直连。不能保证故障或撤权后立即回退，也不能保证实际路线归因。',
-    '需要可选的网站访问和请求观察权限。仅在本地处理有限的域名和请求统计，不读取页面内容、不发送数据、不保存完整网址，也不重发请求。',
+    '需要可选的网站访问和请求观察权限。被动学习仅在本地处理有限的域名和请求统计，不读取页面内容、不保存完整网址，也不重发用户请求。下方对照测试仅在单独确认后主动访问指定地址。',
     '首次授权后 Edge 可能没有观察事件。如长期没有样本，请关闭 Edge 的所有窗口并重新打开，再次开启试用。后台重启会停止学习并尝试恢复普通设置，首个请求不保证等待恢复。'
   ]) warning.append(make('p',text));
   const row=make('label',null,'check-row');
@@ -25,7 +25,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const comparePanel=make('div',null,'smart-beta-compare');
   comparePanel.append(make('strong','多地址对照测试（手动）'));
   comparePanel.append(make('p','仅对你控制且允许测试的 HTTPS 地址发起 GET，不带登录凭据；每个地址计划发起 8 次请求，最多 3 个地址；浏览器或代理可能自行重试。会交替切换整个浏览器的普通代理配置，可能影响其他页面及 InPrivate；请在独立配置中关闭其他页面。测试结果只留在当前面板。'));
-  comparePanel.append(make('p','测试地址可能收到真实 IP、DNS 或 TLS 信息；请求可能有副作用。仅输入不含密码、查询或片段的地址，不跟随跳转，超时、错误或超过 2 MB 记为失败。代理模式是浏览器配置，不证明真实出口。'));
+  comparePanel.append(make('p','测试地址可能收到真实 IP、DNS 或 TLS 信息；请求可能有副作用。仅输入不含密码、查询或片段的地址，不跟随跳转，单次超过 8 秒、错误或超过 2 MB 记为失败。地址可能经 DNS 解析到内网，需自行确认；代理模式是浏览器配置，不证明真实出口。'));
   const targetLabel=make('label','测试地址（每行一个，最多三个）');targetLabel.htmlFor='smart-beta-targets';
   const targets=make('textarea');targets.id='smart-beta-targets';targets.rows=3;targets.placeholder='https://example.com/';targets.spellcheck=false;
   const compareRow=make('label',null,'check-row');
