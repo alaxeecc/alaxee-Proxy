@@ -525,6 +525,11 @@ try {
         await cdp.send("Target.activateTarget", {targetId});
         await grantHost();
         const regrantedEvents = await hostUiVisit('regranted');
+        // Required-API comparison is the positive event-delivery control.
+        // Optional-API counts are diagnostic: do not assume either outcome.
+        if (hostUiRequiredApi && [acceptedEvents,earlyAfterLate,lateAfterGrant,regrantedEvents].some(count => count !== 1)) {
+          throw new Error("必需 API 对照未收到预期的授权后事件");
+        }
         console.log(`隔离 Edge 首次可选 host UI（webRequest=${hostUiRequiredApi ? '必需' : '可选'}）：拒绝、接受、撤销和重新授权状态均按预期；原监听器分别观察到拒绝=${deniedEvents}、接受=${acceptedEvents}、撤销=${removedEvents}、重新授权=${regrantedEvents} 个本机合成完成事件；授权后新增监听器对照中原监听器=${earlyAfterLate}、新增监听器=${lateAfterGrant}。仅该浏览器和有界观察窗口。`);
       } else {
       if (process.env.ALAXEE_LAB_RESTART_AFTER_GRANT === "1") {
