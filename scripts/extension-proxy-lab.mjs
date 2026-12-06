@@ -2774,10 +2774,20 @@ try {
           if (result.exceptionDetails || !['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(result.result?.value)) throw new Error(`现有隐私页面请求未完成：${label}`);
           return result.result.value;
         }
+        async function visiblePrivateWindows() {
+          const result=await cdp.send('Runtime.evaluate',{expression:`new Promise(resolve=>chrome.windows.getAll({},windows=>{
+            const error=chrome.runtime.lastError;
+            resolve(error ? {error:error.message} : {privateCount:windows.filter(window=>window.incognito===true).length});
+          }))`,awaitPromise:true,returnByValue:true},sessionId);
+          if (result.exceptionDetails || !result.result?.value) throw new Error('隐私窗口可见性读取失败');
+          return result.result.value;
+        }
         const retainedBefore=await retainedFetch('before');
         if (retainedBefore!=='PROXY_FIXTURE') throw new Error('现有隐私页面初始请求不符');
+        const visibleBefore=await visiblePrivateWindows();
         await changeAccess(false);
         const retainedRevoked=await retainedFetch('revoked');
+        const visibleRevoked=await visiblePrivateWindows();
         const deniedState=await cdp.send('Runtime.evaluate',{expression:"(async()=>{const r=await chrome.proxy.settings.get({incognito:false});let p; try {p=await chrome.proxy.settings.get({incognito:true});} catch(error) {return {regularMode:r.value?.mode,regularLevel:r.levelOfControl,privateError:String(error)};}return {regularMode:r.value?.mode,regularLevel:r.levelOfControl,privateMode:p.value?.mode,privateLevel:p.levelOfControl,specific:p.incognitoSpecific};})()",awaitPromise:true,returnByValue:true},sessionId);
         const deniedNormal=await lifecycleVisit('management-revoked-normal',false);
         const deniedPrivate=await lifecycleVisit('management-revoked-private',true);
@@ -2795,6 +2805,8 @@ try {
         if (regrantState.exceptionDetails || typeof regrantState.result?.value?.owned!=='boolean' ||
             typeof regrantState.result?.value?.specific!=='boolean') throw new Error('管理 API 重新授权后的配置不可读');
         const retainedRegranted=await retainedFetch('regranted');
+        const visibleRegranted=await visiblePrivateWindows();
+        console.log(`隔离 Edge 隐私窗口可见性对照：同一隐私测试页面始终存在，windows.getAll 返回隐私窗口计数，撤权前=${JSON.stringify(visibleBefore)}、撤权后=${JSON.stringify(visibleRevoked)}、重新授权后=${JSON.stringify(visibleRegranted)}；仅供判断检测能力，不记录页面或地址。`);
         console.log(`隔离 Edge 持续打开的隐私页面：独立请求在撤权前=${retainedBefore}、撤权后=${retainedRevoked}、重新授权后=${retainedRegranted}；未手动重新写入代理配置。仅本机合成请求。`);
         await cdp.send('Target.closeTarget',{targetId:retained.targetId});
         const regrantNormal=await lifecycleVisit('management-regrant-normal',false);
