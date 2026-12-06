@@ -1353,7 +1353,7 @@ try {
         await new Promise(done=>setTimeout(done,500));
         const events=(await cdp.send('Runtime.evaluate',{expression:'incognitoFixtureEvents',returnByValue:true},sessionId)).result?.value;
         if (!Array.isArray(events) || events.length>2) throw new Error('隐私窗口对照事件数异常');
-        console.log(`隔离 Edge 隐私窗口路线对照：扩展允许隐私窗口=${incognitoSetup.result.value}；常规代理时隐私窗口=${incognitoProxy}、常规直连试验时隐私窗口=${incognitoTrial}，监听事件=${events.length}。仅临时浏览器和本机合成请求。`);
+        console.log(`隔离 Edge 独立 CDP 上下文路线对照：扩展允许隐私窗口=${incognitoSetup.result.value}；常规代理时=${incognitoProxy}、常规直连试验时=${incognitoTrial}，监听事件=${events.length}。该上下文不能视作普通 InPrivate 窗口。`);
       } finally { await cdp.send('Target.disposeBrowserContext',{browserContextId:incognitoContext.browserContextId}); }
       // CDP's isolated browser context is not necessarily Edge's ordinary
       // InPrivate profile. Separately ask the disposable extension to open a
@@ -1375,6 +1375,9 @@ try {
             if (!target) await new Promise(done=>setTimeout(done,100));
           } while(!target && Date.now()<until);
           if (!target) return {error:'未发现匹配测试 URL 的页面目标',apiResult};
+          const regularInfo=await cdp.send('Target.getTargetInfo',{targetId:autoTarget});
+          const separateContext=typeof target.browserContextId==='string' && typeof regularInfo.targetInfo?.browserContextId==='string' && target.browserContextId!==regularInfo.targetInfo.browserContextId;
+          if (!separateContext) return {error:'不能确认该窗口与普通页面使用不同上下文',apiResult};
           const targetSession=(await cdp.send('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
           let body;
           const loadedUntil=Date.now()+20000;
@@ -1393,10 +1396,14 @@ try {
         }
       }
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
+      const regularProxyControl=await cdp.send('Runtime.evaluate',{expression:"fetch('/lab-permission?case=regular-proxy',{cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true},autoSession);
+      if (regularProxyControl.exceptionDetails || regularProxyControl.result?.value!=='PROXY_FIXTURE') throw new Error('隐私窗口对照的常规代理请求未到代理');
       const actualIncognitoProxy=await ordinaryIncognitoVisit('proxy');
       if (actualIncognitoProxy.body) {
         for (let i=1;i<=3;i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
         if ((await autoMessage({type:'LAB_ALTERNATING_STATE'})).route!=='direct') throw new Error('普通隐私窗口对照未进入直连试验');
+        const regularDirectControl=await cdp.send('Runtime.evaluate',{expression:"fetch('/lab-permission?case=regular-direct',{cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true},autoSession);
+        if (regularDirectControl.exceptionDetails || regularDirectControl.result?.value!=='DIRECT_FIXTURE') throw new Error('隐私窗口对照的常规试验请求未走直连');
         const actualIncognitoTrial=await ordinaryIncognitoVisit('trial');
         await new Promise(done=>setTimeout(done,500));
         const events=(await cdp.send('Runtime.evaluate',{expression:"incognitoFixtureEvents.length",returnByValue:true},sessionId)).result?.value;
