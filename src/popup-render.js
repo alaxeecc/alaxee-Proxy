@@ -125,6 +125,13 @@ export function createUi() {
     pasteAddressButton: $("pasteAddressButton"),
     pasteAddressHint: $("pasteAddressHint"),
     troubleshootList: $("troubleshootList"),
+    failoverDirect: $("failoverDirectInput"),
+    failoverList: $("failoverList"),
+    failoverCount: $("failoverCount"),
+    failoverScheme: $("failoverSchemeInput"),
+    failoverHost: $("failoverHostInput"),
+    failoverPort: $("failoverPortInput"),
+    addFailover: $("addFailoverButton"),
     exportBackup: $("exportBackupButton"),
     importBackup: $("importBackupButton"),
     importBackupFile: $("importBackupFile"),
@@ -201,7 +208,7 @@ export function describeRoute(route, { whitelisted, blacklisted, local }) {
         ? "此网站命中直连白名单，浏览器请求会绕过浏览器代理。"
         : "当前浏览器处于全局直连模式，所有网站都会直接连接。";
     default:
-      return "无法确认此网站的浏览器代理路由；可能由其他扩展或管理策略接管。";
+      return "无法确认此网站的浏览器代理路由；代理控制状态或直连备选可能影响路由。";
   }
 }
 
@@ -215,7 +222,7 @@ export function describeRoute(route, { whitelisted, blacklisted, local }) {
  */
 export function describeSiteHint(route, { whitelisted, blacklisted, local }) {
   if (route === "unknown") {
-    return "浏览器代理当前不由本扩展控制，因此这里的规则不会生效。切换上方任一模式即可重新接管。";
+    return "无法确认当前网页的实际路由；请检查代理控制状态和直连备选设置。";
   }
   if (local && route === "direct") {
     return "本机地址始终直连；如需让它走代理，请在代理黑名单里加入它。";
@@ -303,6 +310,31 @@ export function describeModeHelp(activeMode, settings) {
 export function renderEndpointLine(ui, settings) {
   ui.endpointLine.textContent = describeProxyEndpoint(settings);
   ui.endpointLine.classList.toggle("is-unset", !isConfigured(settings));
+}
+
+/** The failover endpoint list inside the server card. */
+export function renderFailoverList(ui, settings) {
+  const endpoints = Array.isArray(settings.failoverEndpoints) ? settings.failoverEndpoints : [];
+  ui.failoverDirect.checked = settings.failoverDirect === true;
+  ui.failoverList.replaceChildren();
+  ui.failoverCount.textContent = endpoints.length > 0 ? `（${endpoints.length} 个）` : "";
+  for (const endpoint of endpoints) {
+    const item = document.createElement("li");
+    item.className = "failover-item";
+    const label = document.createElement("span");
+    label.className = "failover-label";
+    label.textContent = `${endpoint.scheme}://${endpoint.host}:${endpoint.port}`;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "failover-remove";
+    remove.textContent = "移除";
+    remove.dataset.scheme = endpoint.scheme;
+    remove.dataset.host = endpoint.host;
+    remove.dataset.port = String(endpoint.port);
+    remove.setAttribute("aria-label", `移除备用端点 ${endpoint.scheme}://${endpoint.host}:${endpoint.port}`);
+    item.append(label, remove);
+    ui.failoverList.append(item);
+  }
 }
 
 /** The small "未配置 / 已配置" tag in the server card heading. */

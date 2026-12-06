@@ -339,14 +339,14 @@ test("a proxied page that is not blacklisted keeps the plain proxy state", () =>
 /**
  * A proxy state that this extension owns, in PAC mode.
  *
- * resolveTabRoute only trusts a PAC script whose fingerprint matches settings, so a
+ * resolveTabRoute only trusts the exact mandatory PAC generated for settings, so a
  * bare `{ mode: "pac_script" }` is correctly reported as unknown. Tests that need a
  * real proxy route have to supply the generated script.
  */
 function ownedPacState(settings) {
   return {
     levelOfControl: "controlled_by_this_extension",
-    value: { mode: "pac_script", pacScript: { data: buildPacScript(settings) } }
+    value: { mode: "pac_script", pacScript: { data: buildPacScript(settings), mandatory: true } }
   };
 }
 
@@ -598,6 +598,16 @@ test("the restore preview states what will be replaced before anything changes",
   assert.doesNotMatch(ui.restoreSummary.children[0].textContent, /\*\*/);
 });
 
+test("restore preview warns before enabling direct failover", () => {
+  const ui = fakeUi();
+  const backup = exportSettings({ ...BASE, failoverDirect: true,
+    failoverEndpoints: [{ scheme: "http", host: "backup.example", port: 8080 }] });
+  const { plan } = planImport(JSON.stringify(backup));
+  renderRestorePlan(ui, plan);
+  assert.match(ui.restoreSummary.children[0].textContent, /备用端点 1 个/);
+  assert.match(ui.restoreSummary.children[0].textContent, /未强制代理的网站直接连接，可能暴露真实地址/);
+});
+
 test("cancelling a restore hides the preview and clears the file input", () => {
   const ui = fakeUi();
   ui.importBackupFile.value = "C:\\fakepath\\backup.json";
@@ -806,4 +816,16 @@ test("the collapsed endpoint tag shows the endpoint, not just 'configured'", () 
   const unset = { endpointTag: { ...element(), parentElement: element() } };
   renderEndpointTag(unset, { ...BASE, host: "", port: "" });
   assert.equal(unset.endpointTag.textContent, "未配置");
+});
+
+test("optional direct fallback cannot be presented as a guaranteed proxy route", () => {
+  const ui = fakeUi();
+  const settings = { ...BASE, failoverDirect: true,
+    blacklist: [{ host: "blocked.example", includeSubdomains: false }] };
+  const route = renderCurrentPage(ui, { currentTabUrl: "https://other.example/",
+    currentHostname: "other.example", settings, proxyState: ownedPacState(settings) });
+  assert.equal(route, "unknown");
+  assert.equal(ui.brandMark.dataset.route, "unknown");
+  assert.match(ui.currentRoute.textContent, /直连备选/);
+  assert.doesNotMatch(ui.siteHint.textContent, /不由本扩展控制/);
 });

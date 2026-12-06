@@ -28,6 +28,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
   host: "",
   port: "",
   scheme: "socks5",
+  // Additional endpoints tried in order when the primary fails to connect.
+  // Chromium walks a PAC proxy list left to right and only advances on a
+  // connection failure (DNS, TCP refused, timeout), so a dead primary no
+  // longer means a dead browser. Each entry is { scheme, host, port }.
+  failoverEndpoints: [],
+  failoverDirect: false,
   includeSubdomains: true,
   // Loopback and local-link addresses always connect directly. See
   // isLocalHost() for why, and for the ranges this deliberately excludes.
@@ -84,17 +90,18 @@ export function normalizeHostname(value) {
   return normalized;
 }
 
-export function validateProxySettings(settings) {
-  if (!settings || typeof settings !== "object") throw new Error("代理设置无效。");
+/** Validates one { scheme, host, port } endpoint and returns it normalised. */
+export function validateEndpoint(endpoint) {
+  if (!endpoint || typeof endpoint !== "object") throw new Error("代理设置无效。");
 
-  const scheme = String(settings.scheme ?? "http").toLowerCase();
+  const scheme = String(endpoint.scheme ?? "http").toLowerCase();
   if (!VALID_SCHEMES.has(scheme)) throw new Error("目前只支持 HTTP 和 SOCKS5 代理。");
 
-  const rawHost = String(settings.host ?? "").trim();
+  const rawHost = String(endpoint.host ?? "").trim();
   if (!rawHost) throw new Error("请先填写代理服务器地址，例如 127.0.0.1。");
 
   const host = normalizeHostname(rawHost);
-  const portText = String(settings.port ?? "").trim();
+  const portText = String(endpoint.port ?? "").trim();
   if (!portText) throw new Error("请先填写代理服务器端口。");
   if (!/^\d{1,5}$/.test(portText)) throw new Error("端口必须是 1 到 65535 之间的数字。");
   const port = Number(portText);
@@ -104,6 +111,51 @@ export function validateProxySettings(settings) {
 
   return { host, port, scheme };
 }
+
+export function validateProxySettings(settings) {
+  if (!settings || typeof settings !== "object") throw new Error("代理设置无效。");
+  return validateEndpoint(settings);
+}
+
+/**
+ * Validates the failover endpoint list. Malformed entries are dropped rather
+ * than throwing: a backup that cannot be parsed must not stop the primary
+ * endpoint from working. Returns normalised { scheme, host, port } records,
+ * de-duplicated against the primary and each other.
+ */
+export function normalizeFailoverEndpoints(settings) {
+  const primary = settings && typeof settings === "object"
+    ? { scheme: settings.scheme, host: settings.host, port: settings.port }
+    : null;
+  const raw = Array.isArray(settings?.failoverEndpoints) ? settings.failoverEndpoints : [];
+  const seen = new Set();
+  const endpoints = [];
+  for (const entry of raw.slice(0, MAX_FAILOVER_ENDPOINTS)) {
+    let endpoint;
+    try {
+      endpoint = validateEndpoint(entry);
+    } catch {
+      continue;
+    }
+    const key = `${endpoint.scheme}://${endpoint.host}:${endpoint.port}`;
+    if (seen.has(key)) continue;
+    // The primary is tried first anyway; listing it again would only make the
+    // PAC longer without changing behaviour.
+    if (primary) {
+      try {
+        const p = validateEndpoint(primary);
+        if (`${p.scheme}://${p.host}:${p.port}` === key) continue;
+      } catch {
+        // Primary not yet configured; nothing to de-duplicate against.
+      }
+    }
+    seen.add(key);
+    endpoints.push(endpoint);
+  }
+  return endpoints;
+}
+
+export const MAX_FAILOVER_ENDPOINTS = 8;
 
 /** True once both an address and a port have been supplied. */
 export function isConfigured(settings) {
@@ -150,6 +202,8 @@ export function migrateStoredSettings(raw) {
     host: String(input.host ?? "").trim(),
     port: String(input.port ?? "").trim(),
     scheme: VALID_SCHEMES.has(String(input.scheme ?? "")) ? String(input.scheme) : DEFAULT_SETTINGS.scheme,
+    failoverEndpoints: Array.isArray(input.failoverEndpoints) ? input.failoverEndpoints : [],
+    failoverDirect: input.failoverDirect === true,
     localBypass: input.localBypass !== false,
     syncEnabled: input.syncEnabled === true,
     updatedAt: Number(input.updatedAt) || 0,
@@ -158,6 +212,14 @@ export function migrateStoredSettings(raw) {
     whitelist: normalizeDomainEntries(input.whitelist),
     blacklist: normalizeDomainEntries(input.blacklist)
   };
+  settings.failoverEndpoints = normalizeFailoverEndpoints(settings);
+  // The automatic-routing PAC interface is for isolated experiments only.
+  // Never carry experimental activation/evidence fields into runtime settings
+  // from storage (including stale or externally edited records). This does not
+  // rewrite storage by itself, and other unknown settings remain untouched.
+  delete settings.smartRoutingEnabled;
+  delete settings.smartRoutingConsent;
+  delete settings.smartDirectRoutes;
 
   // Any raw value that normalisation actually rewrote is worth persisting once.
   const changed = mode !== storedMode ||
@@ -345,6 +407,35 @@ export function isHostBlacklisted(host, entries) {
 }
 
 /**
+ * Dormant smart-routing support. No runtime currently supplies these values:
+ * collecting evidence and enabling this feature require a separate consent and
+ * safety implementation. Time-bounded, exact-host entries never override user
+ * rules and never survive indefinitely inside an installed PAC.
+ */
+export const MAX_SMART_DIRECT_ROUTES = 2000;
+export const MAX_SMART_ROUTE_LIFETIME_MS = 24 * 60 * 60 * 1000;
+
+export function normalizeSmartDirectRoutes(settings) {
+  if (settings?.mode !== "proxy" || settings?.smartRoutingEnabled !== true ||
+      settings?.smartRoutingConsent !== true || !Array.isArray(settings.smartDirectRoutes)) return [];
+  const routes = new Map();
+  for (const entry of settings.smartDirectRoutes.slice(0, MAX_SMART_DIRECT_ROUTES)) {
+    let host;
+    try { host = normalizeHostnameCached(entry?.host); } catch { continue; }
+    if (isLocalHost(host) || isIpLiteral(host) || /(?:^|\.)(?:localhost|local|internal|lan)$/.test(host)) continue;
+    const { createdAt, expiresAt } = entry;
+    if (!Number.isSafeInteger(createdAt) || createdAt < 0 || !Number.isSafeInteger(expiresAt) ||
+        expiresAt <= createdAt || expiresAt - createdAt > MAX_SMART_ROUTE_LIFETIME_MS) continue;
+    const previous = routes.get(host);
+    if (!previous || expiresAt < previous.expiresAt ||
+        (expiresAt === previous.expiresAt && createdAt > previous.createdAt)) {
+      routes.set(host, { host, createdAt, expiresAt });
+    }
+  }
+  return [...routes.values()].sort((a, b) => a.host < b.host ? -1 : a.host > b.host ? 1 : 0);
+}
+
+/**
  * Resolve an individual domain rule.
  *
  * Order, strongest first:
@@ -357,11 +448,17 @@ export function isHostBlacklisted(host, entries) {
  * entries overlap, so a narrow blacklist entry can override a broad whitelist
  * entry such as api.example.com over *.example.com.
  */
-export function resolveDomainRoute(host, settings) {
+export function resolveDomainRoute(host, settings, now = Date.now()) {
   if (!host) return "unknown";
   if (isHostBlacklisted(host, settings?.blacklist)) return "proxy";
   if (settings?.localBypass !== false && isLocalHost(host)) return "direct";
   if (isHostWhitelisted(host, settings?.whitelist)) return "direct";
+  if (settings?.mode === "proxy" && settings?.smartRoutingEnabled === true && settings?.smartRoutingConsent === true) {
+    let normalized;
+    try { normalized = normalizeHostnameCached(host); } catch { return "unknown"; }
+    if (normalizeSmartDirectRoutes(settings).some((route) => route.host === normalized &&
+        now >= route.createdAt && now < route.expiresAt)) return "direct";
+  }
   return settings?.mode === "direct" ? "direct" : settings?.mode === "proxy" ? "proxy" : "unknown";
 }
 
@@ -382,10 +479,9 @@ function toPacRule(entry) {
 /**
  * Deterministic 32-bit fingerprint of the rule set and the proxy endpoint.
  *
- * inferActiveMode used to compare the browser's PAC against a freshly generated
- * one, re-serialising the whole script - measured at ~1.45 ms with 1000 rules -
- * for every tab on every refresh. Comparing this fingerprint is equivalent and
- * constant-time.
+ * This short fingerprint is embedded in a writable comment and is not an
+ * identity or security check. Active status and no-op writes compare the full
+ * PAC instead; the background computes that comparison once per tab batch.
  */
 function fingerprint(parts) {
   const input = JSON.stringify(parts);
@@ -397,8 +493,8 @@ function fingerprint(parts) {
   return hash.toString(16).padStart(8, "0");
 }
 
-// The fingerprint lives in a leading comment so it is never evaluated, and so a
-// PAC script we did not write can never be mistaken for ours.
+// The fingerprint lives in a leading comment and is never evaluated. The marker
+// alone is not proof that we wrote a PAC script.
 // V3 adds the local-address bypass, so scripts written by 0.1.x are recognised as
 // foreign instead of being trusted to route localhost the old way.
 const PAC_MARKER = "ALAXEE_PROXY_RULES_V3";
@@ -429,9 +525,16 @@ function sortRules(rules) {
  */
 export function pacFingerprint(settings) {
   const server = validateProxySettings(settings);
+  const failover = normalizeFailoverEndpoints(settings);
+  const extra = failover.length || settings.failoverDirect === true
+    ? { failover, failoverDirect: settings.failoverDirect === true }
+    : {};
+  const autoDirect = normalizeSmartDirectRoutes(settings);
   return fingerprint({
-    v: 2,
+    v: autoDirect.length ? 4 : failover.length || settings.failoverDirect === true ? 3 : 2,
     server,
+    ...extra,
+    ...(autoDirect.length ? { autoDirect } : {}),
     mode: settings.mode,
     localBypass: settings.localBypass !== false,
     whitelist: sortRules(normalizeDomainEntries(settings.whitelist).map(toPacRule)),
@@ -440,9 +543,8 @@ export function pacFingerprint(settings) {
 }
 
 /**
- * Reads the fingerprint out of a PAC script we generated.
- * Returns null for scripts this extension did not write, so a foreign PAC is
- * never mistaken for ours.
+ * Reads a fingerprint marker from PAC text, if present. It may be copied or
+ * collide; it is never evidence that the script is ours or semantically equal.
  */
 export function readPacFingerprint(pacSource) {
   const match = PAC_FINGERPRINT.exec(String(pacSource ?? ""));
@@ -455,12 +557,21 @@ export function buildPacScript(settings) {
   }
 
   const server = validateProxySettings(settings);
-  const proxyDirective = server.scheme === "socks5"
-    ? `SOCKS5 ${server.host}:${server.port}`
-    : `PROXY ${server.host}:${server.port}`;
+  const toDirective = (endpoint) => endpoint.scheme === "socks5"
+    ? `SOCKS5 ${endpoint.host}:${endpoint.port}`
+    : `PROXY ${endpoint.host}:${endpoint.port}`;
+  // Chromium walks a PAC proxy list left to right, advancing only when a
+  // connection fails (DNS error, refused, timeout). A proxy that answers -
+  // even with an HTTP error - is not retried, so this is availability
+  // failover, not load balancing or latency selection.
+  const directives = [server, ...normalizeFailoverEndpoints(settings)].map(toDirective);
+  const forcedProxyChain = directives.join("; ");
+  if (settings.failoverDirect === true) directives.push("DIRECT");
+  const proxyChain = directives.join("; ");
   const whitelist = normalizeDomainEntries(settings.whitelist).map(toPacRule);
   const blacklist = normalizeDomainEntries(settings.blacklist).map(toPacRule);
-  const defaultDirective = settings.mode === "proxy" ? proxyDirective : "DIRECT";
+  const autoDirect = Object.fromEntries(normalizeSmartDirectRoutes(settings).map(({ host, createdAt, expiresAt }) => [host, [createdAt, expiresAt]]));
+  const defaultDirective = settings.mode === "proxy" ? proxyChain : "DIRECT";
   const localBypass = settings.localBypass !== false;
   const fp = pacFingerprint(settings);
 
@@ -473,7 +584,8 @@ export function buildPacScript(settings) {
   return `/* ${PAC_MARKER} fp:${fp} */
 var ALAXEE_ALLOW = ${JSON.stringify(whitelist)};
 var ALAXEE_FORCE_PROXY = ${JSON.stringify(blacklist)};
-var ALAXEE_PROXY = ${JSON.stringify(proxyDirective)};
+var ALAXEE_AUTO_DIRECT = ${JSON.stringify(autoDirect)};
+var ALAXEE_PROXY = ${JSON.stringify(forcedProxyChain)};
 var ALAXEE_DEFAULT = ${JSON.stringify(defaultDirective)};
 var ALAXEE_LOCAL_BYPASS = ${localBypass ? "true" : "false"};
 
@@ -510,6 +622,11 @@ function FindProxyForURL(url, host) {
   if (ALAXEE_HOST_MATCHES(host, ALAXEE_FORCE_PROXY)) return ALAXEE_PROXY;
   if (ALAXEE_IS_LOCAL(host)) return "DIRECT";
   if (ALAXEE_HOST_MATCHES(host, ALAXEE_ALLOW)) return "DIRECT";
+  if (Object.prototype.hasOwnProperty.call(ALAXEE_AUTO_DIRECT, host)) {
+    var times = ALAXEE_AUTO_DIRECT[host];
+    var now = Date.now();
+    if (now >= times[0] && now < times[1]) return "DIRECT";
+  }
   return ALAXEE_DEFAULT;
 }`;
 }
@@ -549,13 +666,11 @@ export function inferActiveMode(value, savedSettings) {
 
   if (value.mode === "pac_script") {
     try {
-      // Compare fingerprints rather than regenerating and diffing the script.
-      // Equivalent, but constant-time instead of re-serialising every rule.
-      const active = readPacFingerprint(value.pacScript?.data);
-      if (active === null) return null;
-      if (active === pacFingerprint(savedSettings)) return savedSettings.mode;
+      // A marker is not an identity check: an altered script can preserve it.
+      // Only claim route status when the complete expected PAC matches.
+      if (proxyConfigEquals(value, buildChromeProxyConfig(savedSettings))) return savedSettings.mode;
     } catch {
-      // A different or invalid PAC script is not owned by this extension.
+      // An invalid or foreign PAC has unknown routing behavior.
     }
     return null;
   }
@@ -613,7 +728,11 @@ export function describeProxyMode(value, savedSettings) {
 export function describeProxyEndpoint(settings) {
   try {
     const server = validateProxySettings(settings);
-    return `浏览器代理 → ${server.scheme}://${server.host}:${server.port}`;
+    const failovers = normalizeFailoverEndpoints(settings);
+    const primary = `${server.scheme}://${server.host}:${server.port}`;
+    if (failovers.length === 0) return `浏览器代理 → ${primary}`;
+    const rest = failovers.map((e) => `${e.scheme}://${e.host}:${e.port}`).join(" → ");
+    return `浏览器代理 → ${primary} → ${rest}`;
   } catch {
     return "尚未填写代理服务器地址";
   }
@@ -624,27 +743,43 @@ export function describeProxyEndpoint(settings) {
  * not guarantee the proxy program will choose a remote node instead of going
  * direct itself.
  */
+export function createTabRouteResolver(proxyState, savedSettings) {
+  const level = proxyState?.levelOfControl;
+  const value = proxyState?.value ?? {};
+  const activeMode = !proxyState || typeof proxyState !== "object" ||
+    level === "not_controllable" || level === "controlled_by_other_extensions"
+    ? null : inferActiveMode(value, savedSettings);
+  return (url) => {
+    const hostname = getPageHostname(url);
+    if (!hostname || activeMode === null) return "unknown";
+    if (value.mode === "pac_script") {
+      const configuredRoute = resolveDomainRoute(hostname, savedSettings);
+      // When the PAC permits DIRECT as the last fallback, proxy connectivity
+      // decides the path and chrome.proxy.settings cannot tell us which was used.
+      if (configuredRoute === "proxy" && savedSettings?.failoverDirect === true &&
+          !isHostBlacklisted(hostname, savedSettings?.blacklist)) return "unknown";
+      return configuredRoute;
+    }
+    // A legacy fixed-server value does not enforce the saved PAC domain rules;
+    // browser implicit bypass and its actual bypass list may also differ.
+    if (value.mode === "fixed_servers") return "unknown";
+    if (activeMode === "direct") return "direct";
+    return "unknown";
+  };
+}
+
 export function resolveTabRoute(url, proxyState, savedSettings) {
-  const hostname = getPageHostname(url);
-  if (!hostname || !proxyState || typeof proxyState !== "object") return "unknown";
+  return createTabRouteResolver(proxyState, savedSettings)(url);
+}
 
-  const level = proxyState.levelOfControl;
-  if (level === "not_controllable" || level === "controlled_by_other_extensions") return "unknown";
-
-  const value = proxyState.value ?? {};
-  const activeMode = inferActiveMode(value, savedSettings);
-  if (activeMode === null) return "unknown";
-
-  if (value.mode === "pac_script") return resolveDomainRoute(hostname, savedSettings);
-  if (value.mode === "fixed_servers") {
-    if (activeMode !== "proxy") return "unknown";
-    return (savedSettings.localBypass !== false && isLocalHost(hostname)) ||
-      (isHostWhitelisted(hostname, savedSettings.whitelist) && !isHostBlacklisted(hostname, savedSettings.blacklist))
-      ? "direct"
-      : "proxy";
-  }
-  if (activeMode === "direct") return "direct";
-  return "unknown";
+/** Select the browser proxy state belonging to this tab's profile.
+ * An absent privacy flag or failed private read must not fall back to the
+ * regular profile: doing so could show a misleading proxy icon in InPrivate.
+ */
+export function proxyStateForTab(tab, regularState, privateState) {
+  if (tab?.incognito === false) return regularState ?? null;
+  if (tab?.incognito === true) return privateState ?? null;
+  return null;
 }
 
 /**
@@ -660,11 +795,41 @@ export function iconStateFor(route, hostname, settings) {
   return isHostBlacklisted(hostname, settings?.blacklist) ? "forced" : route;
 }
 
+/**
+ * Whether a chrome.proxy.settings value already expresses this configuration.
+ *
+ * Used to skip writes that would change nothing. Writing chrome.proxy tears down
+ * every live connection the browser has, so an identical write costs a visible
+ * stall on whatever page the user is loading - and the popup reapplies the proxy
+ * on every rule edit, import and sync adoption, not only when something changed.
+ *
+ * A copied or colliding fingerprint cannot prove that the script is the same.
+ * Compare the actual source and the fail-closed mandatory flag. If the browser
+ * returns an unexpected representation, reapply instead of skipping the write.
+ */
+export function proxyConfigEquals(current, next) {
+  if (!current || !next || current.mode !== next.mode) return false;
+  if (next.mode === "direct") return true;
+  if (next.mode !== "pac_script") return false;
+  const a = current.pacScript;
+  const b = next.pacScript;
+  return typeof a?.data === "string" && a.data.length > 0 && a.data === b?.data &&
+    a.mandatory === true && b.mandatory === true &&
+    a.url === undefined && b.url === undefined;
+}
+
+/** A matching value is not enough if another owner controls the setting. */
+export function isOwnedProxyConfig(state, next) {
+  return state?.levelOfControl === "controlled_by_this_extension" && proxyConfigEquals(state.value, next);
+}
+
 export function resolveGlobalRoute(proxyState, savedSettings) {
   if (!proxyState || typeof proxyState !== "object") return "unknown";
   const level = proxyState.levelOfControl;
   if (level === "not_controllable" || level === "controlled_by_other_extensions") return "unknown";
-  return inferActiveMode(proxyState.value ?? {}, savedSettings) ?? "unknown";
+  const activeMode = inferActiveMode(proxyState.value ?? {}, savedSettings);
+  if (activeMode === "proxy" && proxyState.value?.mode === "pac_script" && savedSettings?.failoverDirect === true) return "unknown";
+  return activeMode ?? "unknown";
 }
 
 /* -------------------------------------------------------------------------- */

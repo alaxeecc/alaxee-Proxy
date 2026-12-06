@@ -1,7 +1,9 @@
 import {
+  createTabRouteResolver,
   getPageHostname,
   iconStateFor,
   migrateStoredSettings,
+  proxyStateForTab,
   resolveGlobalRoute,
   resolveTabRoute
 } from "./src/core.js";
@@ -80,7 +82,12 @@ async function refreshTab(tabId, context) {
   if (!Number.isInteger(tabId)) return;
   const runtime = context ?? await readContext();
   const tab = await chromeCall(chrome.tabs, "get", tabId).catch(() => null);
-  const route = resolveTabRoute(tab?.url ?? "", runtime.proxyState, runtime.settings);
+  // A private profile may override the regular proxy. If the read fails or the
+  // tab's privacy is unknown, show unknown rather than use the regular state.
+  const privateState = tab?.incognito === true
+    ? await chromeCall(chrome.proxy.settings, "get", { incognito: true }).catch(() => null) : null;
+  const tabState = proxyStateForTab(tab, runtime.proxyState, privateState);
+  const route = resolveTabRoute(tab?.url ?? "", tabState, runtime.settings);
   await setActionState(iconStateFor(route, getPageHostname(tab?.url ?? ""), runtime.settings), tabId);
 }
 
@@ -104,11 +111,18 @@ async function refreshAllTabs() {
   }
 
   const globalRoute = resolveGlobalRoute(runtime.proxyState, runtime.settings);
+  // Read each profile once; an unavailable InPrivate state never falls back to
+  // the normal state. Keep full PAC verification shared across tabs per profile.
+  const privateState = (tabs ?? []).some(tab => tab?.incognito === true)
+    ? await chromeCall(chrome.proxy.settings, "get", { incognito: true }).catch(() => null) : null;
+  const regularResolver = createTabRouteResolver(runtime.proxyState, runtime.settings);
+  const privateResolver = createTabRouteResolver(privateState, runtime.settings);
   await setActionState(globalRoute);
   await Promise.all((tabs ?? [])
     .filter((tab) => Number.isInteger(tab.id))
     .map((tab) => {
-      const route = resolveTabRoute(tab.url ?? "", runtime.proxyState, runtime.settings);
+      const route = tab.incognito === false ? regularResolver(tab.url ?? "") :
+        tab.incognito === true ? privateResolver(tab.url ?? "") : "unknown";
       return setActionState(iconStateFor(route, getPageHostname(tab.url ?? ""), runtime.settings), tab.id);
     }));
 }

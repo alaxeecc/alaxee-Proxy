@@ -83,6 +83,15 @@ test("long explanatory copy is behind a disclosure, not inline", () => {
   assert.match(html, /<details class="mode-help-details">/);
 });
 
+test("overview warns that InPrivate routing requires separate confirmation", () => {
+  const start=html.indexOf('<p class="microcopy">InPrivate');
+  assert.ok(start>=0, 'the warning must be visible without opening a disclosure');
+  const copy=html.slice(start,html.indexOf('</p>',start));
+  assert.match(copy,/可能不使用本扩展的代理设置/);
+  assert.match(copy,/edge:\/\/extensions/);
+  assert.match(copy,/在 InPrivate 中确认代理状态/);
+});
+
 test("hidden elements are actually hidden", () => {
   // Several panels use the hidden attribute; without this rule a class that sets
   // display would override it and the folded content would show through anyway.
@@ -280,4 +289,14 @@ test("every panel still has a heading of its own", () => {
   for (const id of ["modeTitle", "configTitle", "siteTitle", "bypassTitle", "rulesTitle", "syncTitle", "backupTitle"]) {
     assert.ok(headings.includes(id), `missing heading #${id}`);
   }
+});
+
+test("full-page rule toolbar leaves space for all three controls", () => {
+  assert.match(css, /html\.full-page \.rule-toolbar\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto\s+150px/);
+});
+
+test("routing explanations preserve force-proxy precedence", () => {
+  assert.doesNotMatch(html, /强制走代理的网站也可能直接连接|本机地址始终直连/);
+  assert.match(html, /未强制代理的网站可能直接连接/);
+  assert.match(html, /本机地址默认直连，强制代理规则优先/);
 });
