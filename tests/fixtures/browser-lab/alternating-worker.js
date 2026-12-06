@@ -1,5 +1,5 @@
 /* Disposable Edge test worker ONLY. Never shipped, never handles real sites.
- * The driving test initializes it for one fixed .test hostname. It deliberately
+ * The driving test uses only two fixed .test hostnames. It deliberately
  * does not address permission UI, restart persistence, multi-writer races, real
  * route attribution, or privacy scope. No requests are initiated or replayed.
  */
@@ -8,15 +8,16 @@ import { buildChromeProxyConfig } from './src/core.js';
 import { exactProxyConfigEquals } from './src/smart-proxy-identity.js';
 
 const host = 'route.alaxee.test';
+const hosts = new Set([host,'other.alaxee.test']);
 const context = {simulationOnly:true, enabled:true, consent:true, directTrialConsent:true, epoch:'fixture-worker'};
 let lab, settings, expected, revision = 0, handled = 0, discarded = 0, failure = null, queue = Promise.resolve();
 let applying = false;
 const starts = new Map();
-const filter = {urls:['http://route.alaxee.test/*']};
-const relevant = d => {
-  try { const url = new URL(d.url); return url.hostname === host &&
-    (url.pathname === '/lab-alternating' || url.pathname === '/lab-alternating-fail'); }
-  catch { return false; }
+const filter = {urls:['http://route.alaxee.test/*','http://other.alaxee.test/*']};
+const relevantHost = d => {
+  try { const url = new URL(d.url); return hosts.has(url.hostname) &&
+    (url.pathname === '/lab-alternating' || url.pathname === '/lab-alternating-fail') ? url.hostname : null; }
+  catch { return null; }
 };
 async function apply() {
   const now = Date.now();
@@ -41,33 +42,35 @@ function enqueue(fn) {
   queue = queue.then(fn).catch(error => { failure = String(error?.message || error); });
 }
 chrome.webRequest.onBeforeRequest.addListener(d => {
-  if (!lab || !expected || applying || failure || !relevant(d) || d.method !== 'GET' || d.tabId < 0 || d.type !== 'xmlhttprequest') return;
+  const requestHost = relevantHost(d);
+  if (!lab || !expected || applying || failure || !requestHost || d.method !== 'GET' || d.tabId < 0 || d.type !== 'xmlhttprequest') return;
   if (starts.size >= 100) starts.clear();
-  starts.set(d.requestId,{revision, route:lab.route(host,context,Date.now()), at:d.timeStamp});
+  starts.set(d.requestId,{revision, host:requestHost, route:lab.route(requestHost,context,Date.now()), at:d.timeStamp});
 }, filter);
 chrome.webRequest.onBeforeRedirect.addListener(d => starts.delete(d.requestId), filter);
 chrome.webRequest.onHeadersReceived.addListener(d => {
   const start = starts.get(d.requestId);
-  if (!start || !relevant(d)) return;
+  if (!start || relevantHost(d) !== start.host) return;
   const lengths = (d.responseHeaders || []).filter(h => h.name.toLowerCase() === 'content-length');
   const value = lengths.length === 1 ? lengths[0].value : null;
   start.bytes = typeof value === 'string' && /^(?:0|[1-9]\d{0,8})$/.test(value) ? Number(value) : null;
 }, filter, ['responseHeaders']);
 function finish(d, result) {
-  if (!relevant(d)) return;
+  const requestHost = relevantHost(d);
+  if (!requestHost) return;
   const start = starts.get(d.requestId);
   starts.delete(d.requestId);
-  if (!start) { if (lab) discarded++; return; }
+  if (!start || start.host !== requestHost) { if (lab) discarded++; return; }
   enqueue(async () => {
     if (!lab || start.revision !== revision) return;
     const current = await chrome.proxy.settings.get({incognito:false});
     if (current.levelOfControl !== 'controlled_by_this_extension' || !exactProxyConfigEquals(current.value,expected)) throw new Error('fixture PAC changed');
     if (result === 'success' && (d.fromCache !== false || d.statusCode < 200 || d.statusCode >= 300)) return;
-    const accepted = lab.observe({host,route:start.route,type:d.type,result,
+    const accepted = lab.observe({host:start.host,route:start.route,type:d.type,result,
       durationMs:d.timeStamp-start.at, bytes:start.bytes, stable:true, redirected:false, fromCache:false},context,Date.now());
     if (!accepted) return;
     handled++;
-    if (result === 'success' && start.route === 'proxy') lab.startTrial(host,context,Date.now());
+    if (result === 'success' && start.route === 'proxy') lab.startTrial(start.host,context,Date.now());
     await apply();
   });
 }
@@ -83,6 +86,7 @@ chrome.runtime.onMessage.addListener((message,sender,respond) => {
       lab = null; expected = null; starts.clear();
     }
   });
-  queue.then(() => respond({ok:!failure, failure, handled, discarded, route:lab ? lab.route(host,context,Date.now()) : null}));
+  const queriedHost = hosts.has(message.host) ? message.host : host;
+  queue.then(() => respond({ok:!failure, failure, handled, discarded, route:lab ? lab.route(queriedHost,context,Date.now()) : null}));
   return true;
 });

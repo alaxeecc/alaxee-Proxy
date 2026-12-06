@@ -135,12 +135,12 @@ async function startFixture(label) {
       if (label === "PROXY_FIXTURE") alternatingHeldProxy++; else alternatingHeldDirect++;
       alternatingHeldResponse = res;
       res.setTimeout(10000, () => res.destroy());
-    } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-alternating") {
+    } else if (["route.alaxee.test", "other.alaxee.test"].includes(hostname) && url.pathname === "/lab-alternating") {
       if (label === "DIRECT_FIXTURE") alternatingDirect++; else alternatingProxy++;
       // Fixed artificial delay models two different controlled routes, not real
       // internet latency; the unique marker identifies the fixture independently.
       setTimeout(() => {
-        if (!res.destroyed) { res.writeHead(200, {"Content-Type":"text/plain", "Content-Length":String(Buffer.byteLength(label)), "Cache-Control":"no-store"}); res.end(label); }
+        if (!res.destroyed) { res.writeHead(200, {"Content-Type":"text/plain", "Content-Length":String(Buffer.byteLength(label)), "Cache-Control":"no-store", "Access-Control-Allow-Origin":"*"}); res.end(label); }
       }, (url.searchParams.get("scenario") === "proxy-faster") === (label === "PROXY_FIXTURE") ? 30 : 280);
     } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-alternating-fail") {
       if (label === "DIRECT_FIXTURE") {
@@ -238,6 +238,7 @@ try {
     if (optionalApi && !hostUiRequiredApi) manifest.optional_permissions = [...(manifest.optional_permissions ?? []), "webRequest"];
     else manifest.permissions = [...manifest.permissions, "webRequest"];
     manifest.host_permissions = ["http://route.alaxee.test/*", "http://page.alaxee.test/*", "http://asset.alaxee.test/*", "http://redirect.alaxee.test/*", "https://secure.alaxee.test/*"];
+    if (process.env.ALAXEE_LAB_ALTERNATE === "1") manifest.host_permissions.push('http://other.alaxee.test/*');
     if (hostUiLab) {
       manifest.host_permissions = manifest.host_permissions.filter(origin => origin !== 'http://route.alaxee.test/*');
       manifest.optional_host_permissions = ['http://route.alaxee.test/*'];
@@ -295,7 +296,7 @@ try {
   }
   const args = ["--disable-gpu", "--no-first-run", "--disable-background-networking",
     "--disable-component-update", "--disable-sync", "--no-default-browser-check",
-    observe ? "--host-resolver-rules=MAP route.alaxee.test. 127.0.0.1, MAP route.alaxee.test 127.0.0.1, MAP page.alaxee.test 127.0.0.1, MAP unpermitted.alaxee.test 127.0.0.1, MAP asset.alaxee.test 127.0.0.1, MAP redirect.alaxee.test 127.0.0.1, MAP secure.alaxee.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" :
+    observe ? "--host-resolver-rules=MAP route.alaxee.test. 127.0.0.1, MAP route.alaxee.test 127.0.0.1, MAP other.alaxee.test 127.0.0.1, MAP page.alaxee.test 127.0.0.1, MAP unpermitted.alaxee.test 127.0.0.1, MAP asset.alaxee.test 127.0.0.1, MAP redirect.alaxee.test 127.0.0.1, MAP secure.alaxee.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" :
       "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
     `--user-data-dir=${profile}`, `--disable-extensions-except=${labExtensions}`, `--load-extension=${labExtensions}`,
     "--remote-debugging-port=0", "--remote-allow-origins=*", "about:blank"];
@@ -1035,13 +1036,13 @@ try {
         return result.result.value;
       }
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
-      async function autoRequest(path, expectedBody, processed) {
+      async function autoRequest(path, expectedBody, processed, queryHost = undefined) {
         const fetchResult = await cdp.send("Runtime.evaluate", {expression:`fetch(${JSON.stringify(path)},{cache:'no-store'}).then(r=>r.text()).catch(()=>'FAILED')`,awaitPromise:true,returnByValue:true}, autoSession);
         if (fetchResult.exceptionDetails || fetchResult.result?.value !== expectedBody) throw new Error(`后台自动交替请求结果不符：期望=${expectedBody}，实际=${fetchResult.result?.value}`);
         const until = Date.now() + 5000;
         let state;
         do {
-          state = await autoMessage({type:'LAB_ALTERNATING_STATE'});
+          state = await autoMessage({type:'LAB_ALTERNATING_STATE',host:queryHost});
           if (state.handled === processed) return state;
           await new Promise((done) => setTimeout(done,50));
         } while (Date.now() < until);
@@ -1076,6 +1077,41 @@ try {
       // later request. The current proxy request is not replayed.
       const proxyContinues = await autoRequest('/lab-alternating?scenario=proxy-faster','PROXY_FIXTURE',9);
       if (proxyContinues.route !== 'proxy') throw new Error("较慢直连路线没有进入冷却");
+      // One initiating page requests resources from two fixed synthetic hosts.
+      // Their controlled latency ordering is opposite. Neither conventional
+      // list participates; the worker must plan each resource host separately.
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
+      const firstHost = 'route.alaxee.test', otherHost = 'other.alaxee.test';
+      const firstPath = '/lab-alternating';
+      const otherPath = `http://${otherHost}:${originPort}/lab-alternating?scenario=proxy-faster`;
+      const multiSteps = [
+        [firstPath,'PROXY_FIXTURE',firstHost,'proxy','proxy'],
+        [firstPath,'PROXY_FIXTURE',firstHost,'proxy','proxy'],
+        [firstPath,'PROXY_FIXTURE',firstHost,'direct','proxy'],
+        [firstPath,'DIRECT_FIXTURE',firstHost,'proxy','proxy'],
+        [otherPath,'PROXY_FIXTURE',otherHost,'proxy','proxy'],
+        [otherPath,'PROXY_FIXTURE',otherHost,'proxy','proxy'],
+        [otherPath,'PROXY_FIXTURE',otherHost,'proxy','direct'],
+        [otherPath,'DIRECT_FIXTURE',otherHost,'proxy','proxy'],
+        [firstPath,'PROXY_FIXTURE',firstHost,'direct','proxy'],
+        [firstPath,'DIRECT_FIXTURE',firstHost,'proxy','proxy'],
+        [otherPath,'PROXY_FIXTURE',otherHost,'proxy','direct'],
+        [otherPath,'DIRECT_FIXTURE',otherHost,'proxy','proxy'],
+        [firstPath,'PROXY_FIXTURE',firstHost,'direct','proxy'],
+        [firstPath,'DIRECT_FIXTURE',firstHost,'direct','proxy'],
+        [otherPath,'PROXY_FIXTURE',otherHost,'direct','direct'],
+        [otherPath,'DIRECT_FIXTURE',otherHost,'direct','proxy'],
+        [firstPath,'DIRECT_FIXTURE',firstHost,'direct','proxy'],
+        [otherPath,'PROXY_FIXTURE',otherHost,'direct','proxy']
+      ];
+      for (let i=0;i<multiSteps.length;i++) {
+        const [path,body,query,expectedFirst,expectedOther] = multiSteps[i];
+        await autoRequest(path,body,i+1,query);
+        const firstState = await autoMessage({type:'LAB_ALTERNATING_STATE',host:firstHost});
+        const otherState = await autoMessage({type:'LAB_ALTERNATING_STATE',host:otherHost});
+        if (firstState.route !== expectedFirst || otherState.route !== expectedOther) throw new Error(`跨域资源实验路线不符：步骤=${i+1}，首域=${firstState.route}，另一域=${otherState.route}`);
+      }
+      console.log("隔离 Edge 跨域资源交替对照：同一测试页面分别请求两个虚构域名，后台独立学习并按相反的人工延迟选择直连和代理；仅串行合成 HTTP，不证明真实流量可用。");
       // Hold one request at the proxy while three independent requests trigger
       // an automatic switch to direct. The old completion must be discarded.
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});

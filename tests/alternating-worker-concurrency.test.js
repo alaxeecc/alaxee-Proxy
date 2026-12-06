@@ -35,7 +35,7 @@ test('experimental worker discards requests starting during PAC write/readback',
       }}
     };
     await import(pathToFileURL(join(dir, 'worker.js')).href);
-    const message = type => new Promise(resolve => listeners.message({type, settings:{mode:'proxy',scheme:'http',host:'127.0.0.1',port:'7890',localBypass:true}}, {id:'fixture'}, resolve));
+    const message = (type, host) => new Promise(resolve => listeners.message({type, host, settings:{mode:'proxy',scheme:'http',host:'127.0.0.1',port:'7890',localBypass:true}}, {id:'fixture'}, resolve));
     assert.equal((await message('LAB_ALTERNATING_INIT')).ok, true);
     const common = {url:'http://route.alaxee.test/lab-alternating',method:'GET',tabId:1,type:'xmlhttprequest'};
     const start = (id, at=100) => listeners.start({...common, requestId:id, timeStamp:at});
@@ -56,6 +56,18 @@ test('experimental worker discards requests starting during PAC write/readback',
     assert.equal(state.route,'direct');
     start('after-write'); finish('after-write',200);
     assert.equal((await message('LAB_ALTERNATING_STATE')).handled,4);
+    // The second fixed resource host must not consume the first host's proxy
+    // baseline or inherit its route. No live sites or real requests are used.
+    const other = {...common,url:'http://other.alaxee.test/lab-alternating'};
+    for (let i=0;i<3;i++) {
+      const requestId = `other-${i}`;
+      listeners.start({...other,requestId,timeStamp:100});
+      listeners.headers({...other,requestId,responseHeaders:[{name:'Content-Length',value:'1024'}]});
+      listeners.complete({...other,requestId,timeStamp:600,statusCode:200,fromCache:false});
+      assert.equal((await message('LAB_ALTERNATING_STATE','other.alaxee.test')).handled,5+i);
+    }
+    assert.equal((await message('LAB_ALTERNATING_STATE','other.alaxee.test')).route,'direct');
+    assert.equal((await message('LAB_ALTERNATING_STATE','route.alaxee.test')).route,'proxy');
   } finally {
     globalThis.chrome = oldChrome;
     await rm(dir, {recursive:true,force:true});
