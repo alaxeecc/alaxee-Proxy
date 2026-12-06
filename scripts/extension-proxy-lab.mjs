@@ -131,6 +131,14 @@ async function startFixture(label) {
       if (label === "PROXY_FIXTURE") proxiedAssetCount++; else directAssetCount++;
       res.writeHead(200, { "Content-Type": "image/gif", "Cache-Control": "no-store" });
       res.end(pixel);
+    } else if (hostname === 'route.alaxee.test' && url.pathname === '/lab-resource-page') {
+      res.writeHead(200, {'Content-Type':'text/html', 'Cache-Control':'no-store'});
+      res.end('<!doctype html><title>Fixture</title><body>FIXTURE_PAGE</body>');
+    } else if (hostname === 'other.alaxee.test' && url.pathname === '/lab-resource.js') {
+      const body = `globalThis.fixtureScriptRoute = ${JSON.stringify(label)};`;
+      setTimeout(() => {
+        if (!res.destroyed) { res.writeHead(200, {'Content-Type':'application/javascript', 'Content-Length':String(Buffer.byteLength(body)), 'Cache-Control':'no-store'}); res.end(body); }
+      }, label === 'DIRECT_FIXTURE' ? 30 : 280);
     } else if (hostname === "route.alaxee.test" && url.pathname === "/lab-alternating" && url.searchParams.get("hold") === "1") {
       if (label === "PROXY_FIXTURE") alternatingHeldProxy++; else alternatingHeldDirect++;
       alternatingHeldResponse = res;
@@ -1152,6 +1160,46 @@ try {
         if (state.route !== route) throw new Error(`成功率对照路线不符：步骤=${i+1}，实际=${state.route}`);
       }
       console.log('隔离 Edge 成功率对照：本机代理较快但两次中断，临时后台比较有限合成样本后选中较慢且成功的直连；仅测试夹具，不代表真实成功率或可靠归因。');
+      // Unlike fetch(), an actual script element reports type=script. Load the
+      // second host's disposable scripts from the first host's HTML page and
+      // let the fixture worker learn the resource host rather than the page host.
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:multiSettings});
+      const resourcePage = await cdp.send('Target.createTarget',{url:`http://${firstHost}:${originPort}/lab-resource-page`});
+      const resourceSession = (await cdp.send('Target.attachToTarget',{targetId:resourcePage.targetId,flatten:true})).sessionId;
+      let resourcePageReady = false;
+      const resourceUntil = Date.now() + 20000;
+      do {
+        try { const state = await cdp.send('Runtime.evaluate',{expression:"document.readyState === 'complete' && document.body?.innerText === 'FIXTURE_PAGE'",returnByValue:true},resourceSession); resourcePageReady = state.result?.value === true; }
+        catch (error) { if (!/Cannot find default execution context|Execution context was destroyed/.test(error.message)) throw error; }
+        if (!resourcePageReady) await new Promise(done => setTimeout(done,100));
+      } while (!resourcePageReady && Date.now() < resourceUntil);
+      if (!resourcePageReady) throw new Error('跨域脚本资源测试页面未就绪');
+      const resourceSequence = [
+        ['PROXY_FIXTURE','proxy'], ['PROXY_FIXTURE','proxy'], ['PROXY_FIXTURE','direct'],
+        ['DIRECT_FIXTURE','proxy'], ['PROXY_FIXTURE','direct'], ['DIRECT_FIXTURE','proxy'],
+        ['PROXY_FIXTURE','direct'], ['DIRECT_FIXTURE','direct']
+      ];
+      for (let i=0;i<resourceSequence.length;i++) {
+        const resourceUrl = `http://${otherHost}:${originPort}/lab-resource.js?sample=${i}`;
+        const load = await cdp.send('Runtime.evaluate',{expression:`new Promise(resolve => {
+          const script = document.createElement('script'); script.src = ${JSON.stringify(resourceUrl)};
+          script.onload = () => { script.remove(); resolve(globalThis.fixtureScriptRoute); };
+          script.onerror = () => { script.remove(); resolve('FAILED'); };
+          document.body.append(script);
+        })`,awaitPromise:true,returnByValue:true},resourceSession);
+        if (load.exceptionDetails || load.result?.value !== resourceSequence[i][0]) throw new Error(`跨域脚本资源结果不符：步骤=${i+1}，实际=${load.result?.value}`);
+        const end = Date.now() + 5000;
+        let state;
+        do {
+          state = await autoMessage({type:'LAB_ALTERNATING_STATE',host:otherHost});
+          if (state.handled === i+1) break;
+          await new Promise(done => setTimeout(done,50));
+        } while (Date.now() < end);
+        if (state.handled !== i+1 || state.route !== resourceSequence[i][1]) throw new Error(`跨域脚本资源未按类型及域名学习：步骤=${i+1}，计数=${state.handled}，路线=${state.route}`);
+        if ((await autoMessage({type:'LAB_ALTERNATING_STATE',host:firstHost})).route !== 'proxy') throw new Error('跨域脚本选择错误影响页面域名');
+      }
+      await cdp.send('Target.closeTarget',{targetId:resourcePage.targetId});
+      console.log('隔离 Edge 脚本资源对照：测试页面通过真实 script 元素请求另一虚构域名，临时后台按资源域名及 script 类型独立比较后选择人为更快的路线，页面域名未继承该决策。');
       // Hold one request at the proxy while three independent requests trigger
       // an automatic switch to direct. The old completion must be discarded.
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
