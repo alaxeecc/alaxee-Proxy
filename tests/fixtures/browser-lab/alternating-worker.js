@@ -65,10 +65,14 @@ function finish(d, result) {
     if (!lab || start.revision !== revision) return;
     const current = await chrome.proxy.settings.get({incognito:false});
     if (current.levelOfControl !== 'controlled_by_this_extension' || !exactProxyConfigEquals(current.value,expected)) throw new Error('fixture PAC changed');
-    if (result === 'success' && (d.fromCache !== false || d.statusCode < 200 || d.statusCode >= 300)) return;
-    const accepted = lab.observe({host:start.host,route:start.route,type:d.type,result,
-      durationMs:d.timeStamp-start.at, bytes:start.bytes, stable:true, redirected:false, fromCache:false},context,Date.now());
-    if (!accepted) return;
+    const now = Date.now();
+    const unusable = result === 'success' && (d.fromCache !== false || d.statusCode < 200 || d.statusCode >= 300);
+    const accepted = !unusable && lab.observe({host:start.host,route:start.route,type:d.type,result,
+      durationMs:d.timeStamp-start.at, bytes:start.bytes, stable:true, redirected:false, fromCache:false},context,now);
+    if (!accepted) {
+      if (result === 'success' && start.route === 'direct' && lab.abandonTrial(start.host,context,now)) await apply();
+      return;
+    }
     handled++;
     if (result === 'success' && start.route === 'proxy') lab.startTrial(start.host,context,Date.now());
     await apply();

@@ -95,7 +95,9 @@ test('simulation uses exact hosts, leaves conventional rules unchanged and limit
   assert.equal(settings.mode,'direct'); assert.equal(settings.blacklist.length,1); assert.equal(settings.whitelist.length,1);
   for(let n=1;n<LIMIT;n++) assert.equal(lab.observe(sample('proxy',{host:`h${n}.example.com`}),context,base+101),true);
   assert.equal(lab.size,LIMIT);
-  assert.equal(lab.observe(sample('proxy',{host:'overflow.example.com'}),context,base+101),false);
+  assert.equal(lab.observe(sample('proxy',{host:'overflow.example.com'}),context,base+101),true);
+  assert.equal(lab.size,LIMIT);
+  assert.equal(lab.route(host,context,base+101),'direct', 'active direct decision is not evicted');
 });
 
 test('local, IP, malformed hosts, URLs and unauthorised contexts cannot start trials', () => {
@@ -188,4 +190,60 @@ test('a large reliability gain does not select an extremely slow direct route', 
   for(let n=0;n<3;n++) assert.equal(lab.observe(sample('proxy',{result:'failure'}),context,base+3+n),true);
   for(let n=0;n<3;n++) trial(lab,base+100+n*INTERVAL_MS,{durationMs:2000});
   assert.equal(lab.route(host,context,base+101+2*INTERVAL_MS),'proxy');
+});
+
+test('capacity reclaims least recently observed proxy domain, not a recent one', () => {
+  const lab=createAlternatingLab();
+  for(let n=0;n<LIMIT;n++) assert.equal(lab.observe(sample('proxy',{host:`h${n}.example.com`}),context,base+n),true);
+  for(let n=0;n<2;n++) assert.equal(lab.observe(sample('proxy',{host:'h0.example.com'}),context,base+LIMIT+n),true);
+  assert.equal(lab.observe(sample('proxy',{host:'new.example.com'}),context,base+LIMIT+2),true);
+  assert.equal(lab.startTrial('h0.example.com',context,base+LIMIT+3),true);
+  assert.equal(lab.startTrial('h1.example.com',context,base+LIMIT+3),false);
+  assert.equal(lab.size,LIMIT);
+});
+
+test('capacity never evicts an active direct failure cooldown', () => {
+  const lab=createAlternatingLab(); baseline(lab);
+  assert.equal(lab.startTrial(host,context,base+100),true);
+  assert.equal(lab.observe(sample('direct',{result:'failure'}),context,base+101),true);
+  for(let n=1;n<LIMIT;n++) assert.equal(lab.observe(sample('proxy',{host:`h${n}.example.com`}),context,base+102+n),true);
+  assert.equal(lab.observe(sample('proxy',{host:'new.example.com'}),context,base+LIMIT+103),true);
+  for(let n=0;n<3;n++) assert.equal(lab.observe(sample('proxy'),context,base+LIMIT+104+n),true);
+  assert.equal(lab.startTrial(host,context,base+LIMIT+108),false);
+  assert.equal(lab.size,LIMIT);
+});
+
+test('capacity rejects new domains if all entries have active cooldowns', () => {
+  const lab=createAlternatingLab();
+  for(let n=0;n<LIMIT;n++) {
+    const h=`h${n}.example.com`, now=base+n*5;
+    for(let i=0;i<3;i++) assert.equal(lab.observe(sample('proxy',{host:h}),context,now+i),true);
+    assert.equal(lab.startTrial(h,context,now+3),true);
+    assert.equal(lab.observe(sample('direct',{host:h,result:'failure'}),context,now+4),true);
+  }
+  assert.equal(lab.observe(sample('proxy',{host:'new.example.com'}),context,base+LIMIT*5),false);
+  assert.equal(lab.size,LIMIT);
+  assert.equal(lab.observe(sample('proxy',{host:'new.example.com'}),context,base+LIMIT*5+COOLDOWN_MS),true);
+});
+
+test('unusable trial completion abandons the trial without inventing a sample', () => {
+  const lab=createAlternatingLab(); baseline(lab);
+  assert.equal(lab.startTrial(host,context,base+100),true);
+  assert.equal(lab.observe(sample('direct',{bytes:undefined}),context,base+101),false);
+  assert.equal(lab.abandonTrial(host,context,base+101),true);
+  assert.equal(lab.route(host,context,base+101),'proxy');
+  assert.equal(lab.directSnapshot(context,base+101).length,0);
+  assert.equal(lab.startTrial(host,context,base+102),false);
+  assert.equal(lab.abandonTrial(host,context,base+103),false);
+  for(let n=0;n<3;n++) trial(lab,base+101+COOLDOWN_MS+n*INTERVAL_MS);
+  assert.equal(lab.route(host,context,base+102+COOLDOWN_MS+2*INTERVAL_MS),'direct');
+  assert.equal(lab.abandonTrial(host,context,base+103+COOLDOWN_MS+2*INTERVAL_MS),false, 'do not cancel an established decision');
+});
+
+test('abandoning an expired or unauthorised trial cannot create a direct decision', () => {
+  const lab=createAlternatingLab(); baseline(lab);
+  assert.equal(lab.startTrial(host,context,base+100),true);
+  assert.equal(lab.abandonTrial(host,context,base+100+TRIAL_MS),false);
+  assert.equal(lab.route(host,context,base+100+TRIAL_MS),'proxy');
+  assert.equal(lab.abandonTrial(host,{...context,consent:false},base+101+TRIAL_MS),false);
 });

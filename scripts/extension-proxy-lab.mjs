@@ -151,6 +151,10 @@ async function startFixture(label) {
       res.setTimeout(10000, () => res.destroy());
     } else if (["route.alaxee.test", "other.alaxee.test"].includes(hostname) && url.pathname === "/lab-alternating") {
       if (label === "DIRECT_FIXTURE") alternatingDirect++; else alternatingProxy++;
+      if (url.searchParams.get('no-length') === '1') {
+        res.writeHead(200, {'Content-Type':'text/plain', 'Cache-Control':'no-store', 'Access-Control-Allow-Origin':'*'});
+        res.write(label.slice(0,4)); setTimeout(() => res.end(label.slice(4)),30); return;
+      }
       if (label === 'PROXY_FIXTURE' && url.searchParams.get('proxy-failure') === '1') {
         res.writeHead(200, {"Content-Length":"20", "Cache-Control":"no-store", "Access-Control-Allow-Origin":"*"});
         res.write('partial'); setTimeout(() => res.destroy(),30); return;
@@ -1228,6 +1232,21 @@ try {
       }
       await cdp.send('Target.closeTarget',{targetId:resourcePage.targetId});
       console.log('隔离 Edge 图片资源对照：测试页面通过真实 img 元素加载另一虚构域名，临时后台按资源域名及 image 类型独立学习，页面域名保持代理。');
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});
+      for (let i=1;i<=3;i++) await autoRequest('/lab-alternating','PROXY_FIXTURE',i);
+      const noLength = await cdp.send('Runtime.evaluate',{expression:"fetch('/lab-alternating?no-length=1',{cache:'no-store'}).then(r=>r.text())",awaitPromise:true,returnByValue:true},autoSession);
+      if (noLength.exceptionDetails || noLength.result?.value !== 'DIRECT_FIXTURE') throw new Error('缺失长度对照没有按预期走直连');
+      let noLengthState;
+      const noLengthUntil=Date.now()+5000;
+      do {
+        noLengthState = await autoMessage({type:'LAB_ALTERNATING_STATE'});
+        if (noLengthState.route === 'proxy') break;
+        await new Promise(done=>setTimeout(done,50));
+      } while(Date.now()<noLengthUntil);
+      if (noLengthState.route !== 'proxy' || noLengthState.handled !== 3) throw new Error('缺失长度事件被误认为可比较样本或未退出试验');
+      const afterNoLength=await autoRequest('/lab-alternating','PROXY_FIXTURE',4);
+      if (afterNoLength.route !== 'proxy') throw new Error('不可比较样本冷却失效');
+      console.log('隔离 Edge 不可比较样本对照：直连响应不提供长度时，临时后台不计样本、退出试验并冷却，随后独立请求走代理。');
       // Hold one request at the proxy while three independent requests trigger
       // an automatic switch to direct. The old completion must be discarded.
       await autoMessage({type:'LAB_ALTERNATING_INIT',settings:routeSettings});

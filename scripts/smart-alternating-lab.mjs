@@ -103,14 +103,26 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS } = {}) {
         (sample.result === 'success' && (!Number.isFinite(sample.durationMs) || sample.durationMs <= 0 || sample.durationMs > 30000 || sizeBucket(sample.bytes) === null))) return false;
     let record = records.get(sample.host);
     if (!record) {
-      // Never evict an active cooldown to create space for another host.
-      if (records.size >= LIMIT || sample.route !== 'proxy') return false;
-      record = { route:'proxy', trial:false, expiresAt:0, lastTrialAt:null, cooldownUntil:0, trialCount:0, groups:new Map(), outcomes:new Map() };
+      if (sample.route !== 'proxy') return false;
+      if (records.size >= LIMIT) {
+        // Reclaim the least recently observed proxy record, but never forget an
+        // active cooldown or a live direct decision to admit a new domain.
+        let victim = null;
+        for (const [host, candidate] of records) {
+          clean(candidate, now);
+          if (candidate.route === 'direct' || candidate.cooldownUntil > now) continue;
+          if (!victim || candidate.lastObservedAt < victim.at) victim = {host, at:candidate.lastObservedAt};
+        }
+        if (!victim) return false;
+        records.delete(victim.host);
+      }
+      record = { route:'proxy', trial:false, expiresAt:0, lastTrialAt:null, cooldownUntil:0, trialCount:0, lastObservedAt:now, groups:new Map(), outcomes:new Map() };
       records.set(sample.host, record);
     }
     clean(record, now);
     if (sample.route !== record.route) return false;
     if (sample.result === 'failure') {
+      record.lastObservedAt = now;
       recordOutcome(record, sample, now);
       if (sample.route === 'direct') {
         record.route = 'proxy'; record.trial = false; record.expiresAt = 0;
@@ -129,6 +141,7 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS } = {}) {
       if (record.groups.size >= MAX_GROUPS) return false;
       group = {proxy:[], direct:[]}; record.groups.set(key, group);
     }
+    record.lastObservedAt = now;
     recordOutcome(record, sample, now);
     group[sample.route].push({at:now, ms:sample.durationMs});
     if (group[sample.route].length > MAX_SAMPLES) group[sample.route].shift();
@@ -164,6 +177,19 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS } = {}) {
     record.trialCount++;
     return true;
   }
+  // A completed but unusable trial (cache, no size, etc.) is not
+  // evidence about either route. End it conservatively rather than leave the
+  // host on a trial until the PAC deadline. No request is retried.
+  function abandonTrial(host, context, now) {
+    if (!activate(context, now) || !hostValid(host)) return false;
+    const record = records.get(host);
+    if (!record) return false;
+    clean(record, now);
+    if (record.route !== 'direct' || !record.trial) return false;
+    record.route = 'proxy'; record.trial = false; record.expiresAt = 0;
+    record.cooldownUntil = now + COOLDOWN_MS; record.trialCount = 0;
+    return true;
+  }
   function directSnapshot(context, now) {
     if (!activate(context, now)) return [];
     const entries = [];
@@ -173,7 +199,7 @@ export function createAlternatingLab({ trialIntervalMs = INTERVAL_MS } = {}) {
     }
     return entries.sort((a,b) => a.host.localeCompare(b.host));
   }
-  return { route, observe, startTrial, directSnapshot, get size() { return records.size; } };
+  return { route, observe, startTrial, abandonTrial, directSnapshot, get size() { return records.size; } };
 }
 
 /** Smart-mode simulation deliberately ignores conventional whitelist/blacklist. */
