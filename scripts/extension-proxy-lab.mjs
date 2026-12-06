@@ -254,6 +254,12 @@ try {
     const backgroundPath = join(extension, "background.js");
     await writeFile(backgroundPath, `${await readFile(backgroundPath, "utf8")}\nimport "./alternating-worker.js";\nimport "./restart-recovery-worker.js";\n`);
   }
+  if (hostUiLab) {
+    // Disposable only: check listener registration after a worker-only wake.
+    const backgroundPath = join(extension, "background.js");
+    await copyFile(join(root, "tests/fixtures/browser-lab/host-ui-worker.js"), join(extension, "host-ui-worker.js"));
+    await writeFile(backgroundPath, `${await readFile(backgroundPath, "utf8")}\nimport "./host-ui-worker.js";\n`);
+  }
   if (optionalApi && process.env.ALAXEE_LAB_RESTART_AFTER_GRANT === "1") {
     // Only the copied test worker observes the synthetic URL and stores a
     // counter. Production worker and package remain unchanged.
@@ -531,6 +537,28 @@ try {
           throw new Error("必需 API 对照未收到预期的授权后事件");
         }
         console.log(`隔离 Edge 首次可选 host UI（webRequest=${hostUiRequiredApi ? '必需' : '可选'}）：拒绝、接受、撤销和重新授权状态均按预期；原监听器分别观察到拒绝=${deniedEvents}、接受=${acceptedEvents}、撤销=${removedEvents}、重新授权=${regrantedEvents} 个本机合成完成事件；授权后新增监听器对照中原监听器=${earlyAfterLate}、新增监听器=${lateAfterGrant}。仅该浏览器和有界观察窗口。`);
+        // Reinitialize only the extension worker, not the browser. Its fixture
+        // synchronously registers a narrowly scoped listener on startup after
+        // both permissions have been granted. This tests a distinct ordering.
+        const clearWorkerCount = await cdp.send('Runtime.evaluate',{expression:"chrome.storage.session.set({fixtureHostWakeCount:0})",awaitPromise:true},sessionId);
+        if (clearWorkerCount.exceptionDetails) throw new Error('后台观察对照计数初始化失败');
+        await cdp.send('ServiceWorker.enable',{},sessionId);
+        await cdp.send('ServiceWorker.stopAllWorkers',{},sessionId);
+        let workerStopped = false;
+        const stopUntil = Date.now() + 10000;
+        do {
+          const targets = await cdp.send('Target.getTargets');
+          workerStopped = !targets.targetInfos.some(target => target.type === 'service_worker' && target.url === `chrome-extension://${extensionId}/background.js`);
+          if (!workerStopped) await new Promise(done => setTimeout(done,100));
+        } while (!workerStopped && Date.now() < stopUntil);
+        if (!workerStopped) throw new Error('后台观察对照未确认实验后台停止');
+        const workerReady = await cdp.send('Runtime.evaluate',{expression:"chrome.runtime.sendMessage({type:'LAB_HOST_WORKER_READY'})",awaitPromise:true,returnByValue:true},sessionId);
+        if (workerReady.exceptionDetails || workerReady.result?.value?.listenerReady !== true) throw new Error('后台观察对照未确认监听器注册');
+        const pageAfterWorkerWake = await hostUiVisit('worker-wake');
+        const workerCount = await cdp.send('Runtime.evaluate',{expression:"chrome.storage.session.get('fixtureHostWakeCount').then(v => v.fixtureHostWakeCount)",awaitPromise:true,returnByValue:true},sessionId);
+        if (!Number.isInteger(workerCount.result?.value) || workerCount.result.value > 1) throw new Error('后台观察对照事件计数无效');
+        if (hostUiRequiredApi && (pageAfterWorkerWake !== 1 || workerCount.result.value !== 1)) throw new Error('必需 API 的后台唤醒对照未收到事件');
+        console.log(`隔离 Edge 仅重启扩展后台（webRequest=${hostUiRequiredApi ? '必需' : '可选'}）：后台监听器已注册；同一独立合成请求页面监听器=${pageAfterWorkerWake}、后台监听器=${workerCount.result.value} 个完成事件；浏览器本身未重启。`);
         if (!hostUiRequiredApi) {
           // Experiment only: restart this disposable browser with the same
           // profile after the actual host UI grant. Never restart a user browser.
