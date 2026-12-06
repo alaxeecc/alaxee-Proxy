@@ -260,3 +260,18 @@ test('short synthetic trial expires in both simulated plan and PAC without new e
   assert.equal(lab.startTrial(host,context,base+8102),false, 'expired unobserved trial cools down');
   assert.equal(lab.startTrial(host,context,base+8100+COOLDOWN_MS),true);
 });
+
+test('PAC wall-clock expiry is not monotonic if the system clock rolls back', () => {
+  const lab=createAlternatingLab({trialDurationMs:8000}); baseline(lab);
+  assert.equal(lab.startTrial(host,context,base+100),true);
+  const pac=buildAlternatingLabPac(settings,lab,context,base+101);
+  assert.equal(evaluate(pac,host,base+8100),'PROXY 127.0.0.1:7890');
+  // This documents a limitation, not a desired policy. The PAC keeps no
+  // durable monotonic clock and can return DIRECT again after a clock reset.
+  assert.equal(evaluate(pac,host,base+500),'DIRECT');
+  assert.equal(evaluate(pac,host,base+99),'PROXY 127.0.0.1:7890');
+  // The volatile simulator detects rollback only on a later call; an already
+  // installed browser PAC is not automatically replaced by this pure model.
+  assert.equal(lab.route(host,context,base+8100),'proxy');
+  assert.equal(lab.route(host,context,base+500),'proxy');
+});
