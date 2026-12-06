@@ -109,4 +109,18 @@ jobs:
           ALAXEE_LAB_DISABLE_WEBREQUEST_OPT: "1"
           ALAXEE_LAB_HEADED: "1"
           SMART_LAB_NO_SANDBOX: "1"
-        run: dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-optional.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-optional.log"
+          details=$(tail -20 "$RUNNER_TEMP/edge-optional.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge optional permission control::$details"
+          else
+            echo "::error title=Edge optional permission control::$details"
+          fi
+          exit "$status"
