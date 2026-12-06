@@ -34,6 +34,10 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
       progress.replaceChildren(
         make('p',`策略记录：${count(p.domains)} 个域名；单组可比较样本：代理 ${count(p.proxySamples)}/3，直连 ${count(p.directSamples)}/3。`),
         make('p',`策略阶段：${count(p.trials)} 个域名直连试验中，${count(p.decisions)} 个域名暂定直连，${count(p.cooldowns)} 个域名冷却中。${result.updating?' 配置更新中。':''}`),
+        make('p', p.timing && [p.timing.proxyCount,p.timing.directCount,p.timing.proxyMedianMs,p.timing.directMedianMs].every(Number.isSafeInteger)
+          ? `同组成功请求耗时中位数：代理 ${p.timing.proxyMedianMs} 毫秒（${p.timing.proxyCount} 条），直连 ${p.timing.directMedianMs} 毫秒（${p.timing.directCount} 条）。`
+          : '耗时对比：同组两条路线各需至少 3 个成功样本，目前数据不足。'),
+        make('p','这是请求事件耗时，不是页面加载时间；不含失败、缓存或重定向，路线是推测的。不同请求、时间和服务器负载会影响对比，不能判断整体体验是否改善。'),
         make('p','仅显示本地内存中的策略估计，不含网址；不同域名及资源不能直接累计。不是实际出口、加速效果或隐私安全的证明。')
       );
     }

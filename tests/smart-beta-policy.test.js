@@ -312,5 +312,16 @@ test('privacy-preserving summary reports one comparable group and timed phases',
   trial(lab,base+100+INTERVAL_MS);trial(lab,base+100+2*INTERVAL_MS);
   report=lab.summary(context,base+101+2*INTERVAL_MS);
   assert.equal(report.trials,0);assert.equal(report.decisions,1);assert.equal(report.directSamples,3);
+  assert.deepEqual(report.timing,{proxyCount:3,directCount:3,proxyMedianMs:500,directMedianMs:100});
   assert.equal(lab.summary(context,base+101+2*INTERVAL_MS+DECISION_MS).decisions,0);
+});
+
+
+test('timing only compares one eligible group and never combines domains or size buckets',()=>{
+  const lab=createSmartBetaPolicy(); baseline(lab);
+  assert.equal(lab.summary(context,base+3).timing,undefined);
+  for(let n=0;n<3;n++) trial(lab,base+100+n*INTERVAL_MS,{bytes:1024*1024});
+  const report=lab.summary(context,base+101+2*INTERVAL_MS);
+  assert.equal(report.timing,undefined);
+  assert.equal(JSON.stringify(report).includes(host),false);
 });

@@ -207,11 +207,12 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
     }
     return entries.sort((a,b) => a.host.localeCompare(b.host));
   }
-  // Aggregate only: no hostnames, resource types, sizes or raw timing leave the
-  // policy. Progress is for one best comparable group, not total requests.
+  // Aggregate only: no hostnames, resource types, sizes or individual timings
+  // leave the policy. The best group is not representative of all browsing.
   function summary(context, now) {
     const result={domains:0,proxySamples:0,directSamples:0,trials:0,decisions:0,cooldowns:0};
     if (!activate(context,now)) return result;
+    let best=null;
     for (const record of records.values()) {
       clean(record,now); result.domains++;
       if (record.route==='direct') {
@@ -221,9 +222,17 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
         const proxySamples=Math.min(MIN_SAMPLES,group.proxy.length);
         const directSamples=Math.min(MIN_SAMPLES,group.direct.length);
         if (proxySamples>result.proxySamples || (proxySamples===result.proxySamples && directSamples>result.directSamples)) {
-          result.proxySamples=proxySamples;result.directSamples=directSamples;
+          result.proxySamples=proxySamples;result.directSamples=directSamples;best=group;
         }
       }
+    }
+    // Success-only request durations, for exactly the displayed group; no
+    // comparison before both sides have at least MIN_SAMPLES. These are not
+    // page-load timings or proof that the presumed routes were actually used.
+    if(best && best.proxy.length>=MIN_SAMPLES && best.direct.length>=MIN_SAMPLES) {
+      result.timing={proxyCount:best.proxy.length,directCount:best.direct.length,
+        proxyMedianMs:Math.round(median(best.proxy.map(s=>s.ms))),
+        directMedianMs:Math.round(median(best.direct.map(s=>s.ms)))};
     }
     return result;
   }

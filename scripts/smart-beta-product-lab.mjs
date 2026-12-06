@@ -73,7 +73,7 @@ try {
     await wait(1200);
     const direct=await evaluate(fixture.session,"chrome.proxy.settings.get({incognito:false}).then(s=>s.value?.pacScript?.data?.includes('\\\"route.alaxee.test\\\":')===true)");
     if(expectTrial){
-      const display=await until(()=>evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-progress');return p && !p.hidden && p.textContent.includes('代理 3/3') && p.textContent.includes('1 个域名直连试验中') ? p.textContent : ''})()"),'试验进度显示');
+      const display=await until(()=>evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-progress');return p && !p.hidden && p.textContent.includes('代理 3/3') && p.textContent.includes('1 个域名直连试验中') && p.textContent.includes('目前数据不足') ? p.textContent : ''})()"),'试验进度显示');
       if(display.includes('route.alaxee.test'))throw new Error('进度显示泄露测试域名');
     }
     const fourth=await evaluate(target.session,"fetch('/sample?n=4',{cache:'no-store'}).then(r=>r.text())");
