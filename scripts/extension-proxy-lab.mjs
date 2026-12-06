@@ -296,7 +296,6 @@ try {
       }
       if (await hasPermission()) throw new Error("可选观察权限不应默认授予");
       await grant();
-      await reloadLabPage();
       const setupPermission = await cdp.send("Runtime.evaluate", { expression: `(() => {
         globalThis.permissionEvents = [];
         globalThis.permissionAllEvents = [];
@@ -342,15 +341,14 @@ try {
       await new Promise((done) => setTimeout(done, 500));
       if (await count() !== 1) throw new Error("撤销权限后仍收到测试事件");
       await grant();
-      await reloadLabPage();
-      const restoreListener = await cdp.send("Runtime.evaluate", { expression:`(() => { globalThis.permissionEvents = []; globalThis.permissionListener = d => { if (new URL(d.url).pathname === '/lab-permission') permissionEvents.push(d.statusCode); }; chrome.webRequest.onCompleted.addListener(permissionListener, {urls:['http://route.alaxee.test/*']}); return true; })()`,returnByValue:true }, sessionId);
+      const restoreListener = await cdp.send("Runtime.evaluate", { expression:`(() => { chrome.webRequest.onCompleted.removeListener(permissionListener); globalThis.permissionEvents = []; globalThis.permissionListener = d => { if (new URL(d.url).pathname === '/lab-permission') permissionEvents.push(d.statusCode); }; chrome.webRequest.onCompleted.addListener(permissionListener, {urls:['http://route.alaxee.test/*']}); return true; })()`,returnByValue:true }, sessionId);
       if (restoreListener.exceptionDetails || restoreListener.result?.value !== true) throw new Error("重新授权后监听器未就绪");
       await visit();
       const regrantLimit = Date.now() + 5000;
       while (await count() < 1 && Date.now() < regrantLimit) await new Promise((done) => setTimeout(done, 100));
       const finalCount = await count();
       if (finalCount !== 1) throw new Error(`重新授权后测试事件数不符：${finalCount}`);
-      console.log("隔离 Edge：可选 webRequest 权限默认未授予，授予后可观察，撤销后不再收到事件，重新授予并重载实验扩展后恢复；虚构域名 host 权限为实验必需权限，未测试授予提示。");
+      console.log("隔离 Edge：可选 webRequest 权限默认未授予，授予后可观察，撤销后不再收到事件，重新授予后恢复；虚构域名 host 权限为实验必需权限，未测试授予提示。");
     }
     const setup = await cdp.send("Runtime.evaluate", {
       expression: `(() => {
