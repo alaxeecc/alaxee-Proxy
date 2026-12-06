@@ -79,6 +79,12 @@ try:
             key('Shift_L', False)
     press('Return')
     time.sleep(1)
+    # GTK folder chooser may navigate to the typed directory instead of
+    # accepting it on Enter. Try its conventional Select mnemonic as well.
+    key('Alt_L', True)
+    press('s')
+    key('Alt_L', False)
+    time.sleep(0.5)
     press('Return')
 finally:
     x11.XCloseDisplay(display)
