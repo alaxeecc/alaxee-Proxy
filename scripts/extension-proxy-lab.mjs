@@ -1378,6 +1378,16 @@ try {
       const otherAfterFirstFailure = await autoRequest(otherPath,'PROXY_FIXTURE',21,otherHost);
       if (otherAfterFirstFailure.route !== 'proxy') throw new Error('首域失败改变了另一域的冷却状态');
       console.log("隔离 Edge 跨域资源交替对照：同一测试页面分别请求两个虚构域名，后台独立学习并按相反的人工延迟选择直连和代理；首域直连失败后另一域保持原决策。仅串行合成 HTTP，不证明真实流量可用。");
+      // An unrelated proxy sample must not refresh the timestamp of an active
+      // direct trial and cause an otherwise unnecessary global PAC update.
+      await autoMessage({type:'LAB_ALTERNATING_INIT',settings:multiSettings});
+      for (let i=1;i<=3;i++) await autoRequest(otherPath,'PROXY_FIXTURE',i,otherHost);
+      const beforeUnrelated=await autoMessage({type:'LAB_ALTERNATING_STATE',host:otherHost});
+      if (beforeUnrelated.route!=='direct') throw new Error('稳定 PAC 对照未进入另一域直连试验');
+      const firstObservation=await autoRequest(firstPath,'PROXY_FIXTURE',4,firstHost);
+      const afterUnrelated=await autoMessage({type:'LAB_ALTERNATING_STATE',host:otherHost});
+      if (firstObservation.route!=='proxy' || afterUnrelated.route!=='direct' || afterUnrelated.revision!==beforeUnrelated.revision) throw new Error('另一域代理样本触发了无关的 PAC 改写');
+      console.log('隔离 Edge PAC 稳定性对照：另一域直连试验不变时，首域独立代理样本不会触发新的全局 PAC 写入；仅本机串行测试。');
       // Simulated outcome rates are not proof of real reliability. Here the
       // proxy succeeds faster but loses two responses; direct is moderately
       // slower and succeeds on all three distinct trial requests.

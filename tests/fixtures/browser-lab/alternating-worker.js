@@ -114,6 +114,6 @@ chrome.runtime.onMessage.addListener((message,sender,respond) => {
     }
   });
   const queriedHost = hosts.has(message.host) ? message.host : host;
-  queue.then(() => respond({ok:!failure, failure, handled, discarded, route:lab ? lab.route(queriedHost,context,Date.now()) : null}));
+  queue.then(() => respond({ok:!failure, failure, handled, discarded, revision, route:lab ? lab.route(queriedHost,context,Date.now()) : null}));
   return true;
 });
