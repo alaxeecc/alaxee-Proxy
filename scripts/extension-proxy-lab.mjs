@@ -1515,7 +1515,19 @@ try {
               !privateStatus.titleState.regularTitle?.includes('浏览器直连')) {
             throw new Error(`工具栏配置对照不符：${JSON.stringify(privateStatus.titleState)}`);
           }
-          console.log('隔离 Edge 工具栏对照：普通配置直连、InPrivate 独立配置代理时，真实扩展分别显示浏览器直连和交给代理；仅测试副本额外获得 tabs 权限。');
+          const inverse=await cdp.send('Runtime.evaluate',{expression:`(async()=>{
+            await chrome.proxy.settings.set({value:${JSON.stringify(proxyConfig)},scope:'regular'});
+            await chrome.proxy.settings.set({value:{mode:'direct'},scope:'incognito_persistent'});
+            return true;
+          })()`,awaitPromise:true,returnByValue:true},sessionId);
+          if (inverse.exceptionDetails || inverse.result?.value!==true) throw new Error('工具栏反向配置对照准备失败');
+          const inverseStatus=await ordinaryIncognitoVisit('toolbar-inverse',0,true);
+          if (inverseStatus.body!=='DIRECT_FIXTURE' || inverseStatus.titleState?.sync?.ok!==true ||
+              !inverseStatus.titleState.privateTitle?.includes('浏览器直连') ||
+              !inverseStatus.titleState.regularTitle?.includes('交给代理')) {
+            throw new Error(`工具栏反向配置对照不符：${JSON.stringify(inverseStatus.titleState)}`);
+          }
+          console.log('隔离 Edge 工具栏对照：普通与 InPrivate 分别使用直连、独立代理时，真实扩展显示各自状态；交换两种配置后显示也相应交换。仅测试副本额外获得 tabs 权限。');
         } finally {
           const restore=await cdp.send('Runtime.evaluate',{expression:`(async()=>{
             await chrome.proxy.settings.clear({scope:'incognito_persistent'});
