@@ -2771,6 +2771,19 @@ try {
         if (deniedState.exceptionDetails || !deniedState.result?.value) throw new Error(`管理 API 撤权状态读取未完成：${JSON.stringify(deniedState)}`);
         console.log(`隔离 Edge 管理 API 撤销 InPrivate 授权：同一临时浏览器中，撤权前普通=${normalBefore}、隐私=${privateBefore}；撤权后状态=${JSON.stringify(deniedState.result.value)}，普通=${deniedNormal}、隐私=${deniedPrivate}。并非模拟用户点击，扩展由启动参数加载，不代表商店安装行为。`);
         await changeAccess(true);
+        // Inspect first, before writing any new proxy configuration: regranting
+        // access must not be confused with explicitly re-arming the override.
+        const regrantState=await cdp.send('Runtime.evaluate',{expression:`(async()=>{
+          const r=await chrome.proxy.settings.get({incognito:false});
+          const p=await chrome.proxy.settings.get({incognito:true});
+          return {regularMode:r.value?.mode,regularLevel:r.levelOfControl,privateMode:p.value?.mode,
+            privateLevel:p.levelOfControl,specific:p.incognitoSpecific,owned:labCore.isOwnedProxyConfig(p,${JSON.stringify(proxyConfig)})};
+        })()`,awaitPromise:true,returnByValue:true},sessionId);
+        if (regrantState.exceptionDetails || typeof regrantState.result?.value?.owned!=='boolean' ||
+            typeof regrantState.result?.value?.specific!=='boolean') throw new Error('管理 API 重新授权后的配置不可读');
+        const regrantNormal=await lifecycleVisit('management-regrant-normal',false);
+        const regrantPrivate=await lifecycleVisit('management-regrant-private',true);
+        console.log(`隔离 Edge 管理 API 重新授权对照：未写入任何新代理配置，状态=${JSON.stringify(regrantState.result.value)}，普通=${regrantNormal}、隐私=${regrantPrivate}。仅启动参数加载的临时扩展和本机合成请求，非商店安装或用户点击。`);
         const reset=await cdp.send('Runtime.evaluate',{expression:`(async()=>{await chrome.proxy.settings.set({value:{mode:'direct'},scope:'regular'});await chrome.proxy.settings.set({value:${JSON.stringify(proxyConfig)},scope:'incognito_persistent'});return (await chrome.proxy.settings.get({incognito:true})).incognitoSpecific;})()`,awaitPromise:true,returnByValue:true},sessionId);
         if (reset.exceptionDetails || reset.result?.value!==true || await lifecycleVisit('management-regranted-private',true)!=='PROXY_FIXTURE') throw new Error('管理 API 恢复授权后对照未就绪');
         await cdp.send('Target.closeTarget',{targetId:manager.targetId});
