@@ -4,6 +4,7 @@ import {createSmartBetaWriter} from './smart-beta-writer.js';
 import {migrateStoredSettings} from './core.js';
 
 const JOURNAL='smartBetaSessionJournal';
+const LEARNING='smartBetaLocalLearning';
 const PERMISSIONS={permissions:['webRequest'],origins:['<all_urls>']};
 const FILTER={urls:['http://*/*','https://*/*']};
 
@@ -18,6 +19,7 @@ export function setupSmartBeta(api) {
   let attached=false;
   const runtime=createSmartBetaRuntime({writer,
     readSettings:async()=>migrateStoredSettings((await api.storage.local.get('settings'))?.settings).settings,
+    learningStore:{read:async()=>(await api.storage.local.get(LEARNING))?.[LEARNING]??null,write:value=>api.storage.local.set({[LEARNING]:value}),clear:()=>api.storage.local.remove(LEARNING)},
     hasPermissions:async()=>attached && await api.permissions.contains(PERMISSIONS),
     isRegularTab:async id=>{try {const tab=await api.tabs.get(id);return tab?.id===id && tab.incognito===false;}catch{return false;}}
   });
@@ -56,8 +58,9 @@ export function setupSmartBeta(api) {
       case 'SMART_BETA_STATUS': return runtime.getStatus();
       case 'SMART_BETA_START':
         attach();
-        return runtime.start({consent:message.consent===true,directTrialConsent:message.directTrialConsent===true});
+        return runtime.start({consent:message.consent===true,directTrialConsent:message.directTrialConsent===true,saveLearning:message.saveLearning===true});
       case 'SMART_BETA_STOP': return runtime.stop();
+      case 'SMART_BETA_CLEAR_LEARNING': return runtime.clearSavedLearning();
       case 'SMART_BETA_COMPARE': return runtime.compare({targets:message.targets,consent:message.consent});
       case 'SMART_BETA_COMPARE_CANCEL': return runtime.cancelComparison();
       case 'MANUAL_PROXY_WRITE': return runtime.manual(message.value);

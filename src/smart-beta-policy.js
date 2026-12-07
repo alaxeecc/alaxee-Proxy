@@ -236,7 +236,71 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
     }
     return result;
   }
-  return { route, observe, startTrial, abandonTrial, directSnapshot, summary, get size() { return records.size; } };
+  /** Minimal, bounded learned statistics only; never includes URLs or PAC. */
+  function exportLearning(context, now) {
+    if (!activate(context,now)) return null;
+    const domains=[];
+    for(const [host,record] of records) {
+      clean(record,now);
+      domains.push({host,wasDirect:record.route==='direct',lastObservedAt:record.lastObservedAt,
+        lastTrialAt:record.lastTrialAt,cooldownUntil:record.cooldownUntil,trialCount:record.trialCount,
+        groups:[...record.groups].map(([key,g])=>({key,proxy:g.proxy.map(x=>({...x})),direct:g.direct.map(x=>({...x}))})),
+        outcomes:[...record.outcomes].map(([type,o])=>({type,proxy:o.proxy.map(x=>({...x})),direct:o.direct.map(x=>({...x}))}))});
+    }
+    return {version:1,savedAt:now,domains};
+  }
+  /**
+   * Validate fully before changing policy. Loaded evidence is historical, not a
+   * route: every host restarts on proxy. If the saved state was direct, discard
+   * its direct samples and cool down instead of reviving that decision. Old or
+   * lost samples and network changes still make historical evidence imperfect.
+   */
+  function importLearning(snapshot,context,now) {
+    if(!timeValid(now) || !permitted(context) || !snapshot || snapshot.version!==1 ||
+        !timeValid(snapshot.savedAt) || now<snapshot.savedAt || now-snapshot.savedAt>=SAMPLE_AGE_MS ||
+        !Array.isArray(snapshot.domains) || snapshot.domains.length>LIMIT) return false;
+    const draft=new Map();
+    const validAt=at=>Number.isSafeInteger(at) && at>=0 && at<=snapshot.savedAt;
+    const list=(a,kind)=>{
+      if(!Array.isArray(a) || a.length>MAX_SAMPLES)throw new Error('invalid samples');
+      return a.map(x=>{
+        if(!x || !validAt(x.at))throw new Error('invalid sample time');
+        if(kind==='timing') {
+          if(!Number.isFinite(x.ms) || x.ms<=0 || x.ms>30000)throw new Error('invalid timing');
+          return {at:x.at,ms:x.ms};
+        }
+        if(typeof x.success!=='boolean')throw new Error('invalid outcome');
+        return {at:x.at,success:x.success};
+      });
+    };
+    try {
+      for(const x of snapshot.domains) {
+        if(!x || !hostValid(x.host) || draft.has(x.host) || typeof x.wasDirect!=='boolean' || !validAt(x.lastObservedAt) ||
+            (x.lastTrialAt!==null && !validAt(x.lastTrialAt)) || !Number.isSafeInteger(x.cooldownUntil) || x.cooldownUntil<0 || x.cooldownUntil>snapshot.savedAt+COOLDOWN_MS ||
+            !Number.isInteger(x.trialCount) || x.trialCount<0 || x.trialCount>MIN_SAMPLES ||
+            !Array.isArray(x.groups) || x.groups.length>MAX_GROUPS || !Array.isArray(x.outcomes) || x.outcomes.length>TYPES.size) throw new Error('invalid domain');
+        const record={route:'proxy',trial:false,createdAt:0,expiresAt:0,lastTrialAt:x.lastTrialAt,
+          cooldownUntil:x.wasDirect?now+COOLDOWN_MS:x.cooldownUntil,trialCount:x.wasDirect?0:x.trialCount,
+          lastObservedAt:x.lastObservedAt,groups:new Map(),outcomes:new Map()};
+        for(const g of x.groups) {
+          if(!g || typeof g.key!=='string' || record.groups.has(g.key))throw new Error('invalid group');
+          const match=/^([a-z_]+):([0-9]{1,2})$/.exec(g.key);
+          if(!match || !TYPES.has(match[1]) || Number(match[2])>25 || String(Number(match[2]))!==match[2])throw new Error('invalid group key');
+          const proxy=list(g.proxy,'timing'),direct=list(g.direct,'timing');
+          record.groups.set(g.key,{proxy,direct:x.wasDirect?[]:direct});
+        }
+        for(const o of x.outcomes) {
+          if(!o || !TYPES.has(o.type) || record.outcomes.has(o.type))throw new Error('invalid outcome type');
+          const proxy=list(o.proxy,'outcome'),direct=list(o.direct,'outcome');
+          record.outcomes.set(o.type,{proxy,direct:x.wasDirect?[]:direct});
+        }
+        clean(record,now);draft.set(x.host,record);
+      }
+    } catch {return false;}
+    records.clear();for(const [host,record] of draft)records.set(host,record);
+    epoch=context.epoch;lastTime=now;return true;
+  }
+  return { route, observe, startTrial, abandonTrial, directSnapshot, summary, exportLearning, importLearning, get size() { return records.size; } };
 }
 
 /** Smart-mode simulation deliberately ignores conventional whitelist/blacklist. */

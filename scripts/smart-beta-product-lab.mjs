@@ -68,7 +68,7 @@ try {
   async function openFixture(){const fixture=await page(`chrome-extension://${id}/fixture.html`);await until(()=>evaluate(fixture.session,"Boolean(chrome.proxy?.settings && chrome.storage?.local)"),'扩展测试页');return fixture;}
   async function prepare(fixture){const ok=await evaluate(fixture.session,`(async()=>{await chrome.storage.local.set({settings:${JSON.stringify(settings)}});await chrome.proxy.settings.set({value:${JSON.stringify(config)},scope:'regular'});return true;})()`);if(ok!==true)throw new Error('测试代理准备失败');}
   async function openPanel(){const panel=await page(`chrome-extension://${id}/src/popup.html?full=1`);await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-panel input') && document.querySelector('.smart-beta-panel button')?.disabled===false"),'试用面板');return panel;}
-  async function enable(panel,needsPrompt){await cdp.send('Target.activateTarget',{targetId:panel.target});const clicked=await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;if(!p.querySelector('input').checked)p.querySelector('input').click();p.querySelector('button').click();return true})()",true);if(clicked!==true)throw new Error('试用面板点击失败');
+  async function enable(panel,needsPrompt,saveLearning=false){await cdp.send('Target.activateTarget',{targetId:panel.target});const clicked=await evaluate(panel.session,`(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;if(!p.querySelector('input').checked)p.querySelector('input').click();const memory=p.querySelectorAll('input')[1];if(memory.checked!==${saveLearning})memory.click();p.querySelector('button').click();return true})()`,true);if(clicked!==true)throw new Error('试用面板点击失败');
     if(needsPrompt){await wait(1000);for(const key of ['Tab','Return']){const action=spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),key],{encoding:'utf8',timeout:5000,env:{...process.env,ALAXEE_LAB_HOST_UI:'1'}});if(action.status!==0)throw new Error('隔离权限提示失败');await wait(150);}}
     await until(()=>evaluate(panel.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.status==='active')"),'试用版开启');}
   async function rejectPermission(panel,fixture){
@@ -118,7 +118,7 @@ try {
   const before=await samplePhase(fixture,panel,false);await stopPanel(panel,fixture);await stop();
   await launch();fixture=await openFixture();
   if(await evaluate(fixture.session,"chrome.permissions.contains({permissions:['webRequest'],origins:['<all_urls>']})")!==true)throw new Error('重启后可选权限未保留');
-  await prepare(fixture);panel=await openPanel();await enable(panel,false);const after=await samplePhase(fixture,panel,true);
+  await prepare(fixture);panel=await openPanel();await enable(panel,false,true);const after=await samplePhase(fixture,panel,true);
   if(after.direct!==true || after.fourth!=='DIRECT_FIXTURE')throw new Error(`重启后实际可选权限未完成试验：${JSON.stringify(after)}`);
   await httpFailureTrial(fixture);
   const compare=await evaluate(panel.session,`(async()=>{
@@ -211,9 +211,20 @@ try {
   if(revision?.pendingRejected!==true||revision?.abaRejected!==true||revision.revision!==2)throw new Error('合成版本与中断标记未拒绝旧快照');
   panel=await openPanel();
   await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-panel [role=status]')?.textContent.includes('后台重新启动')"),'后台恢复提示');
+  const savedBefore=await evaluate(fixture.session,"chrome.storage.local.get('smartBetaLocalLearning').then(r=>r.smartBetaLocalLearning)");
+  if(!savedBefore?.learning?.domains?.length)throw new Error('真实产品本机学习数据未保存');
+  await enable(panel,false,true);
+  const loaded=await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'})");
+  if(loaded?.memoryEnabled!==true||loaded.memoryLoaded<1)throw new Error('后台重启后未载入已保存学习数据');
+  await stopPanel(panel,fixture);
   await stop();await launch();fixture=await openFixture();
   const survived=await evaluate(fixture.session,"chrome.storage.session.get('fixtureCheckpoint').then(r=>Object.hasOwn(r,'fixtureCheckpoint'))");
   if(survived!==false)throw new Error('临时浏览器重启后的合成会话状态仍存在');
-  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名进度；另一虚构域名直连收到 HTTP 503 后回代理；两个虚构 HTTPS 地址各 8 次对照，服务端确认直连 8 次、代理 8 次；第三个域名经真实间隔学习（期间测试页显式保持后台运行）后，面板交错对照并由服务端确认各 4 次代理与直连，耗时报告=${learnedReport}；慢请求中途取消后智能配置已恢复；强制停止对照中途的产品后台并唤醒后，普通配置恢复、会话日志清除，面板显示后台重启提示；仅测试副本的合成会话快照在后台停止后可回放、临时浏览器重启后消失；模拟声明下的保守回放丢弃直连样本并拒绝未确认覆盖；模拟版本与中断标记拒绝过期快照。快照和模拟控制声明均未接入产品。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
+  const diskSaved=await evaluate(fixture.session,"chrome.storage.local.get('smartBetaLocalLearning').then(r=>!!r.smartBetaLocalLearning?.learning?.domains?.length)");
+  if(diskSaved!==true)throw new Error('临时浏览器重启后的本机学习数据未保留');
+  panel=await openPanel();
+  await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;p.querySelectorAll('.backup-actions button')[3].click();return true})()",true);
+  await until(()=>evaluate(fixture.session,"chrome.storage.local.get('smartBetaLocalLearning').then(r=>!Object.hasOwn(r,'smartBetaLocalLearning'))"),'清除已保存学习数据');
+  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名进度；另一虚构域名直连收到 HTTP 503 后回代理；两个虚构 HTTPS 地址各 8 次对照，服务端确认直连 8 次、代理 8 次；第三个域名经真实间隔学习（期间测试页显式保持后台运行）后，面板交错对照并由服务端确认各 4 次代理与直连，耗时报告=${learnedReport}；慢请求中途取消后智能配置已恢复；强制停止对照中途的产品后台并唤醒后，普通配置恢复、会话日志清除，面板显示后台重启提示；仅测试副本的合成会话快照在后台停止后可回放、临时浏览器重启后消失；模拟声明下的保守回放丢弃直连样本并拒绝未确认覆盖；模拟版本与中断标记拒绝过期快照。另通过产品面板自愿启用本机保存，强制后台重启后重新开启时载入数据，临时浏览器重启后仍存在并可清除。合成快照原型和模拟控制声明未接入产品。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
 } catch(error){console.error(`隔离 Edge 产品试用版可选权限对照未完成：${error.message}`);process.exitCode=1;}
 finally {cdp?.close();if(child?.pid && child.exitCode===null && child.signalCode===null){const exited=new Promise(resolve=>child.once('exit',resolve));child.kill('SIGTERM');await timeout(exited,3000,'停止超时').catch(()=>child.kill('SIGKILL'));}for(const s of servers){s.closeAllConnections();await new Promise(resolve=>s.close(resolve));}if(dir)await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200}).catch(()=>{});}

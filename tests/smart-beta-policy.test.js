@@ -325,3 +325,37 @@ test('timing only compares one eligible group and never combines domains or size
   assert.equal(report.timing,undefined);
   assert.equal(JSON.stringify(report).includes(host),false);
 });
+
+test('learning snapshot survives reconstruction but never restores an active direct route',()=>{
+  const original=createSmartBetaPolicy();baseline(original);
+  trial(original,base+100);
+  const snap=original.exportLearning(context,base+102);
+  assert.equal(JSON.stringify(snap).includes('/path'),false);
+  const recovered=createSmartBetaPolicy();assert.equal(recovered.importLearning(snap,{...context,epoch:'new'},base+103),true);
+  assert.equal(recovered.route(host,{...context,epoch:'new'},base+103),'proxy');
+  assert.equal(recovered.summary({...context,epoch:'new'},base+103).directSamples,1);
+  assert.equal(recovered.startTrial(host,{...context,epoch:'new'},base+104),false,'minimum trial interval is retained');
+  assert.equal(recovered.startTrial(host,{...context,epoch:'new'},base+100+INTERVAL_MS),true);
+});
+
+test('checkpoint saved while direct discards direct samples and cools down on restoration',()=>{
+  const original=createSmartBetaPolicy();baseline(original);assert.equal(original.startTrial(host,context,base+100),true);
+  const snap=original.exportLearning(context,base+101);
+  const recovered=createSmartBetaPolicy();assert.equal(recovered.importLearning(snap,context,base+102),true);
+  assert.equal(recovered.route(host,context,base+102),'proxy');
+  assert.equal(recovered.summary(context,base+102).cooldowns,1);
+  assert.equal(recovered.startTrial(host,context,base+103),false);
+});
+
+test('invalid learning data never partially replaces existing policy',()=>{
+  const source=createSmartBetaPolicy();baseline(source);const snap=source.exportLearning(context,base+10);
+  for(const broken of [null,{...snap,version:2},{...snap,savedAt:base+11},
+    {...snap,domains:[{...snap.domains[0],host:'https://secret.example/path'}]},
+    {...snap,domains:[{...snap.domains[0],groups:[{key:'image:10',proxy:[{at:base,ms:NaN}],direct:[]}]}]},
+    {...snap,domains:Array(257).fill(snap.domains[0])}]){
+    const existing=createSmartBetaPolicy();baseline(existing);
+    assert.equal(existing.importLearning(broken,context,base+10),false);
+    assert.equal(existing.size,1);assert.equal(existing.summary(context,base+10).proxySamples,3);
+  }
+  assert.equal(createSmartBetaPolicy().importLearning(snap,context,base+10+24*60*60*1000),false);
+});

@@ -9,14 +9,49 @@ import {createSmartBetaPolicy, buildSmartBetaPac} from './smart-beta-policy.js';
 import {createSmartBetaObserver} from './smart-beta-observer.js';
 import {compareTargets,probeComparisonTarget,validateComparisonTargets} from './smart-beta-measure.js';
 
-export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isRegularTab,now=Date.now,probe=probeComparisonTarget}) {
+export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isRegularTab,now=Date.now,probe=probeComparisonTarget,learningStore=null}) {
   if (!writer || typeof readSettings!=='function' || typeof hasPermissions!=='function' || typeof isRegularTab!=='function') throw new TypeError('invalid beta runtime dependencies');
   let generation=0, policy=null, observer=null, context=null, settings=null, expected=null, applying=false;
   let status='off', observations=0, comparison=null, recoveryNotice=null;
-  const getStatus=()=>({status,active:status==='active',observations,...(recoveryNotice?{recoveryNotice}:{}),
+  let memoryEnabled=false,memoryLoaded=0,memoryFailed=false,saveTimer=null,saveQueue=Promise.resolve();
+  const getStatus=()=>({status,active:status==='active',observations,memoryEnabled,memoryLoaded,memoryFailed,...(recoveryNotice?{recoveryNotice}:{}),
     ...(status==='active' && policy ? {progress:policy.summary(context,now()),updating:applying,comparing:comparison!==null} : {})});
+  async function baselineDigest(config) {
+    const bytes=new TextEncoder().encode(JSON.stringify(config));
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+  }
+  function captureLearning() {
+    if(!memoryEnabled || !policy || !context || !settings) return null;
+    const learning=policy.exportLearning(context,now());
+    return learning ? {version:1,baseline:buildChromeProxyConfig(settings),learning} : null;
+  }
+  function saveCaptured(value) {
+    if(!value || !learningStore)return saveQueue;
+    saveQueue=saveQueue.catch(()=>{}).then(async()=>learningStore.write({version:1,baselineHash:await baselineDigest(value.baseline),learning:value.learning})).catch(()=>{memoryFailed=true;});
+    return saveQueue;
+  }
+  function scheduleLearning(token) {
+    if(!memoryEnabled || !learningStore || saveTimer!==null)return;
+    saveTimer=setTimeout(()=>{
+      saveTimer=null;
+      if(token===generation && status==='active') {
+        try {void saveCaptured(captureLearning());}catch{memoryFailed=true;}
+      }
+    },1000);
+  }
+  async function clearSavedLearning() {
+    if(status!=='off' || !learningStore)return {status:'not-ready'};
+    const operation=saveQueue.catch(()=>{}).then(async()=>{
+      if(status!=='off')return {status:'not-ready'};
+      try {await learningStore.clear();return {status:'cleared'};}catch{return {status:'failed'};}
+    });
+    saveQueue=operation.then(()=>{},()=>{});
+    return operation;
+  }
   function invalidate() {
     generation++;
+    if(saveTimer!==null){clearTimeout(saveTimer);saveTimer=null;}
+    memoryEnabled=false;memoryLoaded=0;
     comparison?.abort();comparison=null;
     observer?.invalidate();
     observer=null;policy=null;context=null;settings=null;expected=null;applying=false;observations=0;
@@ -32,18 +67,20 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     } catch {if(token!==generation)return {status:'cancelled'};status='recovery-required';return {...getStatus(),recovery:'failed'};}
   }
   async function stop() {
+    let final=null;try{final=captureLearning();}catch{memoryFailed=true;}
     invalidate();const token=generation;status='stopping';recoveryNotice=null;
     try {
-      const result=await writer.stop();
+      const [,result]=await Promise.all([saveCaptured(final),writer.stop()]);
       if(token!==generation) return {status:'cancelled'};
       status=['nothing','restored'].includes(result.status) ? 'off' : 'recovery-required';
       return {...getStatus(),recovery:result.status};
     } catch {if(token!==generation)return {status:'cancelled'};status='recovery-required';return {...getStatus(),recovery:'failed'};}
   }
   async function manual(value) {
+    let final=null;try{final=captureLearning();}catch{memoryFailed=true;}
     invalidate();const token=generation;status='stopping';recoveryNotice=null;
     try {
-      const result=await writer.manual(value);
+      const [,result]=await Promise.all([saveCaptured(final),writer.manual(value)]);
       if(token!==generation) return {status:'cancelled'};
       status=['applied','unchanged'].includes(result.status) ? 'off' : 'recovery-required';
       return result;
@@ -63,10 +100,11 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       if (token===generation) {invalidate();status='recovery-required';}
     } finally {if(token===generation) applying=false;}
   }
-  async function start({consent=false,directTrialConsent=false}={}) {
+  async function start({consent=false,directTrialConsent=false,saveLearning=false}={}) {
     if (status!=='off') return {status:'not-ready'};
     if (consent!==true || directTrialConsent!==true) return {status:'consent-required'};
-    invalidate();const token=generation;status='starting';recoveryNotice=null;
+    invalidate();const token=generation;status='starting';recoveryNotice=null;memoryFailed=false;
+    if(saveLearning===true && !learningStore){status='off';return {status:'memory-unavailable'};}
     try {
       const authorized=await hasPermissions();
       if (token!==generation) return {status:'cancelled'};
@@ -79,12 +117,20 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       // Validate the proxy endpoint and smart PAC before writing a journal.
       const freshPolicy=createSmartBetaPolicy();
       const freshContext={enabled:true,consent:true,directTrialConsent:true,observationAuthorized:true,hostsAuthorized:true,epoch:String(token)};
+      let imported=0;
+      if(saveLearning===true){
+        try {
+          await saveQueue;const saved=await learningStore.read();
+          if(token!==generation)return {status:'cancelled'};
+          if(saved?.version===1 && saved.baselineHash===await baselineDigest(normal) && freshPolicy.importLearning(saved.learning,freshContext,now()))imported=freshPolicy.size;
+        } catch {if(token!==generation)return {status:'cancelled'};status='off';memoryFailed=true;return {status:'memory-unavailable'};}
+      }
       buildSmartBetaPac(value,freshPolicy,freshContext,now());
       const started=await writer.start(normal);
       if (token!==generation) return {status:'cancelled'};
       if (started.status!=='started') {status='recovery-required';return {status:started.status};}
-      policy=freshPolicy;context=freshContext;settings=value;expected=normal;
-      observer=createSmartBetaObserver({policy,getContext:()=>context,isRegularTab,now,onChange:({sampleAccepted})=>{if(token===generation && sampleAccepted)observations++;return applyPlan(token);}});
+      policy=freshPolicy;context=freshContext;settings=value;expected=normal;memoryEnabled=saveLearning===true;memoryLoaded=imported;
+      observer=createSmartBetaObserver({policy,getContext:()=>context,isRegularTab,now,onChange:async({sampleAccepted})=>{if(token===generation && sampleAccepted)observations++;await applyPlan(token);if(token===generation && status==='active')scheduleLearning(token);}});
       status='active';
       await applyPlan(token);
       if(token!==generation || status!=='active') return {status:'failed'};
@@ -158,6 +204,6 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     return observer[kind](details).catch(()=>{invalidate();status='recovery-required';return false;});
   }
   function routeForHost(host) {return status==='active' && policy ? policy.route(host,context,now()) : null;}
-  return {init,start,stop,manual,compare,cancelComparison,checkControl,getStatus,routeForHost,before,headers,redirect,
+  return {init,start,stop,manual,clearSavedLearning,compare,cancelComparison,checkControl,getStatus,routeForHost,before,headers,redirect,
     complete:details=>finish(details,'complete'),error:details=>finish(details,'error')};
 }
