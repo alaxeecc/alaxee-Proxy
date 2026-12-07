@@ -251,3 +251,16 @@ test('old comparison cannot apply a newer panel result',async()=>{
   assert.equal((await f.runtime.applyRecommendation({target:1,consent:true,comparisonId:second.comparisonId})).status,'applied');
   await f.runtime.stop();
 });
+
+test('manual write response loss after beta restore stays recovery-required',async()=>{
+  let proxy=buildChromeProxyConfig(settings), journal=null, loseResponse=false;
+  const io={readProxy:async()=>({levelOfControl:'controlled_by_this_extension',value:structuredClone(proxy)}),
+    writeProxy:async value=>{proxy=structuredClone(value);if(loseResponse && value.mode==='direct')throw Error('response lost');},
+    readJournal:async()=>structuredClone(journal),writeJournal:async value=>{journal=structuredClone(value)},clearJournal:async()=>{journal=null}};
+  const create=()=>createSmartBetaRuntime({writer:createSmartBetaWriter(io),readSettings:async()=>settings,hasPermissions:async()=>true,isRegularTab:async()=>true});
+  const runtime=create();await runtime.init();await runtime.start({consent:true,directTrialConsent:true});loseResponse=true;
+  assert.equal((await runtime.manual({mode:'direct'})).status,'failed');assert.equal(proxy.mode,'direct');
+  assert.equal((await runtime.stop()).status,'recovery-required');assert.equal((await create().init()).status,'recovery-required');
+  assert.equal(proxy.mode,'direct');loseResponse=false;
+  assert.equal((await runtime.manual({mode:'direct'})).status,'unchanged');assert.equal(journal,null);
+});

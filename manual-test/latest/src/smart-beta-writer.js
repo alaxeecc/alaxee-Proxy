@@ -1,5 +1,5 @@
 /**
- * Serialized smart-beta proxy writer, not wired to the extension yet.
+ * Serialized smart-beta and manual browser proxy writer.
  *
  * A session-only journal is written before a proxy change, allowing a worker
  * that wakes in the same browser session to restore the original configuration
@@ -32,18 +32,22 @@ export function createSmartBetaWriter(io) {
   function owned(state,value) { return valid(value) && isOwnedProxyConfig(state,value); }
   function validJournal(record) {
     return record?.version===1 && valid(record.baseline) && valid(record.expected) &&
-      (record.pending===null || valid(record.pending));
+      (record.pending===null || valid(record.pending)) &&
+      (record.manualPending===undefined || record.manualPending===true);
   }
-  async function restore() {
+  async function restore({preserve=false}={}) {
     const record=await io.readJournal();
     active=false; journal=null;
     if (record == null) return {status:'nothing'};
     if (!validJournal(record)) return {status:'invalid-journal'};
+    // A manual write may have reached the browser but not been confirmed.
+    // Never guess or automatically overwrite it after a worker restart.
+    if (record.manualPending===true) return {status:'conflict'};
     const current=await io.readProxy();
     // The baseline may already have been restored by an explicit action.
     // Only accept an exact match controlled by this extension.
     if (owned(current,record.baseline)) {
-      await io.clearJournal();
+      if (!preserve) await io.clearJournal();
       return {status:'restored'};
     }
     if (!owned(current,record.expected) && !(record.pending && owned(current,record.pending))) {
@@ -58,12 +62,12 @@ export function createSmartBetaWriter(io) {
       const after=await io.readProxy();
       if (!owned(after,record.baseline)) return {status:'unconfirmed'};
     }
-    await io.clearJournal();
+    if (!preserve) await io.clearJournal();
     return {status:'restored'};
   }
   function recover() {
     generation++; active=false;
-    return enqueue(restore);
+    return enqueue(()=>restore());
   }
   function stop() { return recover(); }
   function start(baseline) {
@@ -133,19 +137,23 @@ export function createSmartBetaWriter(io) {
     const next=copy(value);
     generation++; active=false;
     return enqueue(async()=>{
-      const prior=await restore();
+      // Preserve any existing recovery record through restoration and the
+      // subsequent manual write; no gap may look like a clean shutdown.
+      const prior=await restore({preserve:true});
       if (!['restored','nothing','conflict'].includes(prior.status)) return {status:'recovery-required'};
       const current=await io.readProxy();
       if (owned(current,next)) {
-        if (prior.status==='conflict') await io.clearJournal();
+        if (prior.status!=='nothing') await io.clearJournal();
         return {status:'unchanged'};
       }
+      const existing=await io.readJournal();
+      const marker=existing ? {...existing,manualPending:true}
+        : {version:1,baseline:copy(next),expected:copy(next),pending:null,manualPending:true};
+      await io.writeJournal(copy(marker));
       await io.writeProxy(copy(next));
       const result=await io.readProxy();
       if (!owned(result,next)) return {status:'unconfirmed'};
-      // On a conflict retain the recovery record until the explicit choice has
-      // actually been confirmed; failed or uncertain writes must not erase it.
-      if (prior.status==='conflict') await io.clearJournal();
+      await io.clearJournal();
       return {status:'applied'};
     });
   }

@@ -102,7 +102,7 @@ test('uncertain write disables later automatic writes until recovery',async()=>{
 test('manual change invalidates queued automatic work and wins within the shared queue',async()=>{
   const f=setup(), writer=createSmartBetaWriter(f.io);assert.equal((await writer.start(base)).status,'started');
   const original=f.io.writeJournal;let release,reached;const entered=new Promise(resolve=>{reached=resolve;});
-  f.io.writeJournal=async record=>{await original(record);reached();await new Promise(resolve=>{release=resolve;});};
+  let delayed=false;f.io.writeJournal=async record=>{await original(record);if(!delayed){delayed=true;reached();await new Promise(resolve=>{release=resolve;});}};
   const automatic=writer.apply(pac('automatic'));await entered;
   const manual=writer.manual(pac('user-choice'));release();
   assert.equal((await automatic).status,'cancelled'); assert.equal((await manual).status,'applied');
@@ -154,4 +154,33 @@ test('baseline controlled by someone else cannot be accepted as recovered',async
   await writer.start(base);await writer.apply(pac('smart'));
   f.io.readProxy=async()=>({levelOfControl:'controlled_by_other_extensions',value:structuredClone(base)});
   assert.equal((await writer.stop()).status,'conflict');assert.ok(f.journal);
+});
+
+test('uncertain manual write after beta restore remains uncertain across stop and restart',async()=>{
+  const f=setup(),writer=createSmartBetaWriter(f.io);
+  await writer.start(base);await writer.apply(pac('smart'));
+  const original=f.io.writeProxy;f.io.writeProxy=async value=>{await original(value);if(value.mode==='pac_script' && value.pacScript.data==='user-choice')throw Error('write response lost');};
+  await assert.rejects(writer.manual(pac('user-choice')),/write response lost/);
+  assert.deepEqual(f.proxy,pac('user-choice'));assert.equal(f.journal.manualPending,true);
+  const writes=f.writes.length;
+  assert.equal((await writer.stop()).status,'conflict');
+  assert.equal((await createSmartBetaWriter(f.io).recover()).status,'conflict');
+  assert.equal(f.writes.length,writes);assert.deepEqual(f.proxy,pac('user-choice'));
+  f.io.writeProxy=original;
+  assert.equal((await writer.manual(pac('user-choice'))).status,'unchanged');assert.equal(f.journal,null);
+});
+
+test('uncertain manual write without a beta journal is not mistaken for a clean stop',async()=>{
+  const f=setup(),writer=createSmartBetaWriter(f.io);
+  const original=f.io.writeProxy;f.io.writeProxy=async value=>{await original(value);throw Error('response lost');};
+  await assert.rejects(writer.manual(pac('user-choice')),/response lost/);
+  assert.equal(f.journal.manualPending,true);assert.equal((await writer.stop()).status,'conflict');
+  assert.equal((await createSmartBetaWriter(f.io).recover()).status,'conflict');
+  f.io.writeProxy=original;assert.equal((await writer.manual(pac('user-choice'))).status,'unchanged');assert.equal(f.journal,null);
+});
+
+test('failed manual journal write prevents changing browser proxy',async()=>{
+  const f=setup(),writer=createSmartBetaWriter(f.io);f.io.writeJournal=async()=>{throw Error('storage unavailable');};
+  await assert.rejects(writer.manual(pac('user-choice')),/storage unavailable/);
+  assert.deepEqual(f.proxy,base);assert.equal(f.writes.length,0);
 });
