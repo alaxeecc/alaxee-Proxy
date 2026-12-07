@@ -25,3 +25,14 @@ test('replaying a live synthetic decision preserves expiration but not fresh tru
   assert.equal(restoreFixtureCheckpoint(record,start+120005).routes[0].route,'direct');
   // Reconstructing policy evidence cannot prove an external network is unchanged.
 });
+
+test('a fresh but stale synthetic checkpoint can resurrect a revoked direct decision',()=>{
+  const events=[...initial,{kind:'trial',host,at:start+60003},sample(start+60004,'direct',100),
+    {kind:'trial',host,at:start+120003},sample(start+120004,'direct',100)];
+  const old=createFixtureCheckpoint(events,start+120004);
+  const failure={...sample(start+120005,'direct',100),result:'failure'};
+  const current=createFixtureCheckpoint([...events,failure],start+120005);
+  // Age alone cannot tell whether the failure happened after the checkpoint.
+  assert.equal(restoreFixtureCheckpoint(old,start+120006).routes[0].route,'direct');
+  assert.equal(restoreFixtureCheckpoint(current,start+120006).routes[0].route,'proxy');
+});
