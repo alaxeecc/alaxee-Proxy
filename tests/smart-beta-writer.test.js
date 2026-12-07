@@ -184,3 +184,28 @@ test('failed manual journal write prevents changing browser proxy',async()=>{
   await assert.rejects(writer.manual(pac('user-choice')),/storage unavailable/);
   assert.deepEqual(f.proxy,base);assert.equal(f.writes.length,0);
 });
+
+test('settings finalizer failure retains marker even when proxy was confirmed',async()=>{
+  const f=setup(),writer=createSmartBetaWriter(f.io);await writer.start(base);await writer.apply(pac('smart'));
+  await assert.rejects(writer.manual(pac('chosen'),async()=>{throw Error('settings failed');}),/settings failed/);
+  assert.deepEqual(f.proxy,pac('chosen'));assert.equal(f.journal.manualPending,true);
+  assert.equal((await writer.stop()).status,'conflict');assert.equal((await createSmartBetaWriter(f.io).recover()).status,'conflict');
+  let saved=false;assert.equal((await writer.manual(pac('chosen'),async()=>{saved=true;})).status,'unchanged');
+  assert.equal(saved,true);assert.equal(f.journal,null);
+});
+
+test('a lost worker before settings finalization leaves recovery marker',async()=>{
+  const f=setup(),writer=createSmartBetaWriter(f.io);let release,reached;
+  const entered=new Promise(resolve=>{reached=resolve;});
+  const operation=writer.manual(pac('chosen'),()=>new Promise(resolve=>{release=resolve;reached();}));
+  await entered;assert.equal(f.journal.manualPending,true);assert.deepEqual(f.proxy,pac('chosen'));
+  assert.equal((await createSmartBetaWriter(f.io).recover()).status,'conflict');
+  release();assert.equal((await operation).status,'applied');assert.equal(f.journal,null);
+});
+
+test('proxy ownership lost while saving settings keeps recovery marker',async()=>{
+  const f=setup(),writer=createSmartBetaWriter(f.io);
+  const result=await writer.manual(pac('chosen'),async()=>{f.proxy=pac('foreign');});
+  assert.equal(result.status,'unconfirmed');assert.equal(f.journal.manualPending,true);
+  assert.equal((await writer.stop()).status,'conflict');assert.deepEqual(f.proxy,pac('foreign'));
+});

@@ -79,11 +79,11 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       return {...getStatus(),recovery:result.status};
     } catch {if(token!==generation)return {status:'cancelled'};status='recovery-required';return {...getStatus(),recovery:'failed'};}
   }
-  async function manual(value) {
+  async function manual(value, finalize=null) {
     let final=null;try{final=captureLearning();}catch{memoryFailed=true;}
     invalidate();const token=generation;status='stopping';recoveryNotice=null;
     try {
-      const [,result]=await Promise.all([saveCaptured(final),writer.manual(value)]);
+      const [,result]=await Promise.all([saveCaptured(final),writer.manual(value,finalize)]);
       if(token!==generation) return {status:'cancelled'};
       status=['applied','unchanged'].includes(result.status) ? 'off' : 'recovery-required';
       return result;

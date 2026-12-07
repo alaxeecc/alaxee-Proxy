@@ -212,7 +212,7 @@ async function loadSettings() {
   }
 }
 
-async function saveSettings(nextSettings) {
+function prepareSettings(nextSettings) {
   // Throws RuleLimitError instead of silently dropping entries past the cap.
   // The throw happens before any write, so a rejected edit leaves state intact.
   const whitelist = normalizeDomainEntriesStrict(nextSettings.whitelist ?? settings.whitelist);
@@ -222,14 +222,19 @@ async function saveSettings(nextSettings) {
   // than the cloud the instant the user turned sync on, and its empty rule list
   // then overwrote every other device. Only content counts.
   const edited = contentShape({ ...settings, ...nextSettings, whitelist, blacklist }) !== contentShape(settings);
-  settings = {
+  return {
     ...settings,
     ...nextSettings,
     whitelist,
     blacklist,
     updatedAt: edited ? Date.now() : (settings.updatedAt ?? 0)
   };
-  await chromeCall(chrome.storage.local, "set", { settings });
+}
+
+async function saveSettings(nextSettings) {
+  const prepared = prepareSettings(nextSettings);
+  await chromeCall(chrome.storage.local, "set", { settings: prepared });
+  settings = prepared;
   syncRuleCounts();
   if (syncEnabled) scheduleUpload();
 }
@@ -374,7 +379,8 @@ async function applyMode(mode, overrides = {}) {
   };
 
   next.failoverEndpoints = normalizeFailoverEndpoints(next);
-  const proxyConfig = buildChromeProxyConfig(next);
+  const prepared = prepareSettings(next);
+  const proxyConfig = buildChromeProxyConfig(prepared);
 
   // Only touch chrome.proxy when the configuration actually changes.
   //
@@ -387,11 +393,13 @@ async function applyMode(mode, overrides = {}) {
   // added, each rule removed, each import, each sync adoption - so editing three
   // domains in a row meant three connection teardowns. Toggling the mode to the
   // one already active did the same.
-  const result = await chromeCall(chrome.runtime, "sendMessage", {type:"MANUAL_PROXY_WRITE",value:proxyConfig});
+  const result = await chromeCall(chrome.runtime, "sendMessage", {type:"MANUAL_PROXY_WRITE",value:proxyConfig,settings:prepared});
   if (!result || !["applied","unchanged"].includes(result.status)) {
     throw new Error("代理设置未能确认，请检查扩展控制权。");
   }
-  await saveSettings(next);
+  settings = prepared;
+  syncRuleCounts();
+  if (syncEnabled) scheduleUpload();
   activeMode = mode;
   renderModes();
   renderRules();

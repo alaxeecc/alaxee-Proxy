@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {setupSmartBeta} from '../src/smart-beta-integration.js';
 import {buildChromeProxyConfig} from '../src/core.js';
 
-function setup({granted=false,mode='proxy'}={}) {
-  const settings={mode,scheme:'http',host:'127.0.0.1',port:'7890',whitelist:[],blacklist:[]};
+function setup({granted=false,mode='proxy',saveFails=false}={}) {
+  let settings={mode,scheme:'http',host:'127.0.0.1',port:'7890',whitelist:[],blacklist:[]};
   let proxy=buildChromeProxyConfig(settings), session={},permission=granted, integration;
   const events={};
   for(const name of ['onBeforeRequest','onHeadersReceived','onBeforeRedirect','onCompleted','onErrorOccurred']) {
@@ -12,10 +12,10 @@ function setup({granted=false,mode='proxy'}={}) {
   }
   const api={webRequest:events,proxy:{settings:{async get(){return {levelOfControl:'controlled_by_this_extension',value:structuredClone(proxy)};},
     async set({value}){proxy=structuredClone(value);integration?.proxyChanged();}}},
-    storage:{local:{async get(){return {settings};}},session:{async get(key){return {[key]:structuredClone(session[key])};},async set(value){session={...session,...structuredClone(value)};},async remove(key){delete session[key];}}},
+    storage:{local:{async get(){return {settings};},async set(value){if(saveFails)throw Error('storage failed');settings=structuredClone(value.settings);}},session:{async get(key){return {[key]:structuredClone(session[key])};},async set(value){session={...session,...structuredClone(value)};},async remove(key){delete session[key];}}},
     permissions:{async contains(){return permission;}},tabs:{async get(id){return {id,incognito:id!==1};}}};
   integration=setupSmartBeta(api);
-  return {api,events,integration,get proxy(){return proxy;},set proxy(v){proxy=v;},grant(){permission=true;},deny(){permission=false;},get session(){return session;}};
+  return {api,events,integration,get settings(){return settings;},get proxy(){return proxy;},set proxy(v){proxy=v;},grant(){permission=true;},deny(){permission=false;},get session(){return session;}};
 }
 const event={url:'https://route.example/a?secret=1',method:'GET',tabId:1,type:'image',requestId:'1',timeStamp:100};
 function delay(){return new Promise(resolve=>setImmediate(resolve));}
@@ -49,7 +49,7 @@ test('browser adapter detects foreign control and preserves it',async()=>{
 
 test('explicit manual changes use same queue, terminate beta and apply chosen configuration',async()=>{
   const f=setup({granted:true});await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true});
-  assert.equal((await f.integration.handle({type:'MANUAL_PROXY_WRITE',value:{mode:'direct'}})).status,'applied');
+  assert.equal((await f.integration.handle({type:'MANUAL_PROXY_WRITE',value:{mode:'direct'},settings:{...f.settings,mode:'direct'}})).status,'applied');
   assert.deepEqual(f.proxy,{mode:'direct'});assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).status,'off');
 });
 
@@ -125,4 +125,24 @@ test('unusable HTTP response ends a direct trial without counting a sample or re
   const status=await f.integration.handle({type:'SMART_BETA_STATUS'});
   assert.equal(status.observations,3);assert.equal(status.progress.trials,0);assert.equal(status.progress.cooldowns,1);
   assert.equal(new Function(`${f.proxy.pacScript.data}\nreturn FindProxyForURL`)()(event.url,'route.example'),'PROXY 127.0.0.1:7890');
+});
+
+test('manual write validates the settings pair and persists it before journal clearance',async()=>{
+  const f=setup({granted:true});await f.integration.handle({type:'SMART_BETA_STATUS'});
+  const original=structuredClone(f.proxy);
+  assert.equal((await f.integration.handle({type:'MANUAL_PROXY_WRITE',value:{mode:'direct'}})).status,'invalid-settings');
+  assert.equal((await f.integration.handle({type:'MANUAL_PROXY_WRITE',value:{mode:'direct'},settings:f.settings})).status,'invalid-settings');
+  assert.deepEqual(f.proxy,original);
+  const changed={...f.settings,mode:'direct'};
+  assert.equal((await f.integration.handle({type:'MANUAL_PROXY_WRITE',value:{mode:'direct'},settings:changed})).status,'applied');
+  assert.deepEqual(f.proxy,{mode:'direct'});assert.equal(f.settings.mode,'direct');assert.deepEqual(f.session,{});
+});
+
+test('settings save failure leaves an uncertain journal even after proxy write succeeds',async()=>{
+  const f=setup({granted:true,saveFails:true});await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true});
+  const changed={...f.settings,mode:'direct'};
+  assert.equal((await f.integration.handle({type:'MANUAL_PROXY_WRITE',value:{mode:'direct'},settings:changed})).status,'failed');
+  assert.deepEqual(f.proxy,{mode:'direct'});assert.equal(f.settings.mode,'proxy');
+  assert.equal(f.session.smartBetaSessionJournal.manualPending,true);
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STOP'})).status,'recovery-required');
 });

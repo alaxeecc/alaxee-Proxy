@@ -132,8 +132,9 @@ export function createSmartBetaWriter(io) {
   // All in-extension manual changes must eventually use this same queue.
   // Explicit user actions may replace a foreign setting, unlike automatic
   // recovery. Persistence of UI settings is a separate, non-atomic operation.
-  function manual(value) {
+  function manual(value, finalize=null) {
     if (!valid(value)) return Promise.reject(new TypeError('invalid proxy configuration'));
+    if (finalize!==null && typeof finalize!=='function') return Promise.reject(new TypeError('invalid finalizer'));
     const next=copy(value);
     generation++; active=false;
     return enqueue(async()=>{
@@ -142,7 +143,8 @@ export function createSmartBetaWriter(io) {
       const prior=await restore({preserve:true});
       if (!['restored','nothing','conflict'].includes(prior.status)) return {status:'recovery-required'};
       const current=await io.readProxy();
-      if (owned(current,next)) {
+      const unchanged=owned(current,next);
+      if (unchanged && !finalize) {
         if (prior.status!=='nothing') await io.clearJournal();
         return {status:'unchanged'};
       }
@@ -150,11 +152,14 @@ export function createSmartBetaWriter(io) {
       const marker=existing ? {...existing,manualPending:true}
         : {version:1,baseline:copy(next),expected:copy(next),pending:null,manualPending:true};
       await io.writeJournal(copy(marker));
-      await io.writeProxy(copy(next));
-      const result=await io.readProxy();
-      if (!owned(result,next)) return {status:'unconfirmed'};
+      if (!unchanged) await io.writeProxy(copy(next));
+      if (!owned(await io.readProxy(),next)) return {status:'unconfirmed'};
+      // The operation is not complete until the matching settings are saved.
+      // A failed finalizer or interrupted worker leaves the marker for review.
+      if (finalize) await finalize();
+      if (!owned(await io.readProxy(),next)) return {status:'unconfirmed'};
       await io.clearJournal();
-      return {status:'applied'};
+      return {status:unchanged?'unchanged':'applied'};
     });
   }
   return {start,apply,stop,recover,manual,verify,get active() {return active;}};

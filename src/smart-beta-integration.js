@@ -1,7 +1,7 @@
 /** Browser API adapter for the explicitly enabled smart beta. */
 import {createSmartBetaRuntime} from './smart-beta-runtime.js';
 import {createSmartBetaWriter} from './smart-beta-writer.js';
-import {migrateStoredSettings} from './core.js';
+import {migrateStoredSettings,buildChromeProxyConfig,proxyConfigEquals} from './core.js';
 
 const JOURNAL='smartBetaSessionJournal';
 const LEARNING='smartBetaLocalLearning';
@@ -64,7 +64,16 @@ export function setupSmartBeta(api) {
       case 'SMART_BETA_COMPARE': return runtime.compare({targets:message.targets,consent:message.consent});
       case 'SMART_BETA_APPLY_COMPARISON': return runtime.applyRecommendation({target:message.target,comparisonId:message.comparisonId,consent:message.consent===true});
       case 'SMART_BETA_COMPARE_CANCEL': return runtime.cancelComparison();
-      case 'MANUAL_PROXY_WRITE': return runtime.manual(message.value);
+      case 'MANUAL_PROXY_WRITE': {
+        // The popup supplies the exact settings behind the requested browser value.
+        // Reject malformed or mismatched pairs before touching either store.
+        const candidate=message.settings;
+        if(!candidate || typeof candidate!=='object' || Array.isArray(candidate))return {status:'invalid-settings'};
+        try {if(!proxyConfigEquals(buildChromeProxyConfig(candidate),message.value))return {status:'invalid-settings'};}
+        catch{return {status:'invalid-settings'};}
+        const saved=structuredClone(candidate);
+        return runtime.manual(message.value,()=>api.storage.local.set({settings:saved}));
+      }
       default: return null;
     }
   }
