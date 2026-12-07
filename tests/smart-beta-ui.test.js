@@ -64,6 +64,7 @@ test('comparison locks inputs and clears stale results on edits or stop',()=>{
     start.click();
     const stats={successes:3,medianMs:100,samples:[100,100,100],failures:0,failuresByReason:{}};
     complete({status:'completed',results:[{target:1,proxy:stats,direct:stats,recommendation:'proxy'}]});
+    assert.match(JSON.stringify(result.children),/5 分钟/);
     input.value='https://another.example/';input.dispatch('input');assert.equal(result.textContent,'地址已更改，请重新对比。');
     start.click();byText(panel,'停止试用并恢复普通设置').click();
     assert.equal(consent.checked,false);complete({status:'cancelled'});

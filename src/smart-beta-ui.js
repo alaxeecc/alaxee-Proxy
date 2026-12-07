@@ -135,7 +135,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
           }
           return row;
         });
-        compareResult.replaceChildren(description,...rows,make('p','应用后影响该域名所有请求（包括 POST，可能影响 InPrivate），最长一小时；直连可能暴露真实网络地址。停止试用或后台重启后失效。浏览器配置不保证实际出口。'));
+        compareResult.replaceChildren(description,...rows,make('p','请在 5 分钟内点击应用。应用后影响该域名所有请求（包括 POST，可能影响 InPrivate），最长一小时；直连可能暴露真实网络地址。停止试用或后台重启后失效。浏览器配置不保证实际出口。'));
       }else compareResult.textContent=({cancelled:'测试已取消，已尝试恢复智能配置。', 'invalid-targets':'地址无效：请填 1 至 3 个不同的 HTTPS 地址，不含查询、片段、凭据或端口。', 'not-ready':'请先开启智能试用并等待配置更新完成。', 'recovery-required':'测试中断或恢复未确认，请立即停止试用并检查浏览器代理设置。'})[result?.status]??'测试未完成；已尝试恢复智能配置，请检查代理设置。';
       refresh();
     });
