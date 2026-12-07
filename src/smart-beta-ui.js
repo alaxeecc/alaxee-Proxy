@@ -37,7 +37,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const progressBody=make('div');progress.append(make('summary','查看学习进度'),progressBody);
   const comparePanel=make('div',null,'smart-beta-compare');
   comparePanel.append(make('strong','直连与代理对比（手动）'));
-  comparePanel.append(make('p','同一地址直连、代理各测 3 次。测试会切换整个浏览器代理，可能影响其他页面及 InPrivate；直连可能暴露真实地址。请关闭其他页面。'));
+  comparePanel.append(make('p','同一地址直连、代理各测 3 次。测试会切换整个浏览器代理，可能影响其他页面及 InPrivate；直连可能暴露真实地址。请关闭其他页面。跳转、超时或响应超限会记为失败。'));
   const compareDetails=make('details',null,'smart-beta-details');compareDetails.append(make('summary','测试说明与风险'),make('p','仅对你有权测试的 HTTPS 地址发起不带登录凭据的 GET，最多 3 个地址；浏览器或代理可能重试。请求可能有副作用，地址可能通过 DNS 解析到内网。不要输入密码、查询或片段；不跟随跳转，超时 8 秒、错误或超过 2 MiB 记为失败。测试结束后尝试恢复智能配置，配置不证明实际出口。结果不会自动应用；单独应用将影响该域名其他请求。'));comparePanel.append(compareDetails);
   const targetLabel=make('label','测试地址（每行一个，最多三个）');targetLabel.htmlFor='smart-beta-targets';
   const targets=make('textarea');targets.id='smart-beta-targets';targets.rows=2;targets.placeholder='https://example.com/';targets.spellcheck=false;
