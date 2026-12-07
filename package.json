@@ -8,6 +8,7 @@
     "test": "node --test",
     "check": "node --check background.js && node --check src/popup-controller.js && node --check src/popup-render.js && node --check src/core.js && node --check settings.js && node --check scripts/runtime-files.mjs && node --check scripts/publish-edge-addons.mjs && python3 scripts/render-icons.py --check && node scripts/runtime-files.mjs > /dev/null",
     "package:extension": "python3 scripts/package-extension.py",
+    "manual:latest": "node scripts/update-manual-latest.mjs",
     "icons": "python3 scripts/render-icons.py",
     "preview": "node scripts/preview-server.mjs",
     "lab": "node scripts/preview-server.mjs",
