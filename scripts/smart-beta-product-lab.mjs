@@ -207,7 +207,7 @@ try {
     if(p!==3||d!==3)throw new Error('学习后对照实际路线不符 '+JSON.stringify({p,d}));
     if(!learnedReport.includes('建议使用直连'))throw new Error('直连更快但建议不符 '+learnedReport);
     } else {learnedReport='策略未选择直连，未进行依赖直连的面板对照；独立测量结果如 EDGE_MATRIX_V1 所示。';}
-  } catch(error){const state=await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'})").catch(()=>null);throw new Error(`${error.message}; phase=${phase}; routes=${JSON.stringify(matrixRoutes)}; state=${JSON.stringify(state)}`);}
+  } catch(error){const state=await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'})").catch(()=>null);throw new Error(`${error.message}; phase=${phase}; state=${JSON.stringify(state)}; lastRoutes=${JSON.stringify(matrixRoutes.slice(-12))}`);}
   finally {for(const p of Object.values(matrixPages))await cdp.send('Target.closeTarget',{targetId:p.target}).catch(()=>{});}
   console.log('EDGE_MATRIX_V1 '+JSON.stringify(matrixResults));
   // Cancel a live comparison while a controlled response is still delayed.
