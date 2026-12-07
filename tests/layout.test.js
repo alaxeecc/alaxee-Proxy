@@ -306,3 +306,23 @@ test("advanced failover controls are folded without hiding their summary", () =>
   assert.match(html, /<details class="failover-block" id="failoverPanel">\s*<summary class="failover-title">[^<]*<span class="failover-count" id="failoverCount">/);
   assert.match(html, /id="failoverDirectInput"/);
 });
+
+
+test("backup is compact while sync disclosure remains visible before enabling", () => {
+  assert.match(html, /<details class="backup-panel panel-collapsible"[^>]*>\s*<summary/);
+  assert.match(html, /<div class="sync-privacy" id="syncPrivacy">/);
+  assert.match(html, /默认保存在本机；如已开启同步/);
+});
+
+test("operation feedback is visible independently of scroll position", () => {
+  const notice = rule(".notice {");
+  assert.match(notice, /position:\s*fixed/);
+  assert.match(notice, /z-index:/);
+  assert.match(html, /id="notice" class="notice" role="status" aria-live="polite"/);
+});
+
+test("rule search retains the native clear affordance and rule type uses toggle semantics", () => {
+  assert.doesNotMatch(css, /search-cancel-button\s*\{\s*display:\s*none/);
+  assert.match(html, /class="rule-tabs" role="group"/);
+  assert.match(html, /id="whitelistTab"[^>]*aria-pressed="true"/);
+});

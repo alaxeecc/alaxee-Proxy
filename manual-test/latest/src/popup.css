@@ -243,7 +243,8 @@ input, select { transition: border-color var(--ui-duration) var(--ease-ui), box-
    summary and the body each bring theirs - so this has to win outright, otherwise
    the heading sits 14px right of the panels above and below it. */
 .mode-panel.panel-collapsible, .config-panel.panel-collapsible,
-.site-panel.panel-collapsible, .bypass-panel.panel-collapsible { padding: 0; }
+.site-panel.panel-collapsible, .bypass-panel.panel-collapsible,
+.backup-panel.panel-collapsible { padding: 0; }
 .panel-collapsible > .panel-summary {
   /* 14px vertical padding matches the plain panels exactly; 12px made the folded
      cards 4px shorter than their neighbours, which reads as a dent in the stack. */
@@ -354,7 +355,7 @@ h1, h2 { margin: 0; font-family: var(--font-serif); font-size: var(--text-xl); f
 .remove-button { flex: 0 0 auto; width: 25px; height: 25px; border: 0; border-radius: 7px; background: var(--surface-soft); color: var(--muted); font-size: 15px; }
 .remove-button:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, var(--surface-soft)); }
 .remove-button:active { transform: scale(.92); }
-.notice { position: sticky; bottom: 0; margin-top: 8px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); box-shadow: var(--shadow); color: var(--ink); font-size: var(--text-xs); line-height: 1.45; }
+.notice { position: fixed; z-index: 20; bottom: 12px; left: 50%; transform: translateX(-50%); width: min(346px, calc(100vw - 24px)); max-height: 40vh; overflow-y: auto; overflow-wrap: anywhere; padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); box-shadow: var(--shadow); color: var(--ink); font-size: var(--text-xs); line-height: 1.45; }
 .notice.notice-error { border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); color: var(--danger); }
 .notice.notice-success { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); color: var(--accent-strong); }
 /* Undo lives inside the notification, right-aligned, so the message and its remedy
@@ -725,7 +726,6 @@ html.full-page .view-nav {
   font-size: var(--text-xs);
 }
 .search-field input:focus { border-color: var(--accent); outline: none; }
-.search-field input::-webkit-search-cancel-button { display: none; }
 .sort-field select {
   width: 100%;
   height: 32px;
@@ -991,3 +991,6 @@ html.full-page .smart-beta-panel { margin: 0; }
   html.full-page .smart-beta-compare-result > p { grid-column: 1 / -1; }
   html.full-page .smart-beta-result-card { min-width: 0; margin: 0; }
 }
+
+/* Keyboard users need the same visible focus on expandable cards as on buttons. */
+.panel-collapsible > .panel-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }

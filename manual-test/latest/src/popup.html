@@ -171,7 +171,7 @@
           <div><h2 id="rulesTitle">域名规则</h2></div>
           <span id="listCount" class="count-bubble">0</span>
         </div>
-        <div class="rule-tabs" role="tablist" aria-label="域名规则类型">
+        <div class="rule-tabs" role="group" aria-label="域名规则类型">
           <button id="whitelistTab" class="rule-tab" type="button" aria-pressed="true">直连白名单</button>
           <button id="blacklistTab" class="rule-tab" type="button" aria-pressed="false">代理黑名单</button>
         </div>
@@ -254,29 +254,31 @@
         <button id="statusPermissionButton" class="status-permission-button" type="button">启用逐网页显示</button>
       </section>
 
-      <section class="backup-panel" aria-labelledby="backupTitle">
-        <div class="section-heading compact-heading">
+      <details class="backup-panel panel-collapsible" aria-labelledby="backupTitle">
+        <summary class="section-heading compact-heading panel-summary">
           <div><h2 id="backupTitle">备份与恢复</h2></div>
-          <span class="local-tag"><span></span>仅本地文件</span>
-        </div>
-        <p class="microcopy">设置和规则只存在这台电脑的这个浏览器配置里。导出一个 JSON 文件，可以在重装、换电脑或配置损坏时恢复。</p>
-        <div class="backup-actions">
-          <button id="exportBackupButton" class="secondary-button" type="button">导出 JSON</button>
-          <button id="importBackupButton" class="secondary-button" type="button">从文件恢复</button>
-        </div>
-        <input id="importBackupFile" type="file" accept="application/json,.json" hidden>
-        <div id="restorePreview" class="restore-preview" hidden>
-          <div id="restoreSummary"></div>
-          <div class="restore-actions">
-            <button id="confirmRestoreButton" class="danger-button" type="button">确认替换</button>
-            <button id="cancelRestoreButton" class="secondary-button" type="button">取消</button>
+          <span class="summary-meta"><span class="local-tag"><span></span>本地文件</span><span class="chevron" aria-hidden="true"></span></span>
+        </summary>
+        <div class="panel-body">
+          <p class="microcopy">设置和规则默认保存在本机；如已开启同步，也会通过浏览器账号同步。导出 JSON 文件可以在重装、换电脑或配置损坏时恢复。</p>
+          <div class="backup-actions">
+            <button id="exportBackupButton" class="secondary-button" type="button">导出 JSON</button>
+            <button id="importBackupButton" class="secondary-button" type="button">从文件恢复</button>
+          </div>
+          <input id="importBackupFile" type="file" accept="application/json,.json" hidden>
+          <div id="restorePreview" class="restore-preview" hidden>
+            <div id="restoreSummary"></div>
+            <div class="restore-actions">
+              <button id="confirmRestoreButton" class="danger-button" type="button">确认替换</button>
+              <button id="cancelRestoreButton" class="secondary-button" type="button">取消</button>
+            </div>
           </div>
         </div>
-      </section>
+      </details>
     </div>
 
     <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
-    <footer class="footer"><span>ALAXEE PROXY</span><span>本地保存 · 无云端服务</span></footer>
+    <footer class="footer"><span>ALAXEE PROXY</span><span>默认本地保存 · 同步需开启</span></footer>
   </main>
   <script type="module" src="popup-controller.js"></script>
 </body>

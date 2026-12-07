@@ -949,7 +949,13 @@ async function initialize() {
   });
 
   ui.viewButtons.forEach((button) => {
-    button.addEventListener("click", () => switchView(button.dataset.view));
+    button.addEventListener("click", () => {
+      if (button.dataset.view === activeView) return;
+      switchView(button.dataset.view);
+      // A previously scrolled view must not leave the new view halfway down.
+      document.querySelector(".app-shell").scrollTop = 0;
+      if (document.documentElement.classList.contains("full-page")) window.scrollTo(0, 0);
+    });
   });
   ui.whitelistTab.addEventListener("click", () => switchRuleType("whitelist"));
   ui.blacklistTab.addEventListener("click", () => switchRuleType("blacklist"));
