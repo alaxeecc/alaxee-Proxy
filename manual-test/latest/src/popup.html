@@ -101,8 +101,8 @@
             <summary>填了端口但不生效？</summary>
             <ol id="troubleshootList"></ol>
           </details>
-          <div class="failover-block">
-            <p class="failover-title">备用端点 <span class="failover-count" id="failoverCount"></span></p>
+          <details class="failover-block" id="failoverPanel">
+            <summary class="failover-title">备用端点与失败时直连 <span class="failover-count" id="failoverCount"></span></summary>
             <p class="microcopy">主端点连不上时，浏览器会自动试用下面的备用端点。你有多个 VPS 或多个代理软件时可以填在这里。</p>
             <ul class="failover-list" id="failoverList"></ul>
             <div class="field-grid failover-add">
@@ -118,7 +118,7 @@
             <button id="addFailoverButton" class="secondary-button" type="button">添加备用端点</button>
             <label class="failover-direct"><input id="failoverDirectInput" type="checkbox"> 所有代理连不上时直接连接（强制代理网站除外）</label>
             <p class="microcopy">默认关闭。开启后，未强制代理的网站可能直接连接，真实地址可能被看到；请确认后再开启。备用端点只在部分连接失败时切换，不能自动选最快的代理。</p>
-          </div>
+          </details>
         </div>
       </details>
 

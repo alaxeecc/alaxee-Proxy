@@ -24,6 +24,7 @@ import {
   proxyStateClass,
   renderCurrentPage,
   renderEndpointLine,
+  renderFailoverList,
   renderLocalBypass,
   renderPortSuggestions,
   renderRestorePlan,
@@ -53,6 +54,7 @@ function installDomShim() {
       hidden: false,
       children: [],
       attributes: {},
+      dataset: {},
       setAttribute(name, value) {
         this.attributes[name] = value;
       },
@@ -828,4 +830,17 @@ test("optional direct fallback cannot be presented as a guaranteed proxy route",
   assert.equal(ui.brandMark.dataset.route, "unknown");
   assert.match(ui.currentRoute.textContent, /直连备选/);
   assert.doesNotMatch(ui.siteHint.textContent, /不由本扩展控制/);
+});
+
+
+test("collapsed failover summary shows endpoint count and direct fallback", () => {
+  installDomShim();
+  const ui = { failoverDirect: element(), failoverList: element(), failoverCount: element() };
+  renderFailoverList(ui, { failoverEndpoints: [], failoverDirect: false });
+  assert.equal(ui.failoverCount.textContent, "（0 个备用）");
+  renderFailoverList(ui, { failoverEndpoints: [{ scheme: "http", host: "example.com", port: 8080 }], failoverDirect: true });
+  assert.equal(ui.failoverCount.textContent, "（1 个备用；允许直连）");
+  assert.equal(ui.failoverDirect.checked, true);
+  renderFailoverList(ui, { failoverEndpoints: [], failoverDirect: false });
+  assert.equal(ui.failoverCount.textContent, "（0 个备用）");
 });

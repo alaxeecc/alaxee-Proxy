@@ -300,3 +300,9 @@ test("routing explanations preserve force-proxy precedence", () => {
   assert.match(html, /未强制代理的网站可能直接连接/);
   assert.match(html, /本机地址默认直连，强制代理规则优先/);
 });
+
+
+test("advanced failover controls are folded without hiding their summary", () => {
+  assert.match(html, /<details class="failover-block" id="failoverPanel">\s*<summary class="failover-title">[^<]*<span class="failover-count" id="failoverCount">/);
+  assert.match(html, /id="failoverDirectInput"/);
+});

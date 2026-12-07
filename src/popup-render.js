@@ -317,7 +317,7 @@ export function renderFailoverList(ui, settings) {
   const endpoints = Array.isArray(settings.failoverEndpoints) ? settings.failoverEndpoints : [];
   ui.failoverDirect.checked = settings.failoverDirect === true;
   ui.failoverList.replaceChildren();
-  ui.failoverCount.textContent = endpoints.length > 0 ? `（${endpoints.length} 个）` : "";
+  ui.failoverCount.textContent = `（${endpoints.length} 个备用${settings.failoverDirect === true ? "；允许直连" : ""}）`;
   for (const endpoint of endpoints) {
     const item = document.createElement("li");
     item.className = "failover-item";

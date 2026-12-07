@@ -663,7 +663,8 @@ html.full-page .view-nav {
 
 /* --- failover endpoints --------------------------------------------------- */
 .failover-block { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
-.failover-title { margin: 0 0 4px; font-size: var(--text-sm); font-weight: 700; }
+.failover-title { margin: 0 0 4px; font-size: var(--text-sm); font-weight: 700; cursor: pointer; }
+.failover-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
 .failover-count { color: var(--muted); font-weight: 600; font-size: var(--text-xs); }
 .failover-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
 .failover-list:empty { display: none; }
