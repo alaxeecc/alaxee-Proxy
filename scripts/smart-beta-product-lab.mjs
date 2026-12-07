@@ -171,12 +171,22 @@ try {
     async function learnFetch(host,n){const result=await evaluate(matrixPages[host].session,`fetch('/training?n=${n}',{cache:'no-store'}).then(r=>r.text())`);if(result!=='COMPARISON_FIXTURE')throw new Error('学习请求失败');await wait(400);}
     async function inPac(host,expected){await until(()=>evaluate(fixture.session,`chrome.proxy.settings.get({incognito:false}).then(s=>s.value?.pacScript?.data?.includes(${JSON.stringify(String.fromCharCode(34)+host+String.fromCharCode(34)+':')})===${expected})`),'学习 PAC 更新 '+host,20000);}
     phase='three-proxy-samples';for(const host of matrixHosts)for(let i=0;i<3;i++)await learnFetch(host,i);
-    for(const host of matrixHosts){phase=`first-direct-${host}`;await inPac(host,true);await learnFetch(host,3);await inPac(host,false);}
+    // In-flight requests can be conservatively discarded when another host
+    // changes the global PAC. Feed a few additional proxy requests if needed.
+    async function ensureTrial(host){
+      for(let i=0;i<5;i++){
+        const active=await evaluate(fixture.session,`chrome.proxy.settings.get({incognito:false}).then(s=>s.value?.pacScript?.data?.includes(${JSON.stringify(String.fromCharCode(34)+host+String.fromCharCode(34)+':')})===true)`);
+        if(active)return;
+        await learnFetch(host,100+i);
+      }
+      await inPac(host,true);
+    }
+    for(const host of matrixHosts){phase=`first-direct-${host}`;await ensureTrial(host);await learnFetch(host,3);await inPac(host,false);}
     for(let trial=1;trial<3;trial++){
       phase=`interval-${trial}`;
       for(let i=0;i<6;i++){await wait(10000);await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'})");}
       await wait(1000);
-      for(const host of matrixHosts){phase=`trial-${trial}-${host}`;await learnFetch(host,3+trial*2);await inPac(host,true);await learnFetch(host,4+trial*2);if(trial<2)await inPac(host,false);}
+      for(const host of matrixHosts){phase=`trial-${trial}-${host}`;await learnFetch(host,3+trial*2);await ensureTrial(host);await learnFetch(host,4+trial*2);if(trial<2)await inPac(host,false);}
     }
     await until(()=>evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.status==='active')"),'学习后试用状态');
     for(const host of matrixHosts){
