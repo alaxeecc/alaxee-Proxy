@@ -219,3 +219,20 @@ test('proxy comparison ignores bypass rules and disables direct fallback',async(
   assert.deepEqual(observed,['PROXY 127.0.0.1:7890','DIRECT','DIRECT','PROXY 127.0.0.1:7890','PROXY 127.0.0.1:7890','DIRECT']);
   await f.runtime.stop();
 });
+
+test('save failure warning clears after a later successful local write',async()=>{
+  let writes=0,saved=null,firstWrite;
+  const firstDone=new Promise(resolve=>{firstWrite=resolve;});
+  const store={read:async()=>null,write:async value=>{
+    writes++;
+    if(writes===1){firstWrite();throw new Error('temporary storage error');}
+    saved=structuredClone(value);
+  },clear:async()=>{saved=null;}};
+  const f=setup(null,store);await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true,saveLearning:true});
+  await sample(f,1);await firstDone;
+  // Let the write rejection settle through the serialized save queue.
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(f.runtime.getStatus().memoryFailed,true);
+  const result=await f.runtime.stop();
+  assert.equal(result.status,'off');assert.ok(saved);assert.equal(result.memoryFailed,false);
+});

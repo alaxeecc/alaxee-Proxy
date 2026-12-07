@@ -27,7 +27,10 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
   }
   function saveCaptured(value) {
     if(!value || !learningStore)return saveQueue;
-    saveQueue=saveQueue.catch(()=>{}).then(async()=>learningStore.write({version:1,baselineHash:await baselineDigest(value.baseline),learning:value.learning})).catch(()=>{memoryFailed=true;});
+    saveQueue=saveQueue.catch(()=>{}).then(async()=>{
+      await learningStore.write({version:1,baselineHash:await baselineDigest(value.baseline),learning:value.learning});
+      memoryFailed=false;
+    }).catch(()=>{memoryFailed=true;});
     return saveQueue;
   }
   function scheduleLearning(token) {
