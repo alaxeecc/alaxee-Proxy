@@ -28,8 +28,8 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const state=make('p','读取试用状态中','microcopy');state.setAttribute('role','status');state.setAttribute('aria-live','polite');
   const progress=make('div',null,'smart-beta-progress');progress.hidden=true;
   const comparePanel=make('div',null,'smart-beta-compare');
-  comparePanel.append(make('strong','多地址对照测试（手动）'));
-  comparePanel.append(make('p','仅对你控制且允许测试的 HTTPS 地址发起 GET，不带登录凭据；每个地址计划发起 8 次请求，最多 3 个地址；浏览器或代理可能自行重试。会交替切换整个浏览器的普通代理配置，可能影响其他页面及 InPrivate；请在独立配置中关闭其他页面。测试结果只留在当前面板。'));
+  comparePanel.append(make('strong','直连与代理对比（手动）'));
+  comparePanel.append(make('p','仅对你控制且允许测试的 HTTPS 地址发起 GET，不带登录凭据；每个地址通过直连和代理各发起 3 次请求，最多 3 个地址；浏览器或代理可能自行重试。会交替切换整个浏览器的普通代理配置，可能影响其他页面及 InPrivate；请在独立配置中关闭其他页面。测试结束后恢复智能配置；结果仅供参考，不会自动修改分流规则。'));
   comparePanel.append(make('p','测试地址可能收到真实 IP、DNS 或 TLS 信息；请求可能有副作用。仅输入不含密码、查询或片段的地址，不跟随跳转，单次超过 8 秒、错误或超过 2 MB 记为失败。地址可能经 DNS 解析到内网，需自行确认；代理模式是浏览器配置，不证明真实出口。'));
   const targetLabel=make('label','测试地址（每行一个，最多三个）');targetLabel.htmlFor='smart-beta-targets';
   const targets=make('textarea');targets.id='smart-beta-targets';targets.rows=3;targets.placeholder='https://example.com/';targets.spellcheck=false;
@@ -96,21 +96,12 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     send({type:'SMART_BETA_COMPARE',targets:lines,consent:true},result=>{
       cancelButton.disabled=true;
       if(result?.status==='completed'){
-        const description=make('p','同一地址各 4 次普通配置和 4 次智能配置，顺序交错；不等于页面加载或真实路线。成功请求的中位数与 P90 不包含失败；失败数单独列出。');
+        const description=make('p','同一地址直连、代理各测 3 次，交错进行。先比较成功次数；成功次数相同时，比较成功请求的中位耗时。');
         const failureText=s=>s.failures ? `（失败：HTTP ${s.failuresByReason?.http??0}，超时 ${s.failuresByReason?.timeout??0}，超限 ${s.failuresByReason?.oversize??0}，网络或跳转 ${s.failuresByReason?.network??0}）` : '';
-        const label=route=>route==='direct'?'直连':route==='proxy'?'代理':'未知';
-        const rows=result.results.map((r,i)=>{
-          const normal=result.baselinePlanned?.[i], smart=result.planned?.[i];
-          const complete=r.baseline.successes===r.baseline.attempts && r.smart.successes===r.smart.attempts && Number.isSafeInteger(r.baseline.medianMs) && Number.isSafeInteger(r.smart.medianMs);
-          const difference=complete?r.smart.medianMs-r.baseline.medianMs:null;
-          const interpretation=result.planExpired?.[i]!==false ? '测试期间计划可能到期或时钟异常，不能判断路线切换收益。'
-            : normal==='unknown'||!normal||!smart ? '计划路线未知，不能判断路线切换收益。'
-            : normal===smart ? '开始时计划路线相同，不能据此评估路线切换收益。'
-            : difference===null ? '开始时计划路线不同，但有失败，不能只比较耗时；实际路线未经验证。'
-            : `本次中位数差（智能减普通）${difference>0?'+':''}${difference} ms；实际路线未经验证。`;
-          return make('p',`地址 ${r.target}（开始时计划：普通${label(normal)}、智能${label(smart)}）：普通 ${r.baseline.successes}/${r.baseline.attempts} 成功，中位数 ${r.baseline.medianMs??'—'} ms，P90 ${r.baseline.p90Ms??'—'} ms${failureText(r.baseline)}；智能 ${r.smart.successes}/${r.smart.attempts} 成功，中位数 ${r.smart.medianMs??'—'} ms，P90 ${r.smart.p90Ms??'—'} ms${failureText(r.smart)}。${interpretation}`);
-        });
-        compareResult.replaceChildren(description,...rows,make('p','样本仅各 4 次，P90 即最大值；结果可能受时间、连接复用、DNS 和系统 VPN 等干扰。策略是代理时两组可能没有路线差异；仅用于对照这些资源，不能证明总体体验或出口。'));
+        const labels={proxy:'建议使用代理',direct:'建议使用直连',none:'两条路线均未测通'};
+        const samples=s=>s.samples.map(ms=>ms===null?'失败':`${ms} ms`).join('、');
+        const rows=result.results.map(r=>make('p',`地址 ${r.target}：代理 ${r.proxy.successes}/3 成功，中位耗时 ${r.proxy.medianMs??'—'} ms（${samples(r.proxy)}）${failureText(r.proxy)}；直连 ${r.direct.successes}/3 成功，中位耗时 ${r.direct.medianMs??'—'} ms（${samples(r.direct)}）${failureText(r.direct)}。${labels[r.recommendation]??'无法给出建议'}。`));
+        compareResult.replaceChildren(description,...rows,make('p','建议只针对本次请求，不会自动更改规则；浏览器代理配置不等于已确认实际出口。直连可能暴露真实网络地址，网络变化后可重新测试。'));
       }else compareResult.textContent=({cancelled:'测试已取消，已尝试恢复智能配置。', 'invalid-targets':'地址无效：请填 1 至 3 个不同的 HTTPS 地址，不含查询、片段、凭据或端口。', 'not-ready':'请先开启智能试用并等待配置更新完成。', 'recovery-required':'测试中断或恢复未确认，请立即停止试用并检查浏览器代理设置。'})[result?.status]??'测试未完成；已尝试恢复智能配置，请检查代理设置。';
       refresh();
     });

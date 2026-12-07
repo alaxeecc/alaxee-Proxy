@@ -4,7 +4,7 @@
  * Callers must surface the limitations and supply real permission state. The
  * proxy writer must be shared by all in-extension manual and automatic writes.
  */
-import {buildChromeProxyConfig, proxyConfigEquals, resolveDomainRoute} from './core.js';
+import {buildChromeProxyConfig, proxyConfigEquals} from './core.js';
 import {createSmartBetaPolicy, buildSmartBetaPac} from './smart-beta-policy.js';
 import {createSmartBetaObserver} from './smart-beta-observer.js';
 import {compareTargets,probeComparisonTarget,validateComparisonTargets} from './smart-beta-measure.js';
@@ -146,22 +146,17 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     let urls;try{urls=validateComparisonTargets(targets);}catch{return {status:'invalid-targets'};}
     if(status!=='active' || !expected || applying || comparison)return {status:'not-ready'};
     const token=generation, controller=new AbortController(), smart=structuredClone(expected);
-    const baseline=buildChromeProxyConfig(settings);
-    const startedAt=now();
-    // PAC decisions expire independently of the worker while the comparison
-    // runs. Remember the initial deadline so a mixed-plan run is not presented
-    // as an interpretable route comparison. No hostnames are returned.
-    const directPlans=new Map(policy.directSnapshot(context,startedAt).map(entry=>[entry.host,entry]));
-    const planned=urls.map(url=>directPlans.has(new URL(url).hostname)?'direct':'proxy');
-    const deadlines=urls.map(url=>directPlans.get(new URL(url).hostname)??null);
-    const baselinePlanned=urls.map(url=>resolveDomainRoute(new URL(url).hostname,{...settings,smartRoutingEnabled:false}));
+    // Test the actual endpoint without ordinary domain bypass rules. Direct
+    // temporarily applies to the whole regular browser configuration.
+    const proxy=buildChromeProxyConfig({...settings,whitelist:[],blacklist:[],smartRoutingEnabled:false});
+    const direct={mode:'direct'};
     comparison=controller;observer.invalidate();applying=true;
     let report=null, failure='failed', restored=false;
     try {
       report=await compareTargets({targets:urls,signal:controller.signal,probe,
         switchMode:async mode=>{
           if(token!==generation || controller.signal.aborted)return false;
-          const result=await writer.apply(mode==='baseline'?baseline:smart);
+          const result=await writer.apply(mode==='proxy'?proxy:direct);
           return token===generation && !controller.signal.aborted && ['applied','unchanged'].includes(result.status);
         },
         verify:async()=>token===generation && !controller.signal.aborted && (await writer.verify()).status==='owned'
@@ -177,10 +172,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       }
     }
     if(!restored)return {status:'recovery-required'};
-    const endedAt=now();
-    const uncertainClock=!Number.isSafeInteger(startedAt) || !Number.isSafeInteger(endedAt) || endedAt<startedAt;
-    const planExpired=deadlines.map(entry=>uncertainClock || (entry!==null && (endedAt>=entry.expiresAt || endedAt<entry.createdAt)));
-    return report ? {status:'completed',results:report,planned,baselinePlanned,planExpired} : {status:failure};
+    return report ? {status:'completed',results:report} : {status:failure};
   }
   function cancelComparison(){if(!comparison)return {status:'not-running'};comparison.abort();return {status:'cancelling'};}
   async function checkControl() {

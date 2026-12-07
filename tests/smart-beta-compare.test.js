@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {compareTargets,validateComparisonTargets,probeComparisonTarget} from '../src/smart-beta-measure.js';
+import {compareTargets,validateComparisonTargets,probeComparisonTarget,recommendRoute} from '../src/smart-beta-measure.js';
 
 const urls=['https://one.example/a','https://two.example/b'];
 test('comparison runs bounded paired ABBA sequence, counts failures and hides URLs',async()=>{
   let mode;const calls=[];let n=0;
   const result=await compareTargets({targets:urls,switchMode:async m=>{mode=m;calls.push(m);return true;},verify:async m=>m===mode,
-    probe:async url=>{assert.ok(urls.includes(url));n++;return n===2?{ok:false}:{ok:true,ms:mode==='baseline'?100:50};}});
-  assert.equal(calls.length,16);assert.deepEqual(calls.slice(0,8),['baseline','smart','smart','baseline','smart','baseline','baseline','smart']);
-  assert.equal(result.length,2);assert.deepEqual(result[0].baseline,{attempts:4,successes:4,failures:0,failuresByReason:{http:0,timeout:0,oversize:0,network:0},medianMs:100,p90Ms:100});
-  assert.equal(result[0].smart.failures,1);assert.equal(result[0].smart.failuresByReason.network,1);assert.equal(result[0].smart.medianMs,50);
+    probe:async url=>{assert.ok(urls.includes(url));n++;return n===2?{ok:false}:{ok:true,ms:mode==='proxy'?100:50};}});
+  assert.equal(calls.length,12);assert.deepEqual(calls.slice(0,8),['proxy','direct','direct','proxy','direct','proxy','proxy','direct']);
+  assert.equal(result.length,2);assert.deepEqual(result[0].proxy,{attempts:3,successes:3,failures:0,failuresByReason:{http:0,timeout:0,oversize:0,network:0},samples:[100,100,100],medianMs:100,p90Ms:100});
+  assert.equal(result[0].direct.failures,1);assert.deepEqual(result[0].direct.samples,[null,50,50]);assert.equal(result[0].direct.failuresByReason.network,1);assert.equal(result[0].direct.medianMs,50);
   assert.equal(JSON.stringify(result).includes('example'),false);
 });
 test('target validation blocks secrets, local literals, extra ports, duplicates, and excessive targets',()=>{
@@ -33,4 +33,16 @@ test('probe omits credentials, refuses redirects, and reports HTTP and oversized
   assert.deepEqual(await probeComparisonTarget(urls[0],null,async()=>new Response('no',{status:503})),{ok:false,reason:'http'});
   assert.deepEqual(await probeComparisonTarget(urls[0],null,async()=>new Response(new Uint8Array(2*1024*1024+1))),{ok:false,reason:'oversize'});
   assert.deepEqual(await probeComparisonTarget(urls[0],null,async()=>{throw new Error('blocked');}),{ok:false,reason:'network'});
+});
+
+
+test('recommendation prioritizes success then speed, with no recommendation if both fail',()=>{
+  const ok=(...times)=>times.map(ms=>({ok:true,ms}));const fail={ok:false};
+  assert.equal(recommendRoute([fail,fail,fail],[fail,fail,fail]),'none');
+  assert.equal(recommendRoute(ok(300,310,320),[fail,fail,fail]),'proxy');
+  assert.equal(recommendRoute([fail,fail,fail],ok(300,310,320)),'direct');
+  assert.equal(recommendRoute(ok(300,310,320),ok(100,110,120)),'direct');
+  assert.equal(recommendRoute(ok(100,110,120),ok(300,310,320)),'proxy');
+  assert.equal(recommendRoute(ok(300,310,320),ok(300,310,320)),'proxy');
+  assert.equal(recommendRoute(ok(100,110,120),[...ok(1,2),fail]),'proxy');
 });

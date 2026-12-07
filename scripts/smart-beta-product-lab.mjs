@@ -147,10 +147,10 @@ try {
     return true;
   })()`,true);
   if(compare!==true)throw new Error('对照面板未启动');
-  const report=await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-compare-result')?.textContent.includes('地址 2（') && document.querySelector('.smart-beta-compare-result')?.textContent"),'对照测试完成',45000);
-  if(!report.includes('开始时计划：普通直连、智能代理') || !report.includes('普通 4/4 成功') || !report.includes('智能 4/4 成功'))throw new Error('对照请求未全部成功: '+report);
+  const report=await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-compare-result')?.textContent.includes('地址 2：') && document.querySelector('.smart-beta-compare-result')?.textContent"),'对照测试完成',45000);
+  if(!report.includes('代理 3/3 成功') || !report.includes('直连 3/3 成功'))throw new Error('对照请求未全部成功: '+report);
   const routeCounts={proxy:comparisonRoutes.filter(x=>x==='proxy').length,direct:comparisonRoutes.filter(x=>x==='direct').length};
-  if(routeCounts.proxy!==8 || routeCounts.direct!==8)throw new Error('隔离测试实际路线不符 '+JSON.stringify(routeCounts));
+  if(routeCounts.proxy!==6 || routeCounts.direct!==6)throw new Error('隔离测试实际路线不符 '+JSON.stringify(routeCounts));
   // Real production policy timing: three independent direct trials, with its
   // full one-minute minimum between trials, followed by the actual UI compare.
   const learned=matrixPages['learn.example'];
@@ -190,12 +190,11 @@ try {
     await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-progress')?.textContent.includes('暂定直连')"),'暂定直连显示');
     const prior=learnRoutes.length;
     await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-compare');p.querySelector('textarea').value='https://learn.example/';p.querySelector('button').click();return true})()",true);
-    learnedReport=await until(()=>evaluate(panel.session,"(()=>{const t=document.querySelector('.smart-beta-compare-result')?.textContent;return t?.includes('地址 1（开始时计划：普通代理、智能直连）')?t:''})()"),'已学习域名对照',45000);
-    if(!learnedReport.includes('普通 4/4 成功')||!learnedReport.includes('智能 4/4 成功'))throw new Error('学习后对照未成功 '+learnedReport);
+    learnedReport=await until(()=>evaluate(panel.session,"(()=>{const t=document.querySelector('.smart-beta-compare-result')?.textContent;return t?.includes('地址 1：')?t:''})()"),'已学习域名对照',45000);
+    if(!learnedReport.includes('代理 3/3 成功')||!learnedReport.includes('直连 3/3 成功'))throw new Error('学习后对照未成功 '+learnedReport);
     const routes=learnRoutes.slice(prior),p=routes.filter(x=>x==='proxy').length,d=routes.filter(x=>x==='direct').length;
-    if(p!==4||d!==4)throw new Error('学习后对照实际路线不符 '+JSON.stringify({p,d}));
-    const match=/普通 4\/4 成功，中位数 (\d+) ms.*智能 4\/4 成功，中位数 (\d+) ms/.exec(learnedReport);
-    if(!match || !learnedReport.includes(`本次中位数差（智能减普通）${Number(match[2])-Number(match[1])} ms`))throw new Error('学习后合成延迟差显示不符 '+learnedReport);
+    if(p!==3||d!==3)throw new Error('学习后对照实际路线不符 '+JSON.stringify({p,d}));
+    if(!learnedReport.includes('建议使用直连'))throw new Error('直连更快但建议不符 '+learnedReport);
     } else {learnedReport='策略未选择直连，未进行依赖直连的面板对照；独立测量结果如 EDGE_MATRIX_V1 所示。';}
   } catch(error){const state=await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'})").catch(()=>null);throw new Error(`${error.message}; phase=${phase}; routes=${JSON.stringify(matrixRoutes)}; state=${JSON.stringify(state)}`);}
   finally {for(const p of Object.values(matrixPages))await cdp.send('Target.closeTarget',{targetId:p.target}).catch(()=>{});}
@@ -262,6 +261,6 @@ try {
   panel=await openPanel();
   await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;p.querySelectorAll('.backup-actions button')[3].click();return true})()",true);
   await until(()=>evaluate(fixture.session,"chrome.storage.local.get('smartBetaLocalLearning').then(r=>!Object.hasOwn(r,'smartBetaLocalLearning'))"),'清除已保存学习数据');
-  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名进度；另一虚构域名直连收到 HTTP 503 后回代理；两个虚构 HTTPS 地址各 8 次对照，服务端确认直连 8 次、代理 8 次；第三个域名经真实间隔学习（期间测试页显式保持后台运行）后，面板交错对照并由服务端确认各 4 次代理与直连，耗时报告=${learnedReport}；慢请求中途取消后智能配置已恢复；强制停止对照中途的产品后台并唤醒后，普通配置恢复、会话日志清除，面板显示后台重启提示；仅测试副本的合成会话快照在后台停止后可回放、临时浏览器重启后消失；模拟声明下的保守回放丢弃直连样本并拒绝未确认覆盖；模拟版本与中断标记拒绝过期快照。另通过产品面板自愿启用本机保存，强制后台重启后重新开启时载入数据，临时浏览器重启后仍存在并可清除。合成快照原型和模拟控制声明未接入产品。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
+  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名进度；另一虚构域名直连收到 HTTP 503 后回代理；两个虚构 HTTPS 地址各 6 次对照，服务端确认直连 6 次、代理 6 次；第三个域名经真实间隔学习（期间测试页显式保持后台运行）后，面板交错对照并由服务端确认各 3 次代理与直连，耗时报告=${learnedReport}；慢请求中途取消后智能配置已恢复；强制停止对照中途的产品后台并唤醒后，普通配置恢复、会话日志清除，面板显示后台重启提示；仅测试副本的合成会话快照在后台停止后可回放、临时浏览器重启后消失；模拟声明下的保守回放丢弃直连样本并拒绝未确认覆盖；模拟版本与中断标记拒绝过期快照。另通过产品面板自愿启用本机保存，强制后台重启后重新开启时载入数据，临时浏览器重启后仍存在并可清除。合成快照原型和模拟控制声明未接入产品。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
 } catch(error){console.error(`隔离 Edge 产品试用版可选权限对照未完成：${error.message}`);process.exitCode=1;}
 finally {cdp?.close();if(child?.pid && child.exitCode===null && child.signalCode===null){const exited=new Promise(resolve=>child.once('exit',resolve));child.kill('SIGTERM');await timeout(exited,3000,'停止超时').catch(()=>child.kill('SIGKILL'));}for(const s of servers){s.closeAllConnections();await new Promise(resolve=>s.close(resolve));}if(dir)await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200}).catch(()=>{});}
