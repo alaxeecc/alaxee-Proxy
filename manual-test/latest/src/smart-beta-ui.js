@@ -19,17 +19,15 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     '需要可选的网站访问和请求观察权限。被动学习仅在本地处理有限的域名和请求统计，不读取页面内容、不保存完整网址，也不重发用户请求。下方对照测试仅在单独确认后主动访问指定地址。',
     '首次授权后 Edge 可能没有观察事件。如长期没有样本，请关闭 Edge 的所有窗口并重新打开，再次开启试用。后台重启会停止学习并尝试恢复普通设置，首个请求不保证等待恢复。'
   ]) warning.append(make('p',text));
-  const row=make('label',null,'check-row');
-  const consent=make('input');consent.type='checkbox';const check=make('span',null,'custom-check');check.setAttribute('aria-hidden','true');row.append(consent,check,make('span','我已了解并接受以上风险'));
   const memoryWarning=make('p','可选保存域名和请求统计到本机，可能暴露浏览习惯；不会同步，可随时清除。','microcopy');
   const memoryDetails=make('details',null,'smart-beta-details');memoryDetails.append(make('summary','保存哪些数据？'),make('p','保存域名、资源类型、粗略大小、耗时、成功或失败及时间，不保存完整网址、页面内容或账号字段。记录保留至手动清除，超过 24 小时不用于学习。后台重启后需重新开启并勾选保存才载入，未完成写入的数据可能丢失；旧直连决定不会直接恢复，历史数据也可能不适合当前网络。'));
   const memoryRow=make('label',null,'check-row');const memoryConsent=make('input');memoryConsent.type='checkbox';
   const memoryCheck=make('span',null,'custom-check');memoryCheck.setAttribute('aria-hidden','true');
-  memoryRow.append(memoryConsent,memoryCheck,make('span','我同意在本机保存并恢复学习数据'));
+  memoryRow.append(memoryConsent,memoryCheck,make('span','可选：同意在本机保存并恢复学习数据'));
   const setup=make('div',null,'smart-beta-setup');
   const startActions=make('div',null,'backup-actions');
-  const start=make('button','授权并开启试用','secondary-button');start.type='button';
-  startActions.append(start);setup.append(row,memoryWarning,memoryRow,memoryDetails,startActions);
+  const start=make('button','同意风险并开启试用','primary-button');start.type='button';
+  startActions.append(start);setup.append(memoryRow,memoryWarning,startActions,memoryDetails);
   const actions=make('div',null,'backup-actions');
   const stop=make('button','停止试用并恢复普通设置','secondary-button');stop.type='button';
   const revoke=make('button','撤销观察权限','secondary-button');revoke.type='button';
@@ -56,7 +54,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   compareActions.append(compareButton,cancelButton);
   const compareResult=make('div','先开启智能试用并确保普通代理可用，再手动开始测试。','smart-beta-compare-result');compareResult.setAttribute('role','status');
   comparePanel.append(targetLabel,targets,compareRow,compareActions,compareResult);
-  body.append(state,riskBrief,warning,setup,actions,comparePanel,progress,management);panel.append(summary,body);mount.append(panel);
+  body.append(state,riskBrief,setup,warning,actions,comparePanel,progress,management);panel.append(summary,body);mount.append(panel);
   const labels={off:'试用未开启。',active:'试用已开启；图标状态可能显示未知，不代表实际网络出口。',starting:'正在开启试用。',stopping:'正在停止试用。',recovering:'正在检查上次的代理设置。',
     'recovery-required':'试用已停止或状态不确定。请检查代理设置；可点击停止重试恢复。'};
   let busy=false, alive=true, lastStatus=null, notice='';
@@ -97,7 +95,6 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   start.addEventListener('click',()=>{
     if(busy)return;
     notice='';
-    if(!consent.checked){notice='请先确认并接受试用风险。';state.textContent=notice;return;}
     busy=true;start.disabled=true;
     // Request synchronously from the explicit click; awaiting first can lose
     // the browser's required user gesture.
@@ -150,7 +147,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   });
   targets.addEventListener('input',()=>{if(resultShown && !comparePending){resultShown=false;compareResult.textContent='地址已更改，请重新对比。';}});
   cancelButton.addEventListener('click',()=>{if(cancelPending)return;cancelPending=true;cancelButton.disabled=true;compareResult.textContent='正在取消并尝试恢复配置。';send({type:'SMART_BETA_COMPARE_CANCEL'},()=>{});});
-  stop.addEventListener('click',()=>{if(busy)return;notice='';busy=true;stop.disabled=true;send({type:'SMART_BETA_STOP'},result=>{busy=false;if(result?.status==='off')consent.checked=false;display(result);});});
+  stop.addEventListener('click',()=>{if(busy)return;notice='';busy=true;stop.disabled=true;send({type:'SMART_BETA_STOP'},result=>{busy=false;display(result);});});
   clearLearning.addEventListener('click',()=>{if(busy)return;busy=true;clearLearning.disabled=true;send({type:'SMART_BETA_CLEAR_LEARNING'},result=>{busy=false;notice=result?.status==='cleared'?'已清除本机学习数据。':'未能清除，请先停止试用并检查存储。';state.textContent=notice;refresh();});});
   revoke.addEventListener('click',()=>{if(busy)return;notice='';busy=true;revoke.disabled=true;try{api.permissions.remove({permissions:['webRequest'],origins:['<all_urls>']},removed=>{const error=api.runtime.lastError;busy=false;state.textContent=notice=error || removed!==true?'撤销权限失败，请在扩展管理页检查。':'已撤销观察权限。';revoke.disabled=false;});}catch{busy=false;state.textContent=notice='撤销权限失败，请在扩展管理页检查。';}});
   refresh();

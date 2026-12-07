@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mountSmartBetaPanel} from '../src/smart-beta-ui.js';
 
 class Element {
-  constructor(tag){this.tagName=tag;this.children=[];this.attributes={};this.events={};this.hidden=false;this.open=false;this.className='';this.textContent='';}
+  constructor(tag){this.tagName=tag;this.children=[];this.attributes={};this.events={};this.hidden=false;this.open=false;this.checked=false;this.className='';this.textContent='';}
   append(...items){this.children.push(...items);}
   replaceChildren(...items){this.children=[...items];}
   setAttribute(name,value){this.attributes[name]=value;}
@@ -77,4 +77,25 @@ test('comparison locks inputs and clears stale results on edits or stop',()=>{
     assert.equal(consent.checked,false);complete({status:'cancelled'});
     assert.equal(result.textContent,'先开启智能试用并确保普通代理可用，再手动开始测试。');
   }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+
+test('one explicit start click requests permission and keeps learning storage opt-in',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  try {
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
+    globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};
+    let granted=false, status={status:'off'}, requests=0;const starts=[];
+    const api={runtime:{lastError:null,sendMessage:(message,done)=>{
+      if(message.type==='SMART_BETA_START'){starts.push(message);status={status:'active'};done({status:'started'});}
+      else if(message.type==='SMART_BETA_STOP'){status={status:'off'};done(status);}
+      else done(status);
+    }},permissions:{request:(permission,done)=>{requests++;assert.deepEqual(permission,{permissions:['webRequest'],origins:['<all_urls>']});done(granted);}}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);
+    const panel=byClass(mount,'smart-beta-panel'),setup=byClass(panel,'smart-beta-setup');
+    const start=byText(setup,'同意风险并开启试用');const saving=find(setup,x=>x.tagName==='input');
+    assert.equal(saving.checked,false);assert.equal(starts.length,0);
+    start.click();assert.equal(requests,1);assert.equal(starts.length,0,'denying permission must not start');
+    granted=true;start.click();assert.equal(requests,2);assert.equal(starts[0].consent,true);assert.equal(starts[0].directTrialConsent,true);assert.equal(starts[0].saveLearning,false);
+    byText(panel,'停止试用并恢复普通设置').click();saving.checked=true;start.click();assert.equal(starts[1].saveLearning,true);
+  } finally {for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });
