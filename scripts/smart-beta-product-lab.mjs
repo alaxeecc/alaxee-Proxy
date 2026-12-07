@@ -174,6 +174,17 @@ try {
       const training=matrixRoutes.filter(x=>x.host===host&&x.path.startsWith('/training'));
       matrixResults.push({host,choice,grade,truth,training:training.reduce((a,x)=>(a[x.route]++,a),{proxy:0,direct:0}),holdout:holdouts[host]});
     }
+    // Freeze all decisions before sending verification requests; subsequent
+    // requests can themselves update the policy. Record endpoint observations
+    // rather than treating a PAC entry as proof of an actual route.
+    for(const item of matrixResults){
+      const prior=matrixRoutes.length;
+      const success=await evaluate(matrixPages[item.host].session,"fetch('/verify-choice',{cache:'no-store'}).then(r=>r.ok,()=>false)");
+      await wait(400);
+      const seen=matrixRoutes.slice(prior).filter(x=>x.host===item.host && x.path.startsWith('/verify-choice'));
+      item.actualChoiceRequest={success,route:seen.length===1?seen[0].route:'unconfirmed',serverHits:seen.length};
+      if(item.actualChoiceRequest.route!==item.choice)item.grade='unresolved-route';
+    }
     await cdp.send('Target.activateTarget',{targetId:panel.target});
     await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-progress')?.textContent.includes('1 个域名暂定直连')"),'暂定直连显示');
     const prior=learnRoutes.length;
