@@ -70,21 +70,21 @@ try {
   async function until(fn,label,ms=20000){const end=Date.now()+ms;let value;do{try{value=await fn();if(value)return value;}catch(error){if(!/execution context|Cannot find context/i.test(error.message))throw error;}await wait(100);}while(Date.now()<end);throw new Error(`${label}超时`);}
   async function openFixture(){const fixture=await page(`chrome-extension://${id}/fixture.html`);await until(()=>evaluate(fixture.session,"Boolean(chrome.proxy?.settings && chrome.storage?.local)"),'扩展测试页');return fixture;}
   async function prepare(fixture){const ok=await evaluate(fixture.session,`(async()=>{await chrome.storage.local.set({settings:${JSON.stringify(settings)}});await chrome.proxy.settings.set({value:${JSON.stringify(config)},scope:'regular'});return true;})()`);if(ok!==true)throw new Error('测试代理准备失败');}
-  async function openPanel(){const panel=await page(`chrome-extension://${id}/src/popup.html?full=1`);await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-panel input') && document.querySelector('.smart-beta-panel button')?.disabled===false"),'试用面板');return panel;}
-  async function enable(panel,needsPrompt,saveLearning=false){await cdp.send('Target.activateTarget',{targetId:panel.target});const clicked=await evaluate(panel.session,`(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;if(!p.querySelector('input').checked)p.querySelector('input').click();const memory=p.querySelectorAll('input')[1];if(memory.checked!==${saveLearning})memory.click();p.querySelector('button').click();return true})()`,true);if(clicked!==true)throw new Error('试用面板点击失败');
+  async function openPanel(){const panel=await page(`chrome-extension://${id}/src/popup.html?full=1`);await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-setup input') && document.querySelector('.smart-beta-setup button')?.disabled===false"),'试用面板');return panel;}
+  async function enable(panel,needsPrompt,saveLearning=false){await cdp.send('Target.activateTarget',{targetId:panel.target});const clicked=await evaluate(panel.session,`(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;const memory=p.querySelector('.smart-beta-setup input');if(memory.checked!==${saveLearning})memory.click();p.querySelector('.smart-beta-setup button').click();return true})()`,true);if(clicked!==true)throw new Error('试用面板点击失败');
     if(needsPrompt){await wait(1000);for(const key of ['Tab','Return']){const action=spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),key],{encoding:'utf8',timeout:5000,env:{...process.env,ALAXEE_LAB_HOST_UI:'1'}});if(action.status!==0)throw new Error('隔离权限提示失败');await wait(150);}}
     await until(()=>evaluate(panel.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.status==='active')"),'试用版开启');
     await until(()=>evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');return p.querySelector('.smart-beta-setup')?.hidden===true && p.querySelector('.smart-beta-compare')?.hidden===false && p.querySelector('.smart-beta-progress')?.open===false})()"),'精简面板状态');}
 
   async function rejectPermission(panel,fixture){
-    const visible=await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;const i=p.querySelector('input'),c=i.nextElementSibling;if(!c?.classList.contains('custom-check')||c.getBoundingClientRect().width<10)return false;i.focus();if(document.activeElement!==i)return false;i.click();const checked=i.checked && getComputedStyle(c,'::after').content.includes('✓');i.click();return checked&&!i.checked})()");
-    if(visible!==true)throw new Error('风险勾选框不可见或无法通过键盘聚焦');
+    const visible=await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;const i=p.querySelector('.smart-beta-setup input'),c=i.nextElementSibling;if(!c?.classList.contains('custom-check')||c.getBoundingClientRect().width<10)return false;i.focus();if(document.activeElement!==i)return false;i.click();const checked=i.checked && getComputedStyle(c,'::after').content.includes('✓');i.click();return checked&&!i.checked})()");
+    if(visible!==true)throw new Error('保存选项不可见或无法通过键盘聚焦');
     await cdp.send('Target.activateTarget',{targetId:panel.target});
-    await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;p.querySelector('input').click();p.querySelector('button').click();return true})()",true);
+    await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;p.querySelector('.smart-beta-setup button').click();return true})()",true);
     await wait(1000);
     const action=spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),'Escape'],{encoding:'utf8',timeout:5000,env:{...process.env,ALAXEE_LAB_HOST_UI:'1'}});
     if(action.status!==0)throw new Error('拒绝权限提示失败');
-    await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-panel button')?.disabled===false"),'拒绝权限后的面板');
+    await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-setup button')?.disabled===false"),'拒绝权限后的面板');
     const checked=await evaluate(fixture.session,`(async()=>{const granted=await chrome.permissions.contains({permissions:['webRequest'],origins:['<all_urls>']});const s=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});const p=await chrome.proxy.settings.get({incognito:false});return !granted && s.status==='off' && p.value?.pacScript?.data===${JSON.stringify(config.pacScript.data)};})()`);
     if(checked!==true)throw new Error('拒绝权限后试用未保持关闭或原配置改变');
   }
@@ -116,7 +116,7 @@ try {
       if(next!=='PROXY_FIXTURE')throw new Error('HTTP 错误后未回代理');
     }finally{await cdp.send('Target.closeTarget',{targetId:target.target}).catch(()=>{});}
   }
-  async function stopPanel(panel,fixture){await evaluate(panel.session,"(()=>{document.querySelectorAll('.smart-beta-panel button')[1].click();return true})()",true);
+  async function stopPanel(panel,fixture){await evaluate(panel.session,"(()=>{document.querySelector('.smart-beta-panel .panel-body > .backup-actions > button').click();return true})()",true);
     await until(()=>evaluate(fixture.session,`(async()=>{const s=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});const p=await chrome.proxy.settings.get({incognito:false});return s.status==='off' && p.levelOfControl==='controlled_by_this_extension' && p.value?.pacScript?.data===${JSON.stringify(config.pacScript.data)} && p.value.pacScript.mandatory===true;})()`),'停止恢复');}
   await launch();let fixture=await openFixture();await prepare(fixture);let panel=await openPanel();await rejectPermission(panel,fixture);await enable(panel,true);
   const granted=await evaluate(fixture.session,"chrome.permissions.contains({permissions:['webRequest'],origins:['<all_urls>']})");if(granted!==true)throw new Error('首次可选权限未授予');
