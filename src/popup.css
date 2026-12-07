@@ -984,3 +984,9 @@ html.full-page .mode-panel { padding: 22px; }
 .smart-beta-setup[hidden], .smart-beta-risk[hidden], .smart-beta-compare[hidden], .smart-beta-panel button[hidden] { display: none !important; }
 html.full-page #overviewView #smartBetaMount { grid-column: 1 / -1; min-width: 0; }
 html.full-page .smart-beta-panel { margin: 0; }
+
+@media (min-width: 900px) {
+  html.full-page .smart-beta-compare-result { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+  html.full-page .smart-beta-compare-result > p { grid-column: 1 / -1; }
+  html.full-page .smart-beta-result-card { min-width: 0; margin: 0; }
+}

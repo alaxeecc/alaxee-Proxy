@@ -74,6 +74,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
       );
     }
     compareButton.disabled=busy || status!=='active' || result?.comparing===true;cancelButton.disabled=result?.comparing!==true;
+    compareButton.hidden=result?.comparing===true;cancelButton.hidden=result?.comparing!==true;
     start.disabled=busy || status!=='off';stop.disabled=busy || !['active','starting','recovery-required'].includes(status);revoke.disabled=busy || status==='active' || status==='starting';clearLearning.disabled=busy || !['off','recovery-required'].includes(status);}
   function refresh(){if(!alive)return;send({type:'SMART_BETA_STATUS'},display);}
   const timer=setInterval(refresh,2000);
@@ -101,7 +102,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   compareButton.addEventListener('click',()=>{
     if(!compareConsent.checked){compareResult.textContent='请先确认对照测试的请求与代理切换风险。';return;}
     const lines=targets.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
-    compareButton.disabled=true;cancelButton.disabled=false;compareResult.textContent='对照测试进行中，请勿关闭此面板或更改代理；可点击取消。';
+    compareButton.disabled=true;compareButton.hidden=true;cancelButton.disabled=false;cancelButton.hidden=false;compareResult.textContent='对照测试进行中，请勿关闭此面板或更改代理；可点击取消。';
     send({type:'SMART_BETA_COMPARE',targets:lines,consent:true},result=>{
       cancelButton.disabled=true;
       if(result?.status==='completed'){
