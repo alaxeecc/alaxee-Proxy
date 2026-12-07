@@ -6,13 +6,13 @@ import {buildChromeProxyConfig} from '../src/core.js';
 
 const settings={mode:'proxy',scheme:'http',host:'127.0.0.1',port:'7890',whitelist:[{host:'direct.example',includeSubdomains:false}],blacklist:[{host:'force.example',includeSubdomains:false}]};
 const event={url:'https://media.example/image?private=secret',method:'GET',tabId:1,type:'image',requestId:'x',timeStamp:100};
-function setup(probe,learningStore){
-  const baseline=buildChromeProxyConfig(settings);let config=structuredClone(baseline),journal=null,clock=1000,permission=true;const writes=[];
+function setup(probe,learningStore,configuredSettings=settings){
+  const baseline=buildChromeProxyConfig(configuredSettings);let config=structuredClone(baseline),journal=null,clock=1000,permission=true;const writes=[];
   const io={readProxy:async()=>({levelOfControl:'controlled_by_this_extension',value:structuredClone(config)}),
     writeProxy:async value=>{config=structuredClone(value);writes.push(config);},readJournal:async()=>structuredClone(journal),
     writeJournal:async value=>{journal=structuredClone(value);},clearJournal:async()=>{journal=null;}};
   const writer=createSmartBetaWriter(io);
-  const runtime=createSmartBetaRuntime({writer,readSettings:async()=>settings,hasPermissions:async()=>permission,isRegularTab:async id=>id===1,now:()=>clock,...(probe?{probe}:{}),...(learningStore?{learningStore}:{})});
+  const runtime=createSmartBetaRuntime({writer,readSettings:async()=>configuredSettings,hasPermissions:async()=>permission,isRegularTab:async id=>id===1,now:()=>clock,...(probe?{probe}:{}),...(learningStore?{learningStore}:{})});
   return {runtime,baseline,writes,get config(){return config;},set config(value){config=value;},get journal(){return journal;},tick(){clock++;},advance(ms){clock+=ms;},deny(){permission=false;},get clock(){return clock;}};
 }
 function route(config,host,now) {return new Function('Date',`${config.pacScript.data}\nreturn FindProxyForURL` )({now:()=>now})(`https://${host}/`,host);}
@@ -207,4 +207,15 @@ test('comparison recommendation expires and cannot override foreign control',asy
   await f.runtime.compare({targets:['https://site.example/'],consent:true});
   const foreign={mode:'direct'};f.config=foreign;
   assert.equal((await f.runtime.applyRecommendation({target:1,consent:true})).status,'recovery-required');assert.deepEqual(f.config,foreign);
+});
+
+
+test('proxy comparison ignores bypass rules and disables direct fallback',async()=>{
+  let f;const observed=[];const configured={...settings,failoverDirect:true,whitelist:[{host:'site.example',includeSubdomains:false}]};
+  f=setup(async()=>{observed.push(f.config.mode==='direct'?'DIRECT':route(f.config,'site.example',f.clock));return {ok:true,ms:100};},null,configured);
+  await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  const result=await f.runtime.compare({targets:['https://site.example/'],consent:true});
+  assert.equal(result.status,'completed');
+  assert.deepEqual(observed,['PROXY 127.0.0.1:7890','DIRECT','DIRECT','PROXY 127.0.0.1:7890','PROXY 127.0.0.1:7890','DIRECT']);
+  await f.runtime.stop();
 });

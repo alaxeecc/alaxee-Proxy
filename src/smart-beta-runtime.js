@@ -148,7 +148,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     const token=generation, controller=new AbortController(), smart=structuredClone(expected);
     // Test the actual endpoint without ordinary domain bypass rules. Direct
     // temporarily applies to the whole regular browser configuration.
-    const proxy=buildChromeProxyConfig({...settings,whitelist:[],blacklist:[],smartRoutingEnabled:false});
+    const proxy=buildChromeProxyConfig({...settings,whitelist:[],blacklist:[],failoverDirect:false,smartRoutingEnabled:false});
     const direct={mode:'direct'};
     recommendations=null;comparison=controller;observer.invalidate();applying=true;
     let report=null, failure='failed', restored=false;
