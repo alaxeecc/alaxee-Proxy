@@ -99,3 +99,25 @@ test('one explicit start click requests permission and keeps learning storage op
     byText(panel,'停止试用并恢复普通设置').click();saving.checked=true;start.click();assert.equal(starts[1].saveLearning,true);
   } finally {for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });
+
+test('starting shows progress and keeps the saving choice fixed until the request completes',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  try {
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
+    globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};
+    let permissionDone,startDone,startMessage,tickStatus={status:'off'};
+    const api={runtime:{lastError:null,sendMessage:(message,done)=>{
+      if(message.type==='SMART_BETA_START'){startMessage=message;startDone=done;} else done(tickStatus);
+    }},permissions:{request:(_permission,done)=>{permissionDone=done;}}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);
+    const panel=byClass(mount,'smart-beta-panel'),setup=byClass(panel,'smart-beta-setup');
+    const start=byText(setup,'同意风险并开启试用'),saving=find(setup,x=>x.tagName==='input');
+    const state=find(panel,x=>x.attributes.role==='status' && x.className==='microcopy');
+    assert.equal(start.attributes['aria-describedby'],'smart-beta-risk');
+    assert.match(byClass(panel,'smart-beta-risk').textContent,/先开启并确认普通代理可用/);
+    saving.checked=true;start.click();assert.equal(state.textContent,'正在请求权限…');assert.equal(saving.disabled,true);
+    saving.checked=false;permissionDone(true);assert.equal(state.textContent,'正在开启试用…');assert.equal(startMessage.saveLearning,true);
+    tickStatus={status:'active',observations:0};startDone({status:'started'});
+    assert.equal(saving.disabled,false);assert.match(state.textContent,/试用已开启/);
+  } finally {for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});

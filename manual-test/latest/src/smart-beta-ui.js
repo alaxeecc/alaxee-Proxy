@@ -10,7 +10,8 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const chevron=make('span',null,'chevron');chevron.setAttribute('aria-hidden','true');
   summaryMeta.append(summaryState,chevron);summary.append(summaryTitle,summaryMeta);
   const body=make('div',null,'panel-body');
-  const riskBrief=make('p','开启需要可选的网站访问和请求观察权限，会观察网站请求并可能直连；原有域名规则不生效。直连可能暴露真实地址，影响同域 POST 和 InPrivate，也不能保证立即回退。','smart-beta-risk');
+  const riskBrief=make('p','请先开启并确认普通代理可用。试用需要可选的网站访问和请求观察权限，会观察网站请求并可能直连；原有域名规则不生效。直连可能暴露真实地址，影响同域 POST 和 InPrivate，也不能保证立即回退。','smart-beta-risk');
+  riskBrief.id='smart-beta-risk';
   const warning=make('details',null,'smart-beta-details');
   warning.append(make('summary','查看权限与风险详情'));
   for(const text of [
@@ -26,7 +27,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   memoryRow.append(memoryConsent,memoryCheck,make('span','可选：同意在本机保存并恢复学习数据'));
   const setup=make('div',null,'smart-beta-setup');
   const startActions=make('div',null,'backup-actions');
-  const start=make('button','同意风险并开启试用','primary-button');start.type='button';
+  const start=make('button','同意风险并开启试用','primary-button');start.type='button';start.setAttribute('aria-describedby','smart-beta-risk');
   startActions.append(start);setup.append(memoryRow,memoryWarning,startActions,memoryDetails);
   const actions=make('div',null,'backup-actions');
   const stop=make('button','停止试用并恢复普通设置','secondary-button');stop.type='button';
@@ -95,21 +96,24 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   start.addEventListener('click',()=>{
     if(busy)return;
     notice='';
-    busy=true;start.disabled=true;
+    const saveLearning=memoryConsent.checked;
+    busy=true;start.disabled=true;memoryConsent.disabled=true;
+    state.textContent=notice='正在请求权限…';
     // Request synchronously from the explicit click; awaiting first can lose
     // the browser's required user gesture.
     try {api.permissions.request({permissions:['webRequest'],origins:['<all_urls>']},granted=>{
-      if(api.runtime.lastError || granted!==true){busy=false;state.textContent=notice='未获得权限，试用未开启。';start.disabled=false;return;}
-      send({type:'SMART_BETA_START',consent:true,directTrialConsent:true,saveLearning:memoryConsent.checked},result=>{
-        busy=false;
-        if(result?.status==='started'){refresh();return;}
+      if(api.runtime.lastError || granted!==true){busy=false;memoryConsent.disabled=false;state.textContent=notice='未获得权限，试用未开启。';start.disabled=false;return;}
+      state.textContent=notice='正在开启试用…';
+      send({type:'SMART_BETA_START',consent:true,directTrialConsent:true,saveLearning},result=>{
+        busy=false;memoryConsent.disabled=false;
+        if(result?.status==='started'){notice='';refresh();return;}
         if(result?.status==='memory-unavailable')state.textContent=notice='无法读取本机学习数据，试用未开启；请检查浏览器存储。';
         else if(result?.status==='proxy-mode-required')state.textContent=notice='请先切换到普通代理模式，并确认代理可正常访问测试网站；试用未开启。';
         else if(result?.status==='permission-required')state.textContent=notice='权限或观察接口未就绪。请关闭并重新打开 Edge，然后再次开启。';
         else state.textContent=notice='试用未开启，请确认代理地址和控制权，或停止并检查设置。';
         start.disabled=false;
       });
-    });}catch{busy=false;state.textContent=notice='无法请求权限，试用未开启。';start.disabled=false;}
+    });}catch{busy=false;memoryConsent.disabled=false;state.textContent=notice='无法请求权限，试用未开启。';start.disabled=false;}
   });
   compareButton.addEventListener('click',()=>{
     if(!compareConsent.checked){compareResult.textContent='请先确认对照测试的请求与代理切换风险。';return;}
