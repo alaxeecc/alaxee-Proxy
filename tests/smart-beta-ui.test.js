@@ -9,6 +9,7 @@ class Element {
   setAttribute(name,value){this.attributes[name]=value;}
   addEventListener(name,handler){this.events[name]=handler;}
   click(){this.events.click?.();}
+  dispatch(name){this.events[name]?.();}
 }
 function find(root,predicate){if(predicate(root))return root;for(const child of root.children){const result=find(child,predicate);if(result)return result;}return null;}
 const byClass=(root,name)=>find(root,x=>x.className.split(' ').includes(name));
@@ -36,5 +37,36 @@ test('smart panel keeps important controls visible while folding supporting deta
     byText(panel,'停止试用并恢复普通设置').click();
     assert.equal(setup.hidden,false);assert.equal(comparison.hidden,true);assert.equal(progress.hidden,true);
     pagehide();
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+
+
+test('comparison locks inputs and clears stale results on edits or stop',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  let tick,complete,cancelCalls=0,status={status:'active',observations:0,progress:{}};
+  try {
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
+    globalThis.setInterval=fn=>{tick=fn;return 1;};globalThis.clearInterval=()=>{};
+    const api={runtime:{lastError:null,sendMessage:(message,done)=>{
+      if(message.type==='SMART_BETA_COMPARE'){complete=done;return;}
+      if(message.type==='SMART_BETA_COMPARE_CANCEL'){cancelCalls++;done({status:'cancelling'});return;}
+      if(message.type==='SMART_BETA_STOP')status={status:'off'};done(status);
+    }},permissions:{}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);
+    const panel=byClass(mount,'smart-beta-panel'),comparison=byClass(panel,'smart-beta-compare');
+    const input=find(comparison,x=>x.tagName==='textarea'),consent=find(comparison,x=>x.tagName==='input');
+    const start=byText(comparison,'开始对照测试'),cancel=byText(comparison,'取消对照测试'),result=byClass(comparison,'smart-beta-compare-result');
+    input.value='https://one.example/';consent.checked=true;start.click();
+    assert.equal(input.disabled,true);assert.equal(consent.disabled,true);assert.equal(cancel.hidden,false);
+    tick();assert.equal(input.disabled,true,'a stale status response must not unlock an active test');
+    cancel.click();cancel.click();assert.equal(cancelCalls,1);tick();assert.equal(cancel.disabled,true);
+    complete({status:'cancelled'});assert.equal(input.disabled,false);assert.equal(cancel.hidden,true);
+    start.click();
+    const stats={successes:3,medianMs:100,samples:[100,100,100],failures:0,failuresByReason:{}};
+    complete({status:'completed',results:[{target:1,proxy:stats,direct:stats,recommendation:'proxy'}]});
+    input.value='https://another.example/';input.dispatch('input');assert.equal(result.textContent,'地址已更改，请重新对比。');
+    start.click();byText(panel,'停止试用并恢复普通设置').click();
+    assert.equal(consent.checked,false);complete({status:'cancelled'});
+    assert.equal(result.textContent,'先开启智能试用并确保普通代理可用，再手动开始测试。');
   }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });

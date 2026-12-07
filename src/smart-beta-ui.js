@@ -55,8 +55,14 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const labels={off:'试用未开启。',active:'试用已开启；图标状态可能显示未知，不代表实际网络出口。',starting:'正在开启试用。',stopping:'正在停止试用。',recovering:'正在检查上次的代理设置。',
     'recovery-required':'试用已停止或状态不确定。请检查代理设置；可点击停止重试恢复。'};
   let busy=false, alive=true, lastStatus=null, notice='';
+  let comparePending=false, cancelPending=false, resultShown=false, compareSequence=0;
   const send=(message,done)=>{try {api.runtime.sendMessage(message,result=>{const error=api.runtime.lastError;done(error ? null : result);});}catch{done(null);}};
-  function display(result){const status=result?.status;if(status!==lastStatus){lastStatus=status;onStatusChange(status);}state.textContent=notice || (status==='off' && result?.recoveryNotice==='worker-restored' ? '扩展后台重新启动，试用已停止并恢复普通配置；内存样本已清空。如曾勾选本机保存，可重新开启并勾选以载入已保存数据。' : status==='active' && Number.isSafeInteger(result?.observations) ? `试用已开启，已观察 ${result.observations} 个可用样本；图标状态可能显示未知。` : (labels[status]??'无法确认试用状态，请检查代理设置。'));const p=result?.progress;
+  function display(result){const status=result?.status;
+    if(lastStatus==='active' && status!=='active'){
+      compareSequence++;comparePending=false;cancelPending=false;resultShown=false;compareConsent.checked=false;
+      compareResult.textContent='先开启智能试用并确保普通代理可用，再手动开始测试。';
+    }
+    if(status!==lastStatus){lastStatus=status;onStatusChange(status);}state.textContent=notice || (status==='off' && result?.recoveryNotice==='worker-restored' ? '扩展后台重新启动，试用已停止并恢复普通配置；内存样本已清空。如曾勾选本机保存，可重新开启并勾选以载入已保存数据。' : status==='active' && Number.isSafeInteger(result?.observations) ? `试用已开启，已观察 ${result.observations} 个可用样本；图标状态可能显示未知。` : (labels[status]??'无法确认试用状态，请检查代理设置。'));const p=result?.progress;
     if(status==='active' && result?.memoryEnabled)state.textContent+=` 本机保存已开启，已载入 ${Number.isSafeInteger(result.memoryLoaded)?result.memoryLoaded:0} 个域名。`;
     if(result?.memoryFailed)state.textContent+=' 最近一次本机保存失败，请检查存储。';
     const active=status==='active';setup.hidden=active;riskBrief.hidden=active;stop.hidden=!['active','starting','recovery-required'].includes(status);comparePanel.hidden=!active;
@@ -73,8 +79,10 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
         make('p','仅显示本地内存中的策略估计，不含网址；不同域名及资源不能直接累计。不是实际出口、加速效果或隐私安全的证明。')
       );
     }
-    compareButton.disabled=busy || status!=='active' || result?.comparing===true;cancelButton.disabled=result?.comparing!==true;
-    compareButton.hidden=result?.comparing===true;cancelButton.hidden=result?.comparing!==true;
+    const comparing=comparePending || result?.comparing===true;
+    compareButton.disabled=busy || status!=='active' || comparing;cancelButton.disabled=!comparing || cancelPending;
+    compareButton.hidden=comparing;cancelButton.hidden=!comparing;
+    targets.disabled=comparing;compareConsent.disabled=comparing;
     start.disabled=busy || status!=='off';stop.disabled=busy || !['active','starting','recovery-required'].includes(status);revoke.disabled=busy || status==='active' || status==='starting';clearLearning.disabled=busy || !['off','recovery-required'].includes(status);}
   function refresh(){if(!alive)return;send({type:'SMART_BETA_STATUS'},display);}
   const timer=setInterval(refresh,2000);
@@ -102,10 +110,14 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   compareButton.addEventListener('click',()=>{
     if(!compareConsent.checked){compareResult.textContent='请先确认对照测试的请求与代理切换风险。';return;}
     const lines=targets.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+    const request=++compareSequence;comparePending=true;cancelPending=false;resultShown=false;targets.disabled=true;compareConsent.disabled=true;
     compareButton.disabled=true;compareButton.hidden=true;cancelButton.disabled=false;cancelButton.hidden=false;compareResult.textContent='对照测试进行中，请勿关闭此面板或更改代理；可点击取消。';
     send({type:'SMART_BETA_COMPARE',targets:lines,consent:true},result=>{
-      cancelButton.disabled=true;
+      if(request!==compareSequence)return;
+      comparePending=false;cancelPending=false;cancelButton.disabled=true;
+      if(lastStatus!=='active'){refresh();return;}
       if(result?.status==='completed'){
+        resultShown=true;
         const description=make('p','同一地址直连、代理各测 3 次，交错进行。先比较成功次数；成功次数相同时，比较成功请求的中位耗时。');
         const failureText=s=>s.failures ? `（失败：HTTP ${s.failuresByReason?.http??0}，超时 ${s.failuresByReason?.timeout??0}，超限 ${s.failuresByReason?.oversize??0}，网络或跳转 ${s.failuresByReason?.network??0}）` : '';
         const labels={proxy:'建议使用代理',direct:'建议使用直连',none:'两条路线均未测通'};
@@ -129,7 +141,8 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     });
     refresh();
   });
-  cancelButton.addEventListener('click',()=>{send({type:'SMART_BETA_COMPARE_CANCEL'},()=>{});compareResult.textContent='正在取消并尝试恢复配置。';cancelButton.disabled=true;});
+  targets.addEventListener('input',()=>{if(resultShown && !comparePending){resultShown=false;compareResult.textContent='地址已更改，请重新对比。';}});
+  cancelButton.addEventListener('click',()=>{if(cancelPending)return;cancelPending=true;cancelButton.disabled=true;compareResult.textContent='正在取消并尝试恢复配置。';send({type:'SMART_BETA_COMPARE_CANCEL'},()=>{});});
   stop.addEventListener('click',()=>{if(busy)return;notice='';busy=true;stop.disabled=true;send({type:'SMART_BETA_STOP'},result=>{busy=false;if(result?.status==='off')consent.checked=false;display(result);});});
   clearLearning.addEventListener('click',()=>{if(busy)return;busy=true;clearLearning.disabled=true;send({type:'SMART_BETA_CLEAR_LEARNING'},result=>{busy=false;notice=result?.status==='cleared'?'已清除本机学习数据。':'未能清除，请先停止试用并检查存储。';state.textContent=notice;refresh();});});
   revoke.addEventListener('click',()=>{if(busy)return;notice='';busy=true;revoke.disabled=true;try{api.permissions.remove({permissions:['webRequest'],origins:['<all_urls>']},removed=>{const error=api.runtime.lastError;busy=false;state.textContent=notice=error || removed!==true?'撤销权限失败，请在扩展管理页检查。':'已撤销观察权限。';revoke.disabled=false;});}catch{busy=false;state.textContent=notice='撤销权限失败，请在扩展管理页检查。';}});
