@@ -5,8 +5,9 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const panel=make('details',null,'smart-beta-panel');
   const summary=make('summary','智能分流（试用）','section-heading compact-heading panel-summary');
   const body=make('div',null,'panel-body');
-  const warning=make('div',null,'sync-privacy');
-  warning.append(make('strong','试用功能：开启前请确认风险'));
+  const riskBrief=make('p','开启需要可选的网站访问和请求观察权限，会观察网站请求并可能直连；原有域名规则不生效。直连可能暴露真实地址，影响同域 POST 和 InPrivate，也不能保证立即回退。','smart-beta-risk');
+  const warning=make('details',null,'smart-beta-details');
+  warning.append(make('summary','查看权限与风险详情'));
   for(const text of [
     '试用需要先开启并验证普通代理模式。智能模式初始将非本机网站交给代理，并忽略普通白名单、黑名单及代理失败后直连选项，因此原本可访问的网站可能超时。直连试验也可能暴露真实网络地址；系统 VPN 或 TUN 仍可能接管。',
     '同域名的所有请求都可能受影响，包括登录、支付和 POST；InPrivate 窗口也可能直连。不能保证故障或撤权后立即回退，也不能保证实际路线归因。',
@@ -15,24 +16,31 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   ]) warning.append(make('p',text));
   const row=make('label',null,'check-row');
   const consent=make('input');consent.type='checkbox';const check=make('span',null,'custom-check');check.setAttribute('aria-hidden','true');row.append(consent,check,make('span','我已了解并接受以上风险'));
-  const memoryWarning=make('p','可选：将学习数据保存在本机，供之后重新开启试用时使用。数据包含访问过的域名、资源类型、粗略大小范围、耗时、成功或失败及时间，可能暴露浏览习惯；不保存完整网址、页面内容或账号字段，不会同步；域名本身也可能包含个人信息。记录保留到手动清除，超过 24 小时不用于学习。后台重启后试用仍会停止，需要重新开启并勾选保存；最近一次保存前的数据可能丢失。旧直连决定不会直接恢复，但历史样本可能不适合当前网络，不能保证路线或隐私安全。','microcopy');
+  const memoryWarning=make('p','可选保存域名和请求统计到本机，可能暴露浏览习惯；不会同步，可随时清除。','microcopy');
+  const memoryDetails=make('details',null,'smart-beta-details');memoryDetails.append(make('summary','保存哪些数据？'),make('p','保存域名、资源类型、粗略大小、耗时、成功或失败及时间，不保存完整网址、页面内容或账号字段。记录保留至手动清除，超过 24 小时不用于学习。后台重启后需重新开启并勾选保存才载入，未完成写入的数据可能丢失；旧直连决定不会直接恢复，历史数据也可能不适合当前网络。'));
   const memoryRow=make('label',null,'check-row');const memoryConsent=make('input');memoryConsent.type='checkbox';
   const memoryCheck=make('span',null,'custom-check');memoryCheck.setAttribute('aria-hidden','true');
   memoryRow.append(memoryConsent,memoryCheck,make('span','我同意在本机保存并恢复学习数据'));
-  const actions=make('div',null,'backup-actions');
+  const setup=make('div',null,'smart-beta-setup');
+  const startActions=make('div',null,'backup-actions');
   const start=make('button','授权并开启试用','secondary-button');start.type='button';
+  startActions.append(start);setup.append(row,memoryWarning,memoryRow,memoryDetails,startActions);
+  const actions=make('div',null,'backup-actions');
   const stop=make('button','停止试用并恢复普通设置','secondary-button');stop.type='button';
   const revoke=make('button','撤销观察权限','secondary-button');revoke.type='button';
   const clearLearning=make('button','清除已保存的学习数据','secondary-button');clearLearning.type='button';
-  actions.append(start,stop,revoke,clearLearning);
+  actions.append(stop);
+  const management=make('details',null,'smart-beta-details smart-beta-management');management.append(make('summary','权限与数据管理'),make('p','观察权限可在停止试用后撤销；本机学习数据可清除。后台重启会停止试用，旧直连决定不会直接恢复。'));
+  const managementActions=make('div',null,'backup-actions');managementActions.append(revoke,clearLearning);management.append(managementActions);
   const state=make('p','读取试用状态中','microcopy');state.setAttribute('role','status');state.setAttribute('aria-live','polite');
-  const progress=make('div',null,'smart-beta-progress');progress.hidden=true;
+  const progress=make('details',null,'smart-beta-progress');progress.hidden=true;
+  const progressBody=make('div');progress.append(make('summary','查看学习进度'),progressBody);
   const comparePanel=make('div',null,'smart-beta-compare');
   comparePanel.append(make('strong','直连与代理对比（手动）'));
-  comparePanel.append(make('p','仅对你控制且允许测试的 HTTPS 地址发起 GET，不带登录凭据；每个地址通过直连和代理各发起 3 次请求，最多 3 个地址；浏览器或代理可能自行重试。会交替切换整个浏览器的普通代理配置，可能影响其他页面及 InPrivate；请在独立配置中关闭其他页面。测试结束后恢复智能配置。结果不会自动应用；你可以单独点击应用到该域名。'));
-  comparePanel.append(make('p','测试地址可能收到真实 IP、DNS 或 TLS 信息；请求可能有副作用。仅输入不含密码、查询或片段的地址，不跟随跳转，单次超过 8 秒、错误或超过 2 MB 记为失败。地址可能经 DNS 解析到内网，需自行确认；代理模式是浏览器配置，不证明真实出口。'));
+  comparePanel.append(make('p','同一地址直连、代理各测 3 次。测试会切换整个浏览器代理，可能影响其他页面及 InPrivate；直连可能暴露真实地址。请关闭其他页面。'));
+  const compareDetails=make('details',null,'smart-beta-details');compareDetails.append(make('summary','测试说明与风险'),make('p','仅对你有权测试的 HTTPS 地址发起不带登录凭据的 GET，最多 3 个地址；浏览器或代理可能重试。请求可能有副作用，地址可能通过 DNS 解析到内网。不要输入密码、查询或片段；不跟随跳转，超时 8 秒、错误或超过 2 MiB 记为失败。测试结束后尝试恢复智能配置，配置不证明实际出口。结果不会自动应用；单独应用将影响该域名其他请求。'));comparePanel.append(compareDetails);
   const targetLabel=make('label','测试地址（每行一个，最多三个）');targetLabel.htmlFor='smart-beta-targets';
-  const targets=make('textarea');targets.id='smart-beta-targets';targets.rows=3;targets.placeholder='https://example.com/';targets.spellcheck=false;
+  const targets=make('textarea');targets.id='smart-beta-targets';targets.rows=2;targets.placeholder='https://example.com/';targets.spellcheck=false;
   const compareRow=make('label',null,'check-row');
   const compareConsent=make('input');compareConsent.type='checkbox';
   const compareCheck=make('span',null,'custom-check');compareCheck.setAttribute('aria-hidden','true');
@@ -43,7 +51,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   compareActions.append(compareButton,cancelButton);
   const compareResult=make('div','先开启智能试用并确保普通代理可用，再手动开始测试。','smart-beta-compare-result');compareResult.setAttribute('role','status');
   comparePanel.append(targetLabel,targets,compareRow,compareActions,compareResult);
-  body.append(warning,row,memoryWarning,memoryRow,actions,state,progress,comparePanel);panel.append(summary,body);mount.append(panel);
+  body.append(state,riskBrief,warning,setup,actions,comparePanel,progress,management);panel.append(summary,body);mount.append(panel);
   const labels={off:'试用未开启。',active:'试用已开启；图标状态可能显示未知，不代表实际网络出口。',starting:'正在开启试用。',stopping:'正在停止试用。',recovering:'正在检查上次的代理设置。',
     'recovery-required':'试用已停止或状态不确定。请检查代理设置；可点击停止重试恢复。'};
   let busy=false, alive=true, lastStatus=null, notice='';
@@ -51,10 +59,11 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   function display(result){const status=result?.status;if(status!==lastStatus){lastStatus=status;onStatusChange(status);}state.textContent=notice || (status==='off' && result?.recoveryNotice==='worker-restored' ? '扩展后台重新启动，试用已停止并恢复普通配置；内存样本已清空。如曾勾选本机保存，可重新开启并勾选以载入已保存数据。' : status==='active' && Number.isSafeInteger(result?.observations) ? `试用已开启，已观察 ${result.observations} 个可用样本；图标状态可能显示未知。` : (labels[status]??'无法确认试用状态，请检查代理设置。'));const p=result?.progress;
     if(status==='active' && result?.memoryEnabled)state.textContent+=` 本机保存已开启，已载入 ${Number.isSafeInteger(result.memoryLoaded)?result.memoryLoaded:0} 个域名。`;
     if(result?.memoryFailed)state.textContent+=' 最近一次本机保存失败，请检查存储。';
-    progress.hidden=!(status==='active' && p);
+    const active=status==='active';setup.hidden=active;riskBrief.hidden=active;stop.hidden=!['active','starting','recovery-required'].includes(status);comparePanel.hidden=!active;
+    progress.hidden=!(active && p);
     if(!progress.hidden) {
       const count=n=>Number.isSafeInteger(n)&&n>=0?n:0;
-      progress.replaceChildren(
+      progressBody.replaceChildren(
         make('p',`策略记录：${count(p.domains)} 个域名；单组可比较样本：代理 ${count(p.proxySamples)}/3，直连 ${count(p.directSamples)}/3。`),
         make('p',`策略阶段：${count(p.trials)} 个域名直连试验中，${count(p.decisions)} 个域名暂定直连，${count(p.cooldowns)} 个域名冷却中。${result.updating?' 配置更新中。':''}`),
         make('p', p.timing && [p.timing.proxyCount,p.timing.directCount,p.timing.proxyMedianMs,p.timing.directMedianMs].every(Number.isSafeInteger)

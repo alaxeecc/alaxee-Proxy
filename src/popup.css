@@ -966,3 +966,21 @@ html.full-page .mode-panel { padding: 22px; }
 .smart-beta-result-card strong { display: block; }
 .smart-beta-result-card button { margin-top: 4px; }
 .smart-beta-result-card button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Smart controls: show the task first, with supporting details on demand. */
+.smart-beta-panel .panel-body { display: grid; gap: 9px; }
+.smart-beta-panel .panel-body > .microcopy { margin: 0; }
+.smart-beta-risk { margin: 0; padding: 9px 11px; border: 1px solid var(--warn-line); border-radius: 9px; background: var(--warn-surface-soft); color: var(--warn-ink); font-size: var(--text-xs); }
+.smart-beta-details { font-size: var(--text-xs); color: var(--muted); }
+.smart-beta-details summary, .smart-beta-progress summary { color: var(--accent-strong); cursor: pointer; font-weight: 700; padding: 3px 0; }
+.smart-beta-details summary:focus-visible, .smart-beta-progress summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+.smart-beta-details p { margin: 7px 0; line-height: 1.5; }
+.smart-beta-setup .check-row { display: flex; align-items: flex-start; }
+.smart-beta-setup .custom-check, .smart-beta-compare .custom-check { flex: 0 0 14px; }
+.smart-beta-setup .backup-actions, .smart-beta-panel .panel-body > .backup-actions { margin-top: 0; }
+.smart-beta-compare { margin-top: 0; }
+.smart-beta-progress { margin-top: 0; }
+.smart-beta-management .backup-actions { margin-top: 6px; }
+.smart-beta-setup[hidden], .smart-beta-risk[hidden], .smart-beta-compare[hidden], .smart-beta-panel button[hidden] { display: none !important; }
+html.full-page #overviewView #smartBetaMount { grid-column: 1 / -1; min-width: 0; }
+html.full-page .smart-beta-panel { margin: 0; }
