@@ -121,3 +121,39 @@ test('starting shows progress and keeps the saving choice fixed until the reques
     assert.equal(saving.disabled,false);assert.match(state.textContent,/试用已开启/);
   } finally {for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });
+
+test('a failed start surfaces the recovery-required state despite an earlier notice',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  try {
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
+    globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};
+    let status={status:'off'};
+    const api={runtime:{lastError:null,sendMessage:(message,done)=>{
+      if(message.type==='SMART_BETA_START'){status={status:'recovery-required'};done({status:'failed'});} else done(status);
+    }},permissions:{request:(_p,done)=>done(true)}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);
+    const panel=byClass(mount,'smart-beta-panel');byText(panel,'同意风险并开启试用').click();
+    const state=find(panel,x=>x.attributes.role==='status' && x.className==='microcopy');
+    assert.match(state.textContent,/状态不确定/);
+    assert.equal(byClass(panel,'smart-beta-summary-state').textContent,'需检查设置');
+    assert.equal(byText(panel,'停止试用并恢复普通设置').hidden,false);
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+
+test('the apply button submits the displayed comparison identifier',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  try {
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
+    globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};
+    let applied;const stats={successes:3,medianMs:100,samples:[100,100,100],failures:0};
+    const api={runtime:{lastError:null,sendMessage:(message,done)=>{
+      if(message.type==='SMART_BETA_COMPARE')done({status:'completed',comparisonId:'report-123',results:[{target:1,proxy:stats,direct:stats,recommendation:'direct'}]});
+      else if(message.type==='SMART_BETA_APPLY_COMPARISON'){applied=message;done({status:'applied'});}
+      else done({status:'active'});
+    }},permissions:{}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);const panel=byClass(mount,'smart-beta-panel');
+    const compare=byClass(panel,'smart-beta-compare');find(compare,x=>x.tagName==='textarea').value='https://site.example/';
+    find(compare,x=>x.tagName==='input').checked=true;byText(compare,'开始对照测试').click();byText(compare,'应用直连建议').click();
+    assert.deepEqual(applied,{type:'SMART_BETA_APPLY_COMPARISON',target:1,comparisonId:'report-123',consent:true});
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});

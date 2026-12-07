@@ -57,7 +57,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   comparePanel.append(targetLabel,targets,compareRow,compareActions,compareResult);
   body.append(state,riskBrief,setup,warning,actions,comparePanel,progress,management);panel.append(summary,body);mount.append(panel);
   const labels={off:'试用未开启。',active:'试用已开启；图标状态可能显示未知，不代表实际网络出口。',starting:'正在开启试用。',stopping:'正在停止试用。',recovering:'正在检查上次的代理设置。',
-    'recovery-required':'试用已停止或状态不确定。请检查代理设置；可点击停止重试恢复。'};
+    'recovery-required':'试用已停止或状态不确定。请检查代理设置；可点击停止重试恢复。如仍有冲突，请检查控制权，再手动切换普通模式。'};
   let busy=false, alive=true, lastStatus=null, notice='';
   let comparePending=false, cancelPending=false, resultShown=false, compareSequence=0;
   const send=(message,done)=>{try {api.runtime.sendMessage(message,result=>{const error=api.runtime.lastError;done(error ? null : result);});}catch{done(null);}};
@@ -68,7 +68,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
       compareSequence++;comparePending=false;cancelPending=false;resultShown=false;compareConsent.checked=false;
       compareResult.textContent='先开启智能试用并确保普通代理可用，再手动开始测试。';
     }
-    if(status!==lastStatus){lastStatus=status;onStatusChange(status);}state.textContent=notice || (status==='off' && result?.recoveryNotice==='worker-restored' ? '扩展后台重新启动，试用已停止并恢复普通配置；内存样本已清空。如曾勾选本机保存，可重新开启并勾选以载入已保存数据。' : status==='active' && Number.isSafeInteger(result?.observations) ? `试用已开启，已观察 ${result.observations} 个可用样本；图标状态可能显示未知。` : (labels[status]??'无法确认试用状态，请检查代理设置。'));const p=result?.progress;
+    if(status!==lastStatus){lastStatus=status;onStatusChange(status);}state.textContent=status==='recovery-required' ? labels[status] : notice || (status==='off' && result?.recoveryNotice==='worker-restored' ? '扩展后台重新启动，试用已停止并恢复普通配置；内存样本已清空。如曾勾选本机保存，可重新开启并勾选以载入已保存数据。' : status==='active' && Number.isSafeInteger(result?.observations) ? `试用已开启，已观察 ${result.observations} 个可用样本；图标状态可能显示未知。` : (labels[status]??'无法确认试用状态，请检查代理设置。'));const p=result?.progress;
     if(status==='active' && result?.memoryEnabled)state.textContent+=` 本机保存已开启，已载入 ${Number.isSafeInteger(result.memoryLoaded)?result.memoryLoaded:0} 个域名。`;
     if(result?.memoryFailed)state.textContent+=' 最近一次本机保存失败，请检查存储。';
     const active=status==='active';setup.hidden=active;riskBrief.hidden=active;stop.hidden=!['active','starting','recovery-required'].includes(status);comparePanel.hidden=!active;
@@ -110,8 +110,8 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
         if(result?.status==='memory-unavailable')state.textContent=notice='无法读取本机学习数据，试用未开启；请检查浏览器存储。';
         else if(result?.status==='proxy-mode-required')state.textContent=notice='请先切换到普通代理模式，并确认代理可正常访问测试网站；试用未开启。';
         else if(result?.status==='permission-required')state.textContent=notice='权限或观察接口未就绪。请关闭并重新打开 Edge，然后再次开启。';
-        else state.textContent=notice='试用未开启，请确认代理地址和控制权，或停止并检查设置。';
-        start.disabled=false;
+        else state.textContent=notice='开启失败，代理设置可能未恢复；请停止试用并检查代理设置。';
+        start.disabled=false;refresh();
       });
     });}catch{busy=false;memoryConsent.disabled=false;state.textContent=notice='无法请求权限，试用未开启。';start.disabled=false;}
   });
@@ -136,7 +136,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
           if(['proxy','direct'].includes(r.recommendation)){
             const apply=make('button',`应用${r.recommendation==='direct'?'直连':'代理'}建议`,'secondary-button');apply.type='button';
             const message=make('p','','microcopy');message.setAttribute('role','status');
-            apply.addEventListener('click',()=>{apply.disabled=true;message.textContent='正在应用…';send({type:'SMART_BETA_APPLY_COMPARISON',target:r.target,consent:true},outcome=>{
+            apply.addEventListener('click',()=>{apply.disabled=true;message.textContent='正在应用…';send({type:'SMART_BETA_APPLY_COMPARISON',target:r.target,comparisonId:result.comparisonId,consent:true},outcome=>{
               message.textContent=outcome?.status==='applied'?'已应用，最长一小时；停止或后台重启后失效。':outcome?.status==='expired'?'结果已过期，请重新测试。':outcome?.status==='recovery-required'?'应用失败，请停止试用并检查代理设置。':'未能应用，请重新测试并检查试用状态。';
               refresh();
             });});row.append(apply,message);

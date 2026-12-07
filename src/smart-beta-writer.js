@@ -42,7 +42,8 @@ export function createSmartBetaWriter(io) {
     const current=await io.readProxy();
     if (!owned(current,record.expected) && !(record.pending && owned(current,record.pending))) {
       // Never overwrite a setting that cannot be identified exactly as ours.
-      await io.clearJournal();
+      // Keep the journal so retries and worker restarts cannot mistake a
+      // conflict for a confirmed recovery. An explicit manual write may discard it.
       return {status:'conflict'};
     }
     if (!owned(current,record.baseline)) {
@@ -128,6 +129,7 @@ export function createSmartBetaWriter(io) {
     return enqueue(async()=>{
       const prior=await restore();
       if (!['restored','nothing','conflict'].includes(prior.status)) return {status:'recovery-required'};
+      if (prior.status==='conflict') await io.clearJournal();
       const current=await io.readProxy();
       if (owned(current,next)) return {status:'unchanged'};
       await io.writeProxy(copy(next));

@@ -31,7 +31,11 @@ test('manual or external changes cause conflict and are never intentionally over
   f.proxy=pac('foreign');
   assert.equal((await writer.apply(pac('ours'))).status,'conflict');
   assert.equal((await writer.stop()).status,'conflict');
-  assert.deepEqual(f.proxy,pac('foreign')); assert.equal(f.writes.length,0); assert.equal(f.journal,null);
+  assert.deepEqual(f.proxy,pac('foreign')); assert.equal(f.writes.length,0); assert.ok(f.journal);
+  assert.equal((await writer.stop()).status,'conflict');
+  assert.equal((await createSmartBetaWriter(f.io).recover()).status,'conflict');
+  assert.deepEqual(f.proxy,pac('foreign'));
+  assert.equal((await writer.manual(base)).status,'applied');assert.equal(f.journal,null);
 });
 
 test('new worker can recover after an interrupted write whose result reached the browser',async()=>{

@@ -175,12 +175,13 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       }
     }
     if(!restored)return {status:'recovery-required'};
-    if(report){recommendations={created:now(),rows:report.map((row,index)=>({host:new URL(urls[index]).hostname,choice:row.recommendation}))};return {status:'completed',results:report};}
+    if(report){const comparisonId=crypto.randomUUID();recommendations={id:comparisonId,created:now(),rows:report.map((row,index)=>({host:new URL(urls[index]).hostname,choice:row.recommendation}))};return {status:'completed',comparisonId,results:report};}
     return {status:failure};
   }
-  async function applyRecommendation({target,consent}={}) {
+  async function applyRecommendation({target,consent,comparisonId}={}) {
     if(consent!==true)return {status:'consent-required'};
     if(status!=='active' || applying || comparison || !recommendations || !Number.isInteger(target))return {status:'not-ready'};
+    if(typeof comparisonId!=='string' || comparisonId!==recommendations.id)return {status:'expired'};
     const token=generation, selected=recommendations.rows[target-1],at=now();
     if(!selected || !['proxy','direct'].includes(selected.choice) || !Number.isSafeInteger(at) || at<recommendations.created || at-recommendations.created>5*60*1000)return {status:'expired'};
     applying=true;

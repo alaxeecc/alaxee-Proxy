@@ -339,3 +339,14 @@ test("bulk deletion asks for confirmation before changing stored rules", async (
   assert.ok(body.indexOf("window.confirm") < body.indexOf("noteRemovals("));
   assert.ok(body.indexOf("window.confirm") < body.indexOf("await commit("));
 });
+
+test("rule removal keeps the commit warning alongside its undo action", async () => {
+  const controller = await readFile(path.join(root, "src/popup-controller.js"), "utf8");
+  const commit = controller.slice(controller.indexOf("async function commit("), controller.indexOf("async function applyMode("));
+  assert.match(commit, /浏览器代理尚未改变。`, "warning", action\)/);
+  assert.match(commit, /因此没有覆盖它。`, "warning", action\)/);
+  const removal = controller.slice(controller.indexOf("async function removeDomainRule("), controller.indexOf("async function addCurrentRule("));
+  assert.match(removal, /await commit\(\{ \[key\]: nextEntries \},[^\n]*, undo\)/);
+  assert.match(removal, /await commit\(\{ \[key\]: \[\] \},[^\n]*, undo\)/);
+  assert.doesNotMatch(removal, /sendNotice\(/);
+});

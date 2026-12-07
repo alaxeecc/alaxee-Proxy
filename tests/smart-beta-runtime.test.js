@@ -52,6 +52,7 @@ test('foreign configuration at stop produces conflict without overwriting it',as
   const f=setup();await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
   const foreign={mode:'pac_script',pacScript:{data:'foreign PAC',mandatory:true}};f.config=foreign;
   const result=await f.runtime.stop();assert.equal(result.status,'recovery-required');assert.equal(result.recovery,'conflict');assert.deepEqual(f.config,foreign);
+  assert.equal((await f.runtime.stop()).status,'recovery-required');assert.deepEqual(f.config,foreign);
 });
 
 test('startup recovers session journal only if owned and never resumes learning',async()=>{
@@ -193,20 +194,20 @@ test('user can apply a fresh comparison to its tested domain only; stop restores
   const smart=structuredClone(f.config),result=await f.runtime.compare({targets:['https://site.example/path'],consent:true});
   assert.equal(result.results[0].recommendation,'direct');assert.deepEqual(f.config,smart);
   assert.equal((await f.runtime.applyRecommendation({target:1})).status,'consent-required');
-  assert.equal((await f.runtime.applyRecommendation({target:1,consent:true})).status,'applied');
+  assert.equal((await f.runtime.applyRecommendation({target:1,consent:true,comparisonId:result.comparisonId})).status,'applied');
   assert.equal(route(f.config,'site.example',f.clock),'DIRECT');
   assert.equal(route(f.config,'other.example',f.clock),'PROXY 127.0.0.1:7890');
-  assert.equal((await f.runtime.applyRecommendation({target:1,consent:true})).status,'expired');
+  assert.equal((await f.runtime.applyRecommendation({target:1,consent:true,comparisonId:result.comparisonId})).status,'expired');
   await f.runtime.stop();assert.deepEqual(f.config,f.baseline);
 });
 
 test('comparison recommendation expires and cannot override foreign control',async()=>{
   const f=setup(async()=>({ok:true,ms:100}));await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
-  await f.runtime.compare({targets:['https://site.example/'],consent:true});f.advance(300001);
-  assert.equal((await f.runtime.applyRecommendation({target:1,consent:true})).status,'expired');
-  await f.runtime.compare({targets:['https://site.example/'],consent:true});
+  let result=await f.runtime.compare({targets:['https://site.example/'],consent:true});f.advance(300001);
+  assert.equal((await f.runtime.applyRecommendation({target:1,consent:true,comparisonId:result.comparisonId})).status,'expired');
+  result=await f.runtime.compare({targets:['https://site.example/'],consent:true});
   const foreign={mode:'direct'};f.config=foreign;
-  assert.equal((await f.runtime.applyRecommendation({target:1,consent:true})).status,'recovery-required');assert.deepEqual(f.config,foreign);
+  assert.equal((await f.runtime.applyRecommendation({target:1,consent:true,comparisonId:result.comparisonId})).status,'recovery-required');assert.deepEqual(f.config,foreign);
 });
 
 
@@ -235,4 +236,18 @@ test('save failure warning clears after a later successful local write',async()=
   assert.equal(f.runtime.getStatus().memoryFailed,true);
   const result=await f.runtime.stop();
   assert.equal(result.status,'off');assert.ok(saved);assert.equal(result.memoryFailed,false);
+});
+
+
+test('old comparison cannot apply a newer panel result',async()=>{
+  const f=setup(async()=>({ok:true,ms:100}));await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  const first=await f.runtime.compare({targets:['https://first.example/'],consent:true});
+  const second=await f.runtime.compare({targets:['https://second.example/'],consent:true});
+  assert.notEqual(first.comparisonId,second.comparisonId);
+  const before=structuredClone(f.config);
+  assert.equal((await f.runtime.applyRecommendation({target:1,consent:true,comparisonId:first.comparisonId})).status,'expired');
+  assert.equal((await f.runtime.applyRecommendation({target:1,consent:true})).status,'expired');
+  assert.deepEqual(f.config,before);
+  assert.equal((await f.runtime.applyRecommendation({target:1,consent:true,comparisonId:second.comparisonId})).status,'applied');
+  await f.runtime.stop();
 });

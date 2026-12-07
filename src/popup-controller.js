@@ -329,7 +329,7 @@ async function readProxyState() {
  *   - the browser proxy is owned by something else, so writing would either throw
  *     or be overwritten
  */
-async function commit(nextSettings, message) {
+async function commit(nextSettings, message, action = null) {
   // Applying a normal rule edit must first leave the independent beta mode.
   // Otherwise its temporary PAC looks foreign and the edit would only be saved.
   const beta = await chromeCall(chrome.runtime, "sendMessage", {type:"SMART_BETA_STATUS"});
@@ -345,7 +345,7 @@ async function commit(nextSettings, message) {
     renderRules();
     renderCurrentPage();
     renderModes();
-    sendNotice(`${message} 已保存。但还没有填写代理服务器地址，所以浏览器代理尚未改变。`, "warning");
+    sendNotice(`${message} 已保存。但还没有填写代理服务器地址，所以浏览器代理尚未改变。`, "warning", action);
     return;
   }
 
@@ -354,12 +354,12 @@ async function commit(nextSettings, message) {
     renderRules();
     renderCurrentPage();
     renderModes();
-    sendNotice(`${message} 已保存；浏览器代理由其他程序控制，因此没有覆盖它。`, "warning");
+    sendNotice(`${message} 已保存；浏览器代理由其他程序控制，因此没有覆盖它。`, "warning", action);
     return;
   }
 
   await applyMode(activeMode, nextSettings);
-  sendNotice(`${message}。`, "success");
+  sendNotice(`${message}。`, "success", action);
 }
 
 async function applyMode(mode, overrides = {}) {
@@ -466,41 +466,24 @@ async function removeDomainRule(host, type) {
   const removed = settings[key].find((entry) => entry.host === host) ?? null;
   const nextEntries = settings[key].filter((entry) => entry.host !== host);
   if (nextEntries.length !== settings[key].length) noteRemovals([host]);
-  await commit({ [key]: nextEntries }, `${host} 已从${RULE_LABELS[key]}移除`);
+  const restore = async () => {
+    const current = settings[key].filter((entry) => entry.host !== removed.host);
+    settings.syncTombstones = (settings.syncTombstones ?? []).filter((name) => name !== removed.host);
+    await commit({ [key]: [...current, removed] }, `${removed.host} 已恢复`);
+    renderRules();
+    renderCurrentPage();
+  };
+  const undo = removed ? { label: "撤销", run: () => void restore().catch(reportRuleError) } : null;
+  await commit({ [key]: nextEntries }, `${host} 已从${RULE_LABELS[key]}移除`, undo);
   renderCurrentPage();
-
-  // Removing one rule is a single click on a small × and is easy to misfire. Offer the
-  // way back instead of relying on the user remembering the exact host to retype.
-  if (removed) {
-    const restore = async () => {
-      const current = settings[key].filter((entry) => entry.host !== removed.host);
-      // Re-adding clears the tombstone implicitly: a rule present locally is not
-      // something a peer's tombstone may suppress.
-      settings.syncTombstones = (settings.syncTombstones ?? []).filter((name) => name !== removed.host);
-      await commit({ [key]: [...current, removed] }, `${removed.host} 已恢复`);
-      renderRules();
-      renderCurrentPage();
-    };
-    sendNotice(`${host} 已从${RULE_LABELS[key]}移除`, "success", {
-      label: "撤销",
-      run: () => void restore().catch(reportRuleError)
-    });
-  }
 }
 
 async function clearActiveRules() {
   const key = activeRuleType === "blacklist" ? "blacklist" : "whitelist";
   const removed = [...settings[key]];
   if (removed.length === 0) return;
-
-  // A filtered view can hide most of the list; confirm the full scope before
-  // deleting it. Undo remains available after the operation succeeds.
   if (!window.confirm(describeClearRules(key, removed.length, ruleSearch))) return;
   noteRemovals(removed.map((entry) => entry.host));
-  await commit({ [key]: [] }, `${RULE_LABELS[key]}已清空`);
-  renderRules();
-  renderCurrentPage();
-
   const restore = async () => {
     const names = new Set(removed.map((entry) => entry.host));
     settings.syncTombstones = (settings.syncTombstones ?? []).filter((name) => !names.has(name));
@@ -509,10 +492,10 @@ async function clearActiveRules() {
     renderRules();
     renderCurrentPage();
   };
-  sendNotice(`已清空${RULE_LABELS[key]}（${removed.length} 条）`, "success", {
-    label: "撤销",
-    run: () => void restore().catch(reportRuleError)
-  });
+  const undo = { label: "撤销", run: () => void restore().catch(reportRuleError) };
+  await commit({ [key]: [] }, `已清空${RULE_LABELS[key]}（${removed.length} 条）`, undo);
+  renderRules();
+  renderCurrentPage();
 }
 
 async function addCurrentRule(type) {
