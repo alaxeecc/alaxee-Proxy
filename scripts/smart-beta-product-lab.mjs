@@ -13,6 +13,7 @@ import https from 'node:https';
 import net from 'node:net';
 import {resolveRuntimeFiles} from './runtime-files.mjs';
 import {buildChromeProxyConfig} from '../src/core.js';
+import {oracle} from './smart-beta-validation.mjs';
 
 const binary=process.argv[2];
 if(process.env.ALAXEE_PRODUCT_BETA_LAB!=='1' || !binary || !process.env.DISPLAY || typeof WebSocket!=='function') {console.error('仅供隔离有头浏览器试用版测试使用');process.exit(2);}
@@ -42,20 +43,21 @@ try {
   await writeFile(join(extension,'manifest.json'),JSON.stringify(manifest));
   await writeFile(join(extension,'fixture.html'),'<!doctype html><title>isolated fixture</title>');
   const origin=await server('DIRECT_FIXTURE');servers.push(origin);const proxy=await server('PROXY_FIXTURE');servers.push(proxy);
-  const proxySourcePorts=new Set();const comparisonRoutes=[],learnRoutes=[];let slowRequests=0;
+  const proxySourcePorts=new Set();const comparisonRoutes=[],learnRoutes=[],matrixRoutes=[];let slowRequests=0;
   const tls=https.createServer({cert:await readFile(join(root,'tests/fixtures/smart-routing/lab-cert.pem')),key:await readFile(join(root,'tests/fixtures/smart-routing/lab-key.pem'))},(req,res)=>{
     const route=proxySourcePorts.has(req.socket.remotePort)?'proxy':'direct';
     if(['probe.example','probe2.example'].includes(req.headers.host))comparisonRoutes.push(route);
     if(req.headers.host==='learn.example')learnRoutes.push(route);
+    if(['learn.example','fastproxy.example','equal.example'].includes(req.headers.host))matrixRoutes.push({host:req.headers.host,route,path:req.url});
     if(req.headers.host==='slow.example')slowRequests++;
     const body='COMPARISON_FIXTURE';
-    setTimeout(()=>{if(!res.destroyed){res.writeHead(200,{'Content-Type':'text/plain','Content-Length':String(body.length),'Cache-Control':'no-store'});res.end(body);}},req.headers.host==='slow.example'?5000:req.headers.host==='learn.example' && route==='proxy'?230:10);
+    setTimeout(()=>{if(!res.destroyed){res.writeHead(200,{'Content-Type':'text/plain','Content-Length':String(body.length),'Cache-Control':'no-store'});res.end(body);}},req.headers.host==='slow.example'?5000:req.headers.host==='learn.example' && route==='proxy'?230:req.headers.host==='fastproxy.example' && route==='direct'?230:req.headers.host==='equal.example'?30:10);
   });await new Promise((resolve,reject)=>{tls.once('error',reject);tls.listen(0,'127.0.0.1',resolve);});servers.push(tls);
   proxy.on('connect',(_req,client,head)=>{const upstream=net.connect(tls.address().port,'127.0.0.1',()=>{proxySourcePorts.add(upstream.localPort);client.write('HTTP/1.1 200 Connection Established\r\n\r\n');if(head.length)upstream.write(head);upstream.pipe(client);client.pipe(upstream);});upstream.on('error',()=>client.destroy());client.on('error',()=>upstream.destroy());});
   const settings={mode:'proxy',scheme:'http',host:'127.0.0.1',port:String(proxy.address().port),localBypass:true,whitelist:[{host:'probe.example',includeSubdomains:false},{host:'probe2.example',includeSubdomains:false}],blacklist:[]};
   const config=buildChromeProxyConfig(settings);
   const args=['--disable-gpu','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--disable-sync',
-    `--host-resolver-rules=MAP route.alaxee.test 127.0.0.1, MAP failure.alaxee.test 127.0.0.1, MAP probe.example 127.0.0.1:${tls.address().port}, MAP probe2.example 127.0.0.1:${tls.address().port}, MAP learn.example 127.0.0.1:${tls.address().port}, MAP slow.example 127.0.0.1:${tls.address().port}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`, '--ignore-certificate-errors',`--user-data-dir=${profile}`,
+    `--host-resolver-rules=MAP route.alaxee.test 127.0.0.1, MAP failure.alaxee.test 127.0.0.1, MAP probe.example 127.0.0.1:${tls.address().port}, MAP probe2.example 127.0.0.1:${tls.address().port}, MAP learn.example 127.0.0.1:${tls.address().port}, MAP fastproxy.example 127.0.0.1:${tls.address().port}, MAP equal.example 127.0.0.1:${tls.address().port}, MAP slow.example 127.0.0.1:${tls.address().port}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`, '--ignore-certificate-errors',`--user-data-dir=${profile}`,
     `--disable-extensions-except=${extension}`,`--load-extension=${extension}`,'--remote-debugging-port=0','--remote-allow-origins=*','about:blank'];
   if(process.env.SMART_LAB_NO_SANDBOX==='1')args.push('--no-sandbox');
   const env={PATH:process.env.PATH??'/usr/bin:/bin',HOME:dir,LANG:'C',DISPLAY:process.env.DISPLAY,
@@ -118,7 +120,25 @@ try {
   const before=await samplePhase(fixture,panel,false);await stopPanel(panel,fixture);await stop();
   await launch();fixture=await openFixture();
   if(await evaluate(fixture.session,"chrome.permissions.contains({permissions:['webRequest'],origins:['<all_urls>']})")!==true)throw new Error('重启后可选权限未保留');
-  await prepare(fixture);panel=await openPanel();await enable(panel,false,true);const after=await samplePhase(fixture,panel,true);
+  await prepare(fixture);
+  // Predefined independent route measurements before enabling learning. These
+  // use temporary global proxy settings only in this disposable profile. The
+  // production observer is off; no holdout request enters its training set.
+  const matrixHosts=['learn.example','fastproxy.example','equal.example'];
+  const matrixPages={},holdouts={};
+  for(const host of matrixHosts){matrixPages[host]=await page(`https://${host}/`);await until(()=>evaluate(matrixPages[host].session,`document.readyState==='complete' && location.hostname===${JSON.stringify(host)}`),'对照页面');holdouts[host]={proxy:[],direct:[]};}
+  for(let i=0;i<8;i++)for(const route of (i%2?['direct','proxy']:['proxy','direct'])){
+    await evaluate(fixture.session,`chrome.proxy.settings.set({scope:'regular',value:${JSON.stringify(route==='direct'?{mode:'direct'}:config)}})`);
+    for(const host of matrixHosts){
+      const prior=matrixRoutes.length;
+      const result=await evaluate(matrixPages[host].session,`(async()=>{const t=performance.now();try{const r=await fetch('/holdout?i=${i}',{cache:'no-store'});await r.arrayBuffer();return {success:r.ok,ms:performance.now()-t};}catch{return {success:false,ms:performance.now()-t};}})()`);
+      const observed=matrixRoutes.slice(prior).filter(x=>x.host===host&&x.path.startsWith('/holdout'));
+      if(observed.length!==1||observed[0].route!==route)throw new Error('独立对照实际路径不符 '+JSON.stringify({host,route,observed}));
+      holdouts[host][route].push(result);
+    }
+  }
+  await evaluate(fixture.session,`chrome.proxy.settings.set({scope:'regular',value:${JSON.stringify(config)}})`);
+  panel=await openPanel();await enable(panel,false,true);const after=await samplePhase(fixture,panel,true);
   if(after.direct!==true || after.fourth!=='DIRECT_FIXTURE')throw new Error(`重启后实际可选权限未完成试验：${JSON.stringify(after)}`);
   await httpFailureTrial(fixture);
   const compare=await evaluate(panel.session,`(async()=>{
@@ -133,24 +153,27 @@ try {
   if(routeCounts.proxy!==8 || routeCounts.direct!==8)throw new Error('隔离测试实际路线不符 '+JSON.stringify(routeCounts));
   // Real production policy timing: three independent direct trials, with its
   // full one-minute minimum between trials, followed by the actual UI compare.
-  const learned=await page('https://learn.example/');
-  let learnedReport,phase="load";
+  const learned=matrixPages['learn.example'];
+  let learnedReport,phase='load',matrixResults=[];
   try {
-    await until(()=>evaluate(learned.session,"document.readyState==='complete' && location.hostname==='learn.example'"),'真实时钟学习页面');
-    async function learnFetch(n){const result=await evaluate(learned.session,`fetch('/learn?n=${n}',{cache:'no-store'}).then(r=>r.text())`);if(result!=='COMPARISON_FIXTURE')throw new Error('学习请求失败');await wait(400);}
-    async function inPac(expected){await until(()=>evaluate(fixture.session,`chrome.proxy.settings.get({incognito:false}).then(s=>s.value?.pacScript?.data?.includes('\\\"learn.example\\\":')===${expected})`),'学习 PAC 更新',20000);}
-    phase='three-proxy-samples';for(let i=0;i<3;i++)await learnFetch(i);
-    phase='first-direct';await inPac(true);await learnFetch(3);phase='after-first-direct';await inPac(false);
+    async function learnFetch(host,n){const result=await evaluate(matrixPages[host].session,`fetch('/training?n=${n}',{cache:'no-store'}).then(r=>r.text())`);if(result!=='COMPARISON_FIXTURE')throw new Error('学习请求失败');await wait(400);}
+    async function inPac(host,expected){await until(()=>evaluate(fixture.session,`chrome.proxy.settings.get({incognito:false}).then(s=>s.value?.pacScript?.data?.includes(${JSON.stringify(' + host + :')})===${expected})`),'学习 PAC 更新 '+host,20000);}
+    phase='three-proxy-samples';for(const host of matrixHosts)for(let i=0;i<3;i++)await learnFetch(host,i);
+    for(const host of matrixHosts){phase=`first-direct-${host}`;await inPac(host,true);await learnFetch(host,3);await inPac(host,false);}
     for(let trial=1;trial<3;trial++){
-      // The ordinary MV3 worker may be suspended during long idle periods,
-      // which deliberately resets this in-memory policy. Keep it awake with
-      // explicit status messages for this *separate* controlled learning test.
       phase=`interval-${trial}`;
       for(let i=0;i<6;i++){await wait(10000);await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'})");}
-      await wait(1000);await learnFetch(3+trial*2);phase=`trial-${trial}`;await inPac(true);await learnFetch(4+trial*2);
-      if(trial<2){phase=`after-trial-${trial}`;await inPac(false);}
+      await wait(1000);
+      for(const host of matrixHosts){phase=`trial-${trial}-${host}`;await learnFetch(host,3+trial*2);await inPac(host,true);await learnFetch(host,4+trial*2);if(trial<2 || host!=='learn.example')await inPac(host,false);}
     }
     await until(()=>evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.status==='active' && s.progress?.decisions>=1)"),'暂定直连策略');
+    for(const host of matrixHosts){
+      const choice=await evaluate(fixture.session,`chrome.proxy.settings.get({incognito:false}).then(s=>s.value?.pacScript?.data?.includes(${JSON.stringify(' + host + :')})?'direct':'proxy')`);
+      const truth=oracle(holdouts[host].proxy,holdouts[host].direct);
+      const grade=['direct','proxy'].includes(truth.preference)?(truth.preference===choice?'consistent':'inconsistent'):'unresolved';
+      const training=matrixRoutes.filter(x=>x.host===host&&x.path.startsWith('/training'));
+      matrixResults.push({host,choice,grade,truth,training:training.reduce((a,x)=>(a[x.route]++,a),{proxy:0,direct:0}),holdout:holdouts[host]});
+    }
     await cdp.send('Target.activateTarget',{targetId:panel.target});
     await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-progress')?.textContent.includes('1 个域名暂定直连')"),'暂定直连显示');
     const prior=learnRoutes.length;
@@ -161,8 +184,9 @@ try {
     if(p!==4||d!==4)throw new Error('学习后对照实际路线不符 '+JSON.stringify({p,d}));
     const match=/普通 4\/4 成功，中位数 (\d+) ms.*智能 4\/4 成功，中位数 (\d+) ms/.exec(learnedReport);
     if(!match || Number(match[1])-Number(match[2])<100 || !learnedReport.includes(`本次中位数差（智能减普通）${Number(match[2])-Number(match[1])} ms`))throw new Error('学习后合成延迟未显示预期差异 '+learnedReport);
-  } catch(error){const state=await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'})").catch(()=>null);throw new Error(`${error.message}; phase=${phase}; routes=${JSON.stringify(learnRoutes)}; state=${JSON.stringify(state)}`);}
-  finally {await cdp.send('Target.closeTarget',{targetId:learned.target}).catch(()=>{});}
+  } catch(error){const state=await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'})").catch(()=>null);throw new Error(`${error.message}; phase=${phase}; routes=${JSON.stringify(matrixRoutes)}; state=${JSON.stringify(state)}`);}
+  finally {for(const p of Object.values(matrixPages))await cdp.send('Target.closeTarget',{targetId:p.target}).catch(()=>{});}
+  console.log('EDGE_MATRIX_V1 '+JSON.stringify(matrixResults));
   // Cancel a live comparison while a controlled response is still delayed.
   const smartPac=await evaluate(fixture.session,"chrome.proxy.settings.get({incognito:false}).then(s=>s.value.pacScript.data)");
   await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-compare');p.querySelector('textarea').value='https://slow.example/';p.querySelector('button').click();return true})()",true);
