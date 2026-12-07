@@ -40,6 +40,12 @@ export function createSmartBetaWriter(io) {
     if (record == null) return {status:'nothing'};
     if (!validJournal(record)) return {status:'invalid-journal'};
     const current=await io.readProxy();
+    // The baseline may already have been restored by an explicit action.
+    // Only accept an exact match controlled by this extension.
+    if (owned(current,record.baseline)) {
+      await io.clearJournal();
+      return {status:'restored'};
+    }
     if (!owned(current,record.expected) && !(record.pending && owned(current,record.pending))) {
       // Never overwrite a setting that cannot be identified exactly as ours.
       // Keep the journal so retries and worker restarts cannot mistake a
@@ -129,12 +135,18 @@ export function createSmartBetaWriter(io) {
     return enqueue(async()=>{
       const prior=await restore();
       if (!['restored','nothing','conflict'].includes(prior.status)) return {status:'recovery-required'};
-      if (prior.status==='conflict') await io.clearJournal();
       const current=await io.readProxy();
-      if (owned(current,next)) return {status:'unchanged'};
+      if (owned(current,next)) {
+        if (prior.status==='conflict') await io.clearJournal();
+        return {status:'unchanged'};
+      }
       await io.writeProxy(copy(next));
       const result=await io.readProxy();
-      return {status:owned(result,next) ? 'applied' : 'unconfirmed'};
+      if (!owned(result,next)) return {status:'unconfirmed'};
+      // On a conflict retain the recovery record until the explicit choice has
+      // actually been confirmed; failed or uncertain writes must not erase it.
+      if (prior.status==='conflict') await io.clearJournal();
+      return {status:'applied'};
     });
   }
   return {start,apply,stop,recover,manual,verify,get active() {return active;}};

@@ -125,3 +125,33 @@ test('control verification detects foreign changes without writing',async()=>{
   f.proxy=pac('foreign');assert.equal((await writer.verify()).status,'conflict');
   assert.equal(writer.active,false);assert.equal(f.writes.length,0);
 });
+
+test('conflict journal survives failed or unconfirmed manual writes',async()=>{
+  const f=setup(),writer=createSmartBetaWriter(f.io);
+  await writer.start(base);await writer.apply(pac('smart'));f.proxy=pac('foreign');
+  assert.equal((await writer.stop()).status,'conflict');
+  const originalWrite=f.io.writeProxy;
+  f.io.writeProxy=async()=>{throw new Error('write failed');};
+  await assert.rejects(writer.manual(base),/write failed/);
+  assert.ok(f.journal);assert.equal((await writer.stop()).status,'conflict');
+  f.io.writeProxy=async()=>{};
+  assert.equal((await writer.manual(base)).status,'unconfirmed');assert.ok(f.journal);
+  assert.equal((await createSmartBetaWriter(f.io).recover()).status,'conflict');
+  f.io.writeProxy=originalWrite;
+  assert.equal((await writer.manual(base)).status,'applied');assert.equal(f.journal,null);
+});
+
+test('already restored owned baseline clears journal without writing',async()=>{
+  const f=setup(),writer=createSmartBetaWriter(f.io);
+  await writer.start(base);await writer.apply(pac('smart'));
+  f.proxy=structuredClone(base);const before=f.writes.length;
+  assert.equal((await writer.stop()).status,'restored');
+  assert.equal(f.journal,null);assert.equal(f.writes.length,before);
+});
+
+test('baseline controlled by someone else cannot be accepted as recovered',async()=>{
+  const f=setup(),writer=createSmartBetaWriter(f.io);
+  await writer.start(base);await writer.apply(pac('smart'));
+  f.io.readProxy=async()=>({levelOfControl:'controlled_by_other_extensions',value:structuredClone(base)});
+  assert.equal((await writer.stop()).status,'conflict');assert.ok(f.journal);
+});
