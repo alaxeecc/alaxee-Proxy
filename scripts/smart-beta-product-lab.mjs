@@ -33,6 +33,7 @@ try {
   const runtime=await resolveRuntimeFiles(root);if(runtime.missing.length || runtime.bareImports.length)throw new Error('扩展文件不完整');
   // Synthetic replay helper is added only to this disposable test copy.
   await mkdir(join(extension,'scripts'),{recursive:true});await copyFile(join(root,'scripts/smart-beta-checkpoint-lab.mjs'),join(extension,'scripts/smart-beta-checkpoint-lab.mjs'));
+  await copyFile(join(root,'scripts/smart-beta-revision-lab.mjs'),join(extension,'scripts/smart-beta-revision-lab.mjs'));
   for(const file of runtime.files){const dest=join(extension,file);await mkdir(dirname(dest),{recursive:true});await copyFile(join(root,file),dest);}
   const key=generateKeyPairSync('rsa',{modulusLength:2048}).publicKey.export({type:'spki',format:'der'});
   const id=[...createHash('sha256').update(key).digest().subarray(0,16)].flatMap(n=>[n>>>4,n&15]).map(n=>String.fromCharCode(97+n)).join('');
@@ -181,7 +182,8 @@ try {
   await evaluate(fixture.session,`(async()=>{const m=await import('./scripts/smart-beta-checkpoint-lab.mjs');const t=Date.now();const host='fixture.example.test';
     const s=(at,route='proxy',durationMs=500)=>({kind:'sample',host,at,route,result:'success',bytes:1024,durationMs});
     const checkpoint=m.createFixtureCheckpoint([s(t-4),s(t-3),s(t-2),{kind:'trial',host,at:t-1},s(t,'direct',100)],t);
-    await chrome.storage.session.set({fixtureCheckpoint:checkpoint});return true;})()`);
+    const r=await import('./scripts/smart-beta-revision-lab.mjs');const journal=r.createSyntheticJournal();const record=r.publishSyntheticCheckpoint(journal,checkpoint);
+    await chrome.storage.session.set({fixtureCheckpoint:checkpoint,fixtureRevisionJournal:journal,fixtureRevisionRecord:record});return true;})()`);
   await cdp.send('ServiceWorker.enable',{},fixture.session);
   let workerStopped=false;const stopUntil=Date.now()+10000;
   do {
@@ -199,11 +201,19 @@ try {
       proxyState:{levelOfControl:'controlled_by_this_extension',value:baseline},checks:{consent:true,permissions:true,settingsUnchanged:true,eventCoverageConfirmed:true,networkContinuityConfirmed:true,sequence:1}};
     const result=m.restoreProxyOnlyFixture(options);let rejected=false;try{m.restoreProxyOnlyFixture({...options,checks:{...options.checks,eventCoverageConfirmed:false}});}catch{rejected=true;}return {result,rejected};})()`);
   if(cautious?.result?.routes?.[0]?.route!=='proxy'||cautious.result.progress.proxySamples!==3||cautious.result.progress.directSamples!==0||cautious.result.freshProxyRequired!==true||!cautious.rejected)throw new Error('仅代理侧合成恢复未满足保守条件');
+  const revision=await evaluate(fixture.session,`(async()=>{const r=await import('./scripts/smart-beta-revision-lab.mjs');const saved=await chrome.storage.session.get(['fixtureRevisionJournal','fixtureRevisionRecord']);
+    const old=saved.fixtureRevisionRecord;let j=saved.fixtureRevisionJournal;const checks={consent:true,permissions:true,settingsUnchanged:true,eventsComplete:true,networkUnchanged:true};
+    j=r.beginSyntheticWrite(j,r.syntheticConfig('fixture-direct'));await chrome.storage.session.set({fixtureRevisionJournal:j});let pendingRejected=false;
+    try{r.inspectSyntheticRecovery({journal:j,record:old,proxyState:{levelOfControl:'controlled_by_this_extension',value:j.expected},now:Date.now(),checks});}catch{pendingRejected=true;}
+    j=r.commitSyntheticWrite(j);j=r.commitSyntheticWrite(r.beginSyntheticWrite(j,r.syntheticConfig('fixture-proxy')));await chrome.storage.session.set({fixtureRevisionJournal:j});
+    let abaRejected=false;try{r.inspectSyntheticRecovery({journal:j,record:old,proxyState:{levelOfControl:'controlled_by_this_extension',value:j.expected},now:Date.now(),checks});}catch{abaRejected=true;}
+    return {pendingRejected,abaRejected,revision:j.revision};})()`);
+  if(revision?.pendingRejected!==true||revision?.abaRejected!==true||revision.revision!==2)throw new Error('合成版本与中断标记未拒绝旧快照');
   panel=await openPanel();
   await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-panel [role=status]')?.textContent.includes('后台重新启动')"),'后台恢复提示');
   await stop();await launch();fixture=await openFixture();
   const survived=await evaluate(fixture.session,"chrome.storage.session.get('fixtureCheckpoint').then(r=>Object.hasOwn(r,'fixtureCheckpoint'))");
   if(survived!==false)throw new Error('临时浏览器重启后的合成会话状态仍存在');
-  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名进度；另一虚构域名直连收到 HTTP 503 后回代理；两个虚构 HTTPS 地址各 8 次对照，服务端确认直连 8 次、代理 8 次；第三个域名经真实间隔学习（期间测试页显式保持后台运行）后，面板交错对照并由服务端确认各 4 次代理与直连，耗时报告=${learnedReport}；慢请求中途取消后智能配置已恢复；强制停止对照中途的产品后台并唤醒后，普通配置恢复、会话日志清除，面板显示后台重启提示；仅测试副本的合成会话快照在后台停止后可回放、临时浏览器重启后消失；模拟声明下的保守回放丢弃直连样本并拒绝未确认覆盖。快照和模拟控制声明均未接入产品。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
+  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名进度；另一虚构域名直连收到 HTTP 503 后回代理；两个虚构 HTTPS 地址各 8 次对照，服务端确认直连 8 次、代理 8 次；第三个域名经真实间隔学习（期间测试页显式保持后台运行）后，面板交错对照并由服务端确认各 4 次代理与直连，耗时报告=${learnedReport}；慢请求中途取消后智能配置已恢复；强制停止对照中途的产品后台并唤醒后，普通配置恢复、会话日志清除，面板显示后台重启提示；仅测试副本的合成会话快照在后台停止后可回放、临时浏览器重启后消失；模拟声明下的保守回放丢弃直连样本并拒绝未确认覆盖；模拟版本与中断标记拒绝过期快照。快照和模拟控制声明均未接入产品。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
 } catch(error){console.error(`隔离 Edge 产品试用版可选权限对照未完成：${error.message}`);process.exitCode=1;}
 finally {cdp?.close();if(child?.pid && child.exitCode===null && child.signalCode===null){const exited=new Promise(resolve=>child.once('exit',resolve));child.kill('SIGTERM');await timeout(exited,3000,'停止超时').catch(()=>child.kill('SIGKILL'));}for(const s of servers){s.closeAllConnections();await new Promise(resolve=>s.close(resolve));}if(dir)await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200}).catch(()=>{});}
