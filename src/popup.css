@@ -961,3 +961,8 @@ html.full-page .mode-panel { padding: 22px; }
 .smart-beta-compare textarea { display:block; width:100%; box-sizing:border-box; margin-top:6px; padding:8px; color:inherit; background:var(--surface); border:1px solid var(--line); border-radius:8px; resize:vertical; font:inherit; }
 .smart-beta-compare .backup-actions { margin-top:10px; }
 .smart-beta-compare-result { margin-top:8px; line-height:1.55; }
+
+.smart-beta-result-card { margin: 10px 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow-wrap: anywhere; }
+.smart-beta-result-card strong { display: block; }
+.smart-beta-result-card button { margin-top: 4px; }
+.smart-beta-result-card button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

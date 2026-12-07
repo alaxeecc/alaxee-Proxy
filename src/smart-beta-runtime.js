@@ -12,7 +12,7 @@ import {compareTargets,probeComparisonTarget,validateComparisonTargets} from './
 export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isRegularTab,now=Date.now,probe=probeComparisonTarget,learningStore=null}) {
   if (!writer || typeof readSettings!=='function' || typeof hasPermissions!=='function' || typeof isRegularTab!=='function') throw new TypeError('invalid beta runtime dependencies');
   let generation=0, policy=null, observer=null, context=null, settings=null, expected=null, applying=false;
-  let status='off', observations=0, comparison=null, recoveryNotice=null;
+  let status='off', observations=0, comparison=null, recoveryNotice=null, recommendations=null;
   let memoryEnabled=false,memoryLoaded=0,memoryFailed=false,saveTimer=null,saveQueue=Promise.resolve();
   const getStatus=()=>({status,active:status==='active',observations,memoryEnabled,memoryLoaded,memoryFailed,...(recoveryNotice?{recoveryNotice}:{}),
     ...(status==='active' && policy ? {progress:policy.summary(context,now()),updating:applying,comparing:comparison!==null} : {})});
@@ -52,7 +52,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     generation++;
     if(saveTimer!==null){clearTimeout(saveTimer);saveTimer=null;}
     memoryEnabled=false;memoryLoaded=0;
-    comparison?.abort();comparison=null;
+    comparison?.abort();comparison=null;recommendations=null;
     observer?.invalidate();
     observer=null;policy=null;context=null;settings=null;expected=null;applying=false;observations=0;
   }
@@ -150,7 +150,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     // temporarily applies to the whole regular browser configuration.
     const proxy=buildChromeProxyConfig({...settings,whitelist:[],blacklist:[],smartRoutingEnabled:false});
     const direct={mode:'direct'};
-    comparison=controller;observer.invalidate();applying=true;
+    recommendations=null;comparison=controller;observer.invalidate();applying=true;
     let report=null, failure='failed', restored=false;
     try {
       report=await compareTargets({targets:urls,signal:controller.signal,probe,
@@ -172,7 +172,25 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       }
     }
     if(!restored)return {status:'recovery-required'};
-    return report ? {status:'completed',results:report} : {status:failure};
+    if(report){recommendations={created:now(),rows:report.map((row,index)=>({host:new URL(urls[index]).hostname,choice:row.recommendation}))};return {status:'completed',results:report};}
+    return {status:failure};
+  }
+  async function applyRecommendation({target,consent}={}) {
+    if(consent!==true)return {status:'consent-required'};
+    if(status!=='active' || applying || comparison || !recommendations || !Number.isInteger(target))return {status:'not-ready'};
+    const token=generation, selected=recommendations.rows[target-1],at=now();
+    if(!selected || !['proxy','direct'].includes(selected.choice) || !Number.isSafeInteger(at) || at<recommendations.created || at-recommendations.created>5*60*1000)return {status:'expired'};
+    applying=true;
+    try {
+      if((await writer.verify()).status!=='owned' || token!==generation)throw new Error('control lost');
+      observer.invalidate();
+      if(!policy.setMeasuredRoute(selected.host,selected.choice,context,now())){applying=false;return {status:'unavailable'};}
+      await applyPlan(token);
+      if(token!==generation || status!=='active')return {status:'recovery-required'};
+      recommendations.rows[target-1]=null;scheduleLearning(token);
+      return {status:'applied',route:selected.choice};
+    } catch {if(token===generation){invalidate();status='recovery-required';}return {status:'recovery-required'};}
+    finally {if(token===generation)applying=false;}
   }
   function cancelComparison(){if(!comparison)return {status:'not-running'};comparison.abort();return {status:'cancelling'};}
   async function checkControl() {
@@ -196,6 +214,6 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     return observer[kind](details).catch(()=>{invalidate();status='recovery-required';return false;});
   }
   function routeForHost(host) {return status==='active' && policy ? policy.route(host,context,now()) : null;}
-  return {init,start,stop,manual,clearSavedLearning,compare,cancelComparison,checkControl,getStatus,routeForHost,before,headers,redirect,
+  return {init,start,stop,manual,clearSavedLearning,compare,applyRecommendation,cancelComparison,checkControl,getStatus,routeForHost,before,headers,redirect,
     complete:details=>finish(details,'complete'),error:details=>finish(details,'error')};
 }

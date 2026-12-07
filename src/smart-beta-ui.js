@@ -29,7 +29,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const progress=make('div',null,'smart-beta-progress');progress.hidden=true;
   const comparePanel=make('div',null,'smart-beta-compare');
   comparePanel.append(make('strong','直连与代理对比（手动）'));
-  comparePanel.append(make('p','仅对你控制且允许测试的 HTTPS 地址发起 GET，不带登录凭据；每个地址通过直连和代理各发起 3 次请求，最多 3 个地址；浏览器或代理可能自行重试。会交替切换整个浏览器的普通代理配置，可能影响其他页面及 InPrivate；请在独立配置中关闭其他页面。测试结束后恢复智能配置；结果仅供参考，不会自动修改分流规则。'));
+  comparePanel.append(make('p','仅对你控制且允许测试的 HTTPS 地址发起 GET，不带登录凭据；每个地址通过直连和代理各发起 3 次请求，最多 3 个地址；浏览器或代理可能自行重试。会交替切换整个浏览器的普通代理配置，可能影响其他页面及 InPrivate；请在独立配置中关闭其他页面。测试结束后恢复智能配置。结果不会自动应用；你可以单独点击应用到该域名。'));
   comparePanel.append(make('p','测试地址可能收到真实 IP、DNS 或 TLS 信息；请求可能有副作用。仅输入不含密码、查询或片段的地址，不跟随跳转，单次超过 8 秒、错误或超过 2 MB 记为失败。地址可能经 DNS 解析到内网，需自行确认；代理模式是浏览器配置，不证明真实出口。'));
   const targetLabel=make('label','测试地址（每行一个，最多三个）');targetLabel.htmlFor='smart-beta-targets';
   const targets=make('textarea');targets.id='smart-beta-targets';targets.rows=3;targets.placeholder='https://example.com/';targets.spellcheck=false;
@@ -100,8 +100,20 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
         const failureText=s=>s.failures ? `（失败：HTTP ${s.failuresByReason?.http??0}，超时 ${s.failuresByReason?.timeout??0}，超限 ${s.failuresByReason?.oversize??0}，网络或跳转 ${s.failuresByReason?.network??0}）` : '';
         const labels={proxy:'建议使用代理',direct:'建议使用直连',none:'两条路线均未测通'};
         const samples=s=>s.samples.map(ms=>ms===null?'失败':`${ms} ms`).join('、');
-        const rows=result.results.map(r=>make('p',`地址 ${r.target}：代理 ${r.proxy.successes}/3 成功，中位耗时 ${r.proxy.medianMs??'—'} ms（${samples(r.proxy)}）${failureText(r.proxy)}；直连 ${r.direct.successes}/3 成功，中位耗时 ${r.direct.medianMs??'—'} ms（${samples(r.direct)}）${failureText(r.direct)}。${labels[r.recommendation]??'无法给出建议'}。`));
-        compareResult.replaceChildren(description,...rows,make('p','建议只针对本次请求，不会自动更改规则；浏览器代理配置不等于已确认实际出口。直连可能暴露真实网络地址，网络变化后可重新测试。'));
+        const rows=result.results.map((r,i)=>{
+          const row=make('div',null,'smart-beta-result-card');let host='';try{host=new URL(lines[i]).hostname;}catch{}
+          row.append(make('strong',`地址 ${r.target}：${host}`),make('p',`代理 ${r.proxy.successes}/3 成功，中位耗时 ${r.proxy.medianMs??'—'} ms（${samples(r.proxy)}）${failureText(r.proxy)}。`),make('p',`直连 ${r.direct.successes}/3 成功，中位耗时 ${r.direct.medianMs??'—'} ms（${samples(r.direct)}）${failureText(r.direct)}。`),make('p',labels[r.recommendation]??'无法给出建议'));
+          if(['proxy','direct'].includes(r.recommendation)){
+            const apply=make('button',`应用${r.recommendation==='direct'?'直连':'代理'}建议`,'secondary-button');apply.type='button';
+            const message=make('p','','microcopy');message.setAttribute('role','status');
+            apply.addEventListener('click',()=>{apply.disabled=true;message.textContent='正在应用…';send({type:'SMART_BETA_APPLY_COMPARISON',target:r.target,consent:true},outcome=>{
+              message.textContent=outcome?.status==='applied'?'已应用，最长一小时；停止或后台重启后失效。':outcome?.status==='expired'?'结果已过期，请重新测试。':outcome?.status==='recovery-required'?'应用失败，请停止试用并检查代理设置。':'未能应用，请重新测试并检查试用状态。';
+              refresh();
+            });});row.append(apply,message);
+          }
+          return row;
+        });
+        compareResult.replaceChildren(description,...rows,make('p','应用后影响该域名所有请求（包括 POST，可能影响 InPrivate），最长一小时；直连可能暴露真实网络地址。停止试用或后台重启后失效。浏览器配置不保证实际出口。'));
       }else compareResult.textContent=({cancelled:'测试已取消，已尝试恢复智能配置。', 'invalid-targets':'地址无效：请填 1 至 3 个不同的 HTTPS 地址，不含查询、片段、凭据或端口。', 'not-ready':'请先开启智能试用并等待配置更新完成。', 'recovery-required':'测试中断或恢复未确认，请立即停止试用并检查浏览器代理设置。'})[result?.status]??'测试未完成；已尝试恢复智能配置，请检查代理设置。';
       refresh();
     });

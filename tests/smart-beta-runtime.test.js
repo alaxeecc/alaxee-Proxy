@@ -186,3 +186,25 @@ test('local data survives worker reinitialization after a completed checkpoint w
   assert.equal(f.runtime.getStatus().memoryLoaded,1);assert.equal(f.runtime.getStatus().progress.proxySamples,1);
   await f.runtime.stop();
 });
+
+test('user can apply a fresh comparison to its tested domain only; stop restores ordinary configuration',async()=>{
+  let f;f=setup(async()=>({ok:true,ms:f.config.mode==='direct'?100:300}));
+  await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  const smart=structuredClone(f.config),result=await f.runtime.compare({targets:['https://site.example/path'],consent:true});
+  assert.equal(result.results[0].recommendation,'direct');assert.deepEqual(f.config,smart);
+  assert.equal((await f.runtime.applyRecommendation({target:1})).status,'consent-required');
+  assert.equal((await f.runtime.applyRecommendation({target:1,consent:true})).status,'applied');
+  assert.equal(route(f.config,'site.example',f.clock),'DIRECT');
+  assert.equal(route(f.config,'other.example',f.clock),'PROXY 127.0.0.1:7890');
+  assert.equal((await f.runtime.applyRecommendation({target:1,consent:true})).status,'expired');
+  await f.runtime.stop();assert.deepEqual(f.config,f.baseline);
+});
+
+test('comparison recommendation expires and cannot override foreign control',async()=>{
+  const f=setup(async()=>({ok:true,ms:100}));await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  await f.runtime.compare({targets:['https://site.example/'],consent:true});f.advance(300001);
+  assert.equal((await f.runtime.applyRecommendation({target:1,consent:true})).status,'expired');
+  await f.runtime.compare({targets:['https://site.example/'],consent:true});
+  const foreign={mode:'direct'};f.config=foreign;
+  assert.equal((await f.runtime.applyRecommendation({target:1,consent:true})).status,'recovery-required');assert.deepEqual(f.config,foreign);
+});

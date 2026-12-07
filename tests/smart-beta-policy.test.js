@@ -359,3 +359,24 @@ test('invalid learning data never partially replaces existing policy',()=>{
   }
   assert.equal(createSmartBetaPolicy().importLearning(snap,context,base+10+24*60*60*1000),false);
 });
+
+test('explicit comparison choice is limited to a domain and expires or rolls back on observed network failure',()=>{
+  const p=createSmartBetaPolicy();
+  assert.equal(p.setMeasuredRoute(host,'direct',context,base),true);
+  assert.equal(p.route(host,context,base),'direct');
+  assert.equal(p.route('other.example.com',context,base),'proxy');
+  assert.equal(p.observe(sample('direct'),context,base+1),true);
+  assert.equal(p.route(host,context,base+1),'direct');
+  assert.equal(p.observe(sample('direct',{result:'failure'}),context,base+2),true);
+  assert.equal(p.route(host,context,base+2),'proxy');
+  assert.equal(p.setMeasuredRoute(host,'direct',context,base+3),true);
+  assert.equal(p.route(host,context,base+3+DECISION_MS),'proxy');
+  assert.equal(p.setMeasuredRoute('127.0.0.1','direct',context,base+4+DECISION_MS),false);
+});
+
+test('measured direct choice is not revived by saved learning',()=>{
+  const p=createSmartBetaPolicy();p.setMeasuredRoute(host,'direct',context,base);
+  const data=p.exportLearning(context,base+1),restored=createSmartBetaPolicy();
+  assert.equal(restored.importLearning(data,context,base+2),true);
+  assert.equal(restored.route(host,context,base+2),'proxy');
+});

@@ -161,7 +161,7 @@ function refreshNow() {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (sender.id === chrome.runtime.id && ['SMART_BETA_STATUS','SMART_BETA_START','SMART_BETA_STOP','SMART_BETA_CLEAR_LEARNING','SMART_BETA_COMPARE','SMART_BETA_COMPARE_CANCEL','MANUAL_PROXY_WRITE'].includes(message?.type)) {
+  if (sender.id === chrome.runtime.id && ['SMART_BETA_STATUS','SMART_BETA_START','SMART_BETA_STOP','SMART_BETA_CLEAR_LEARNING','SMART_BETA_COMPARE','SMART_BETA_APPLY_COMPARISON','SMART_BETA_COMPARE_CANCEL','MANUAL_PROXY_WRITE'].includes(message?.type)) {
     smartBeta.handle(message).then(result => { if (message.type !== 'SMART_BETA_STATUS') scheduleRefresh(); sendResponse(result); }, () => sendResponse({status:'failed'}));
     return true;
   }

@@ -70,7 +70,7 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
       // the first later proxy observation. Established decisions instead age
       // out for normal re-evaluation.
       if (record.trial) { record.cooldownUntil = now + COOLDOWN_MS; record.trialCount = 0; }
-      record.route = 'proxy'; record.createdAt = 0; record.expiresAt = 0; record.trial = false;
+      record.route = 'proxy'; record.createdAt = 0; record.expiresAt = 0; record.trial = false; record.measured = false;
     }
   }
   function directIsBetter(record) {
@@ -131,7 +131,7 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
       record.lastObservedAt = now;
       recordOutcome(record, sample, now);
       if (sample.route === 'direct') {
-        record.route = 'proxy'; record.trial = false; record.createdAt = 0; record.expiresAt = 0;
+        record.route = 'proxy'; record.trial = false; record.measured = false; record.createdAt = 0; record.expiresAt = 0;
         record.cooldownUntil = now + COOLDOWN_MS;
         record.trialCount = 0;
         record.groups.clear();
@@ -164,7 +164,7 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
         record.cooldownUntil = now + COOLDOWN_MS;
         record.trialCount = 0;
       }
-    } else if (sample.route === 'direct' && !directIsBetter(record)) {
+    } else if (sample.route === 'direct' && !record.measured && !directIsBetter(record)) {
       // The trial winner may stop being faster as more samples arrive.
       record.route = 'proxy'; record.createdAt = 0; record.expiresAt = 0;
       record.cooldownUntil = now + COOLDOWN_MS;
@@ -194,6 +194,22 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
     if (record.route !== 'direct' || !record.trial) return false;
     record.route = 'proxy'; record.trial = false; record.createdAt = 0; record.expiresAt = 0;
     record.cooldownUntil = now + COOLDOWN_MS; record.trialCount = 0;
+    return true;
+  }
+  // A user can explicitly adopt a fresh manual comparison for this domain.
+  // Direct expires in one hour and any observed direct failure cancels it;
+  // neither the choice nor its direct route is revived after worker restart.
+  function setMeasuredRoute(host,choice,context,now) {
+    if(!activate(context,now) || !hostValid(host) || !['proxy','direct'].includes(choice))return false;
+    let record=records.get(host);
+    if(!record){
+      if(records.size>=LIMIT)return false;
+      record={lastTrialAt:null,lastObservedAt:now,groups:new Map(),outcomes:new Map()};records.set(host,record);
+    }
+    record.route=choice;record.trial=false;record.measured=choice==='direct';
+    record.createdAt=choice==='direct'?now:0;record.expiresAt=choice==='direct'?now+DECISION_MS:0;
+    record.cooldownUntil=choice==='proxy'?now+COOLDOWN_MS:0;record.trialCount=0;
+    record.lastObservedAt=now;record.groups.clear();record.outcomes.clear();
     return true;
   }
   function directSnapshot(context, now) {
@@ -300,7 +316,7 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
     records.clear();for(const [host,record] of draft)records.set(host,record);
     epoch=context.epoch;lastTime=now;return true;
   }
-  return { route, observe, startTrial, abandonTrial, directSnapshot, summary, exportLearning, importLearning, get size() { return records.size; } };
+  return { route, observe, startTrial, abandonTrial, setMeasuredRoute, directSnapshot, summary, exportLearning, importLearning, get size() { return records.size; } };
 }
 
 /** Smart-mode simulation deliberately ignores conventional whitelist/blacklist. */

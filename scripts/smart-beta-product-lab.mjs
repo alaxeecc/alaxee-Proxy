@@ -151,6 +151,17 @@ try {
   if(!report.includes('代理 3/3 成功') || !report.includes('直连 3/3 成功'))throw new Error('对照请求未全部成功: '+report);
   const routeCounts={proxy:comparisonRoutes.filter(x=>x==='proxy').length,direct:comparisonRoutes.filter(x=>x==='direct').length};
   if(routeCounts.proxy!==6 || routeCounts.direct!==6)throw new Error('隔离测试实际路线不符 '+JSON.stringify(routeCounts));
+  // Explicitly apply the first displayed recommendation through the real UI,
+  // then verify the next request's route at the instrumented HTTPS server.
+  const chosen=await evaluate(panel.session,"(()=>{const c=document.querySelector('.smart-beta-result-card');const b=c?.querySelector('button');if(!b)return null;const route=b.textContent.includes('直连')?'direct':'proxy';b.click();return route})()",true);
+  if(!['proxy','direct'].includes(chosen))throw new Error('未显示应用建议按钮');
+  await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-result-card [role=status]')?.textContent.includes('已应用')"),'应用建议');
+  const beforeApplyRequest=comparisonRoutes.length;
+  const verifyPage=await page('https://probe.example/verify-apply');
+  try {await until(()=>comparisonRoutes.length>beforeApplyRequest,'应用后请求');
+    const actual=comparisonRoutes.slice(beforeApplyRequest);
+    if(actual.length!==1 || actual[0]!==chosen)throw new Error('应用后请求路径不符 '+JSON.stringify({chosen,actual}));
+  } finally {await cdp.send('Target.closeTarget',{targetId:verifyPage.target}).catch(()=>{});}
   // Real production policy timing: three independent direct trials, with its
   // full one-minute minimum between trials, followed by the actual UI compare.
   const learned=matrixPages['learn.example'];
