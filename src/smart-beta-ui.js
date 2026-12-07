@@ -15,7 +15,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   ]) warning.append(make('p',text));
   const row=make('label',null,'check-row');
   const consent=make('input');consent.type='checkbox';const check=make('span',null,'custom-check');check.setAttribute('aria-hidden','true');row.append(consent,check,make('span','我已了解并接受以上风险'));
-  const memoryWarning=make('p','可选：将学习数据保存在本机，供之后重新开启试用时使用。数据包含访问过的域名、资源类型、耗时、成功或失败及时间，可能暴露浏览习惯；不保存完整网址、页面内容或账号字段，不会同步；域名本身也可能包含个人信息。记录保留到手动清除，超过 24 小时不用于学习。后台重启后试用仍会停止，需要重新开启并勾选保存；最近一次保存前的数据可能丢失。旧直连决定不会直接恢复，但历史样本可能不适合当前网络，不能保证路线或隐私安全。','microcopy');
+  const memoryWarning=make('p','可选：将学习数据保存在本机，供之后重新开启试用时使用。数据包含访问过的域名、资源类型、粗略大小范围、耗时、成功或失败及时间，可能暴露浏览习惯；不保存完整网址、页面内容或账号字段，不会同步；域名本身也可能包含个人信息。记录保留到手动清除，超过 24 小时不用于学习。后台重启后试用仍会停止，需要重新开启并勾选保存；最近一次保存前的数据可能丢失。旧直连决定不会直接恢复，但历史样本可能不适合当前网络，不能保证路线或隐私安全。','microcopy');
   const memoryRow=make('label',null,'check-row');const memoryConsent=make('input');memoryConsent.type='checkbox';
   const memoryCheck=make('span',null,'custom-check');memoryCheck.setAttribute('aria-hidden','true');
   memoryRow.append(memoryConsent,memoryCheck,make('span','我同意在本机保存并恢复学习数据'));
@@ -65,7 +65,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
       );
     }
     compareButton.disabled=busy || status!=='active' || result?.comparing===true;cancelButton.disabled=result?.comparing!==true;
-    start.disabled=busy || status!=='off';stop.disabled=busy || !['active','starting','recovery-required'].includes(status);revoke.disabled=busy || status==='active' || status==='starting';clearLearning.disabled=busy || status!=='off';}
+    start.disabled=busy || status!=='off';stop.disabled=busy || !['active','starting','recovery-required'].includes(status);revoke.disabled=busy || status==='active' || status==='starting';clearLearning.disabled=busy || !['off','recovery-required'].includes(status);}
   function refresh(){if(!alive)return;send({type:'SMART_BETA_STATUS'},display);}
   const timer=setInterval(refresh,2000);
   window.addEventListener('pagehide',()=>{alive=false;clearInterval(timer);if(lastStatus==='active')send({type:'SMART_BETA_COMPARE_CANCEL'},()=>{});},{once:true});

@@ -40,9 +40,9 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     },1000);
   }
   async function clearSavedLearning() {
-    if(status!=='off' || !learningStore)return {status:'not-ready'};
+    if(!['off','recovery-required'].includes(status) || !learningStore)return {status:'not-ready'};
     const operation=saveQueue.catch(()=>{}).then(async()=>{
-      if(status!=='off')return {status:'not-ready'};
+      if(!['off','recovery-required'].includes(status))return {status:'not-ready'};
       try {await learningStore.clear();return {status:'cleared'};}catch{return {status:'failed'};}
     });
     saveQueue=operation.then(()=>{},()=>{});
