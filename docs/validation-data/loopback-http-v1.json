@@ -1,0 +1,1733 @@
+{
+  "protocol": "loopback-http-observer-v1",
+  "results": [
+    {
+      "scenario": "direct-faster",
+      "replicate": 0,
+      "choice": "direct",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "direct",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 181.52360199999998
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 16.21635399999991
+        },
+        "reason": "latency"
+      },
+      "phase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 1,
+        "cooldowns": 0,
+        "timing": {
+          "proxyCount": 5,
+          "directCount": 7,
+          "proxyMedianMs": 183,
+          "directMedianMs": 17
+        }
+      },
+      "received": {
+        "training": {
+          "proxy": 5,
+          "direct": 7
+        },
+        "holdout": {
+          "proxy": 8,
+          "direct": 8
+        }
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 189.134863
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 182.630495
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 182.40155799999997
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 17.077113000000054
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 182.65041299999996
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 16.9602450000001
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 181.66613900000004
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 16.52513500000009
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 17.159450000000106
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 16.490275999999994
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 16.146062999999913
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 16.16920200000004
+        }
+      ],
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 182.64681499999983,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 180.53418199999987,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 181.65662599999996,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 181.52789699999994,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 181.65771599999994,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 181.37063400000034,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 181.51930700000003,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 181.360588,
+            "marker": 80
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 16.377832000000126,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 16.195355999999947,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 16.12661099999991,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 16.06382499999995,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 16.56033699999989,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 16.208267999999862,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 16.30855399999973,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 16.22443999999996,
+            "marker": 68
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "direct-faster",
+      "replicate": 1,
+      "choice": "direct",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "direct",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 181.5050205
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 16.242769999999837
+        },
+        "reason": "latency"
+      },
+      "phase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 1,
+        "cooldowns": 0,
+        "timing": {
+          "proxyCount": 5,
+          "directCount": 7,
+          "proxyMedianMs": 182,
+          "directMedianMs": 16
+        }
+      },
+      "received": {
+        "training": {
+          "proxy": 5,
+          "direct": 7
+        },
+        "holdout": {
+          "proxy": 8,
+          "direct": 8
+        }
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 181.63896399999976
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 181.5913599999999
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 181.63092400000005
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 16.210653999999977
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 181.4906179999998
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 16.17192699999987
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 181.57463400000006
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 16.904778999999962
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 16.084973999999875
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 16.098954999999933
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 16.215614999999616
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 16.14701799999966
+        }
+      ],
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 180.80428699999993,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 181.5389049999999,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 181.5893500000002,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 181.47113600000012,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 181.36564999999973,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 181.70791999999983,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 180.572545,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 181.5643229999996,
+            "marker": 80
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 16.472076000000015,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 16.456977999999708,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 16.186107999999876,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 16.160069000000476,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 15.981731000000764,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 16.222209999999905,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 16.2644250000003,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 16.26332999999977,
+            "marker": 68
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "direct-faster",
+      "replicate": 2,
+      "choice": "direct",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "direct",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 181.4325514999996
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 16.306076500000017
+        },
+        "reason": "latency"
+      },
+      "phase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 1,
+        "cooldowns": 0,
+        "timing": {
+          "proxyCount": 5,
+          "directCount": 7,
+          "proxyMedianMs": 182,
+          "directMedianMs": 16
+        }
+      },
+      "received": {
+        "training": {
+          "proxy": 5,
+          "direct": 7
+        },
+        "holdout": {
+          "proxy": 8,
+          "direct": 8
+        }
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 181.47853000000032
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 181.6027750000003
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 181.77321099999972
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 16.216309000000365
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 181.5340270000006
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 16.723892999999407
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 181.42415700000038
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 15.280080000000453
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 16.119445999999698
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 16.171658999999636
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 16.37804700000015
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 16.239427000000433
+        }
+      ],
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 181.50532799999928,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 181.41906599999948,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 180.82082599999922,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 181.4460369999997,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 181.56996100000015,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 181.4134729999996,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 180.6414450000002,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 181.70659100000012,
+            "marker": 80
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 16.227468000000044,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 15.402540999999474,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 16.369474000000082,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 16.223823999999695,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 16.485421999999744,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 16.306037999999717,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 16.306115000000318,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 16.38296200000059,
+            "marker": 68
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "proxy-faster",
+      "replicate": 0,
+      "choice": "proxy",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "proxy",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 16.289386999999806
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 181.59110699999928
+        },
+        "reason": "latency"
+      },
+      "phase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 3,
+          "proxyMedianMs": 16,
+          "directMedianMs": 181
+        }
+      },
+      "received": {
+        "training": {
+          "proxy": 9,
+          "direct": 3
+        },
+        "holdout": {
+          "proxy": 8,
+          "direct": 8
+        }
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.381193999999596
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.38507800000025
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.293024999999943
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 181.9780899999996
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.33716100000038
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 181.26117899999917
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.6611099999991
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 181.4438769999997
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.222873000000618
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.192113000000973
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.177771999999095
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.04306600000018
+        }
+      ],
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 16.01748100000077,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 16.287422999999762,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 16.29135099999985,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 16.498704999999973,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 16.194696000000476,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 16.38402599999972,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 16.25149599999895,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 16.321766000000935,
+            "marker": 80
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 180.25182200000017,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 186.70166299999983,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 181.4839639999991,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 181.43891499999881,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 181.78049800000008,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 181.70162600000003,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 181.69824999999946,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 181.37888300000122,
+            "marker": 68
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "proxy-faster",
+      "replicate": 1,
+      "choice": "proxy",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "proxy",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 16.057803000000604
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 181.46923200000037
+        },
+        "reason": "latency"
+      },
+      "phase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 3,
+          "proxyMedianMs": 16,
+          "directMedianMs": 181
+        }
+      },
+      "received": {
+        "training": {
+          "proxy": 9,
+          "direct": 3
+        },
+        "holdout": {
+          "proxy": 8,
+          "direct": 8
+        }
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.336905000000115
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.6259710000013
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 19.20138699999916
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 186.67099600000074
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.212822999999844
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 181.42646299999979
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.134820999999647
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 181.4042819999995
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 15.354867000000013
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.18368499999997
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.090913
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 15.291251999999076
+        }
+      ],
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 16.046172000000297,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 14.836373000000094,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 16.588684000000285,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 18.43304299999909,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 15.269189000000551,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 16.256509999999253,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 16.04389699999956,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 16.06943400000091,
+            "marker": 80
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 181.47802899999988,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 181.29806800000006,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 181.50377200000003,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 181.43477600000006,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 181.59912500000064,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 181.4932749999989,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 181.38151499999913,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 181.46043500000087,
+            "marker": 68
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "proxy-faster",
+      "replicate": 2,
+      "choice": "proxy",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "proxy",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 16.10735349999868
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 181.44672899999932
+        },
+        "reason": "latency"
+      },
+      "phase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 3,
+          "proxyMedianMs": 16,
+          "directMedianMs": 181
+        }
+      },
+      "received": {
+        "training": {
+          "proxy": 9,
+          "direct": 3
+        },
+        "holdout": {
+          "proxy": 8,
+          "direct": 8
+        }
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.09313900000052
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 17.739417999999205
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.12960000000021
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 181.4329290000005
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.206076000000394
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 181.50861600000098
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.685836000000563
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 181.42401100000097
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.215970999999627
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.186752000001434
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.303773999999976
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 16.266791000000012
+        }
+      ],
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 16.166095999999015,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 16.121314999998503,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 16.093391999998858,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 16.03091300000051,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 15.914021999999022,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 16.39685399999871,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 15.878875999998854,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 16.22865499999898,
+            "marker": 80
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 181.47712300000057,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 181.4421229999989,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 181.33165299999928,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 180.54199599999993,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 181.25203600000168,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 181.45133499999974,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 181.65224900000067,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 181.5786189999999,
+            "marker": 68
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "similar",
+      "replicate": 0,
+      "choice": "proxy",
+      "grade": "unresolved",
+      "oracle": {
+        "preference": "neutral",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 31.340705499999785
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 31.316153499999928
+        },
+        "reason": "similar"
+      },
+      "phase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 3,
+          "proxyMedianMs": 31,
+          "directMedianMs": 31
+        }
+      },
+      "received": {
+        "training": {
+          "proxy": 9,
+          "direct": 3
+        },
+        "holdout": {
+          "proxy": 8,
+          "direct": 8
+        }
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.311681999999564
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.39253800000006
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.45543700000053
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 31.241667000000234
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.182817999999315
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 31.259181999999782
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.353298999998515
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 31.199925999999323
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.4955030000001
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.33479399999851
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.648495999999795
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.194187999999485
+        }
+      ],
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 31.294654000001174,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.49244699999872,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.36828500000047,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.26575899999989,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.370096000000558,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.383246999999756,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.3131259999991,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.226540999999997,
+            "marker": 80
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 31.350876000000426,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 31.27219200000036,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 31.28143099999943,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 31.23615399999835,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 31.56592500000079,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 31.477655999999115,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 30.230384999998932,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 31.422034999999596,
+            "marker": 68
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "similar",
+      "replicate": 1,
+      "choice": "proxy",
+      "grade": "unresolved",
+      "oracle": {
+        "preference": "neutral",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 31.24055700000099
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 31.305927500000507
+        },
+        "reason": "similar"
+      },
+      "phase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 3,
+          "proxyMedianMs": 31,
+          "directMedianMs": 31
+        }
+      },
+      "received": {
+        "training": {
+          "proxy": 9,
+          "direct": 3
+        },
+        "holdout": {
+          "proxy": 8,
+          "direct": 8
+        }
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.19390899999962
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.66704899999968
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.203875999999582
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 31.20740399999886
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.209125000001222
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 31.247919999999795
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.37750600000072
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 31.246187000000646
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.27105500000107
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.2583369999993
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.228949000000284
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.14407399999982
+        }
+      ],
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 31.218541000000187,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.223848999999973,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.22291100000075,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.425434999999197,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.323825000001307,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.22953100000086,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.281467000000703,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.25158300000112,
+            "marker": 80
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 31.180873000001156,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 31.334050000001298,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 31.819018000000142,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 31.3726659999993,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 31.277804999999717,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 31.13065600000118,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 31.220954000000347,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 31.371046000000206,
+            "marker": 68
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "similar",
+      "replicate": 2,
+      "choice": "proxy",
+      "grade": "unresolved",
+      "oracle": {
+        "preference": "neutral",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 31.22997850000138
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 31.24130999999943
+        },
+        "reason": "similar"
+      },
+      "phase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 3,
+          "proxyMedianMs": 31,
+          "directMedianMs": 31
+        }
+      },
+      "received": {
+        "training": {
+          "proxy": 9,
+          "direct": 3
+        },
+        "holdout": {
+          "proxy": 8,
+          "direct": 8
+        }
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.108258999996906
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.227811000000656
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.322330999999394
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 31.28659399999742
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.232480999999098
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 31.49786799999856
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.537857000002987
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 31.353738000001613
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.36359799999991
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.23062899999786
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.370480999998108
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 31.23026299999765
+        }
+      ],
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 31.227803000001586,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.223212999997486,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.162059999998746,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.239219999999477,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.27969700000176,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.251460999999836,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.232154000001174,
+            "marker": 80
+          },
+          {
+            "success": true,
+            "ms": 31.218840999998065,
+            "marker": 80
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 31.23242400000163,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 31.20026400000279,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 31.28285799999867,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 31.256929999999556,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 31.196658000000753,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 31.525620000000345,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 31.25019599999723,
+            "marker": 68
+          },
+          {
+            "success": true,
+            "ms": 31.19081500000175,
+            "marker": 68
+          }
+        ]
+      }
+    }
+  ]
+}
