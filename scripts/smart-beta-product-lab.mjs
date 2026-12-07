@@ -162,6 +162,7 @@ try {
     const actual=comparisonRoutes.slice(beforeApplyRequest);
     if(actual.length!==1 || actual[0]!==chosen)throw new Error('应用后请求路径不符 '+JSON.stringify({chosen,actual}));
   } finally {await cdp.send('Target.closeTarget',{targetId:verifyPage.target}).catch(()=>{});}
+  await cdp.send('Target.activateTarget',{targetId:panel.target});
   // Real production policy timing: three independent direct trials, with its
   // full one-minute minimum between trials, followed by the actual UI compare.
   const learned=matrixPages['learn.example'];
