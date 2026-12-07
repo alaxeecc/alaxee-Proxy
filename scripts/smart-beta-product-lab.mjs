@@ -193,11 +193,17 @@ try {
   if(wake?.s?.status!=='off'||wake.s.recoveryNotice!=='worker-restored'||wake.restored!==true||wake.journalCleared!==true)throw new Error('后台唤醒恢复未确认 '+JSON.stringify(wake));
   const checkpoint=await evaluate(fixture.session,"(async()=>{const m=await import('./scripts/smart-beta-checkpoint-lab.mjs');const {fixtureCheckpoint}=await chrome.storage.session.get('fixtureCheckpoint');return m.restoreFixtureCheckpoint(fixtureCheckpoint,Date.now())})()");
   if(checkpoint?.routes?.[0]?.route!=='proxy'||checkpoint.progress.proxySamples!==3||checkpoint.progress.directSamples!==1)throw new Error('合成会话样本回放失败');
+  const cautious=await evaluate(fixture.session,`(async()=>{const m=await import('./scripts/smart-beta-checkpoint-lab.mjs');const {fixtureCheckpoint}=await chrome.storage.session.get('fixtureCheckpoint');
+    const baseline={mode:'pac_script',pacScript:{data:'fixture-proxy',mandatory:true}};
+    const options={checkpoint:fixtureCheckpoint,now:Date.now(),baseline,journal:{pending:null,sequence:1,expected:baseline},
+      proxyState:{levelOfControl:'controlled_by_this_extension',value:baseline},checks:{consent:true,permissions:true,settingsUnchanged:true,eventCoverageConfirmed:true,networkContinuityConfirmed:true,sequence:1}};
+    const result=m.restoreProxyOnlyFixture(options);let rejected=false;try{m.restoreProxyOnlyFixture({...options,checks:{...options.checks,eventCoverageConfirmed:false}});}catch{rejected=true;}return {result,rejected};})()`);
+  if(cautious?.result?.routes?.[0]?.route!=='proxy'||cautious.result.progress.proxySamples!==3||cautious.result.progress.directSamples!==0||cautious.result.freshProxyRequired!==true||!cautious.rejected)throw new Error('仅代理侧合成恢复未满足保守条件');
   panel=await openPanel();
   await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-panel [role=status]')?.textContent.includes('后台重新启动')"),'后台恢复提示');
   await stop();await launch();fixture=await openFixture();
   const survived=await evaluate(fixture.session,"chrome.storage.session.get('fixtureCheckpoint').then(r=>Object.hasOwn(r,'fixtureCheckpoint'))");
   if(survived!==false)throw new Error('临时浏览器重启后的合成会话状态仍存在');
-  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名进度；另一虚构域名直连收到 HTTP 503 后回代理；两个虚构 HTTPS 地址各 8 次对照，服务端确认直连 8 次、代理 8 次；第三个域名经真实间隔学习（期间测试页显式保持后台运行）后，面板交错对照并由服务端确认各 4 次代理与直连，耗时报告=${learnedReport}；慢请求中途取消后智能配置已恢复；强制停止对照中途的产品后台并唤醒后，普通配置恢复、会话日志清除，面板显示后台重启提示；仅测试副本的合成会话快照在后台停止后可回放、临时浏览器重启后消失。该快照未接入产品。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
+  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名进度；另一虚构域名直连收到 HTTP 503 后回代理；两个虚构 HTTPS 地址各 8 次对照，服务端确认直连 8 次、代理 8 次；第三个域名经真实间隔学习（期间测试页显式保持后台运行）后，面板交错对照并由服务端确认各 4 次代理与直连，耗时报告=${learnedReport}；慢请求中途取消后智能配置已恢复；强制停止对照中途的产品后台并唤醒后，普通配置恢复、会话日志清除，面板显示后台重启提示；仅测试副本的合成会话快照在后台停止后可回放、临时浏览器重启后消失；模拟声明下的保守回放丢弃直连样本并拒绝未确认覆盖。快照和模拟控制声明均未接入产品。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
 } catch(error){console.error(`隔离 Edge 产品试用版可选权限对照未完成：${error.message}`);process.exitCode=1;}
 finally {cdp?.close();if(child?.pid && child.exitCode===null && child.signalCode===null){const exited=new Promise(resolve=>child.once('exit',resolve));child.kill('SIGTERM');await timeout(exited,3000,'停止超时').catch(()=>child.kill('SIGKILL'));}for(const s of servers){s.closeAllConnections();await new Promise(resolve=>s.close(resolve));}if(dir)await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200}).catch(()=>{});}
