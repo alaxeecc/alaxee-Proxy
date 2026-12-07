@@ -27,15 +27,22 @@ test('smart panel keeps important controls visible while folding supporting deta
     const panel=byClass(mount,'smart-beta-panel'),setup=byClass(panel,'smart-beta-setup');
     const comparison=byClass(panel,'smart-beta-compare'),progress=byClass(panel,'smart-beta-progress'),management=byClass(panel,'smart-beta-management');
     const risk=byClass(panel,'smart-beta-risk'),riskDetail=byText(panel,'查看权限与风险详情');
+    const summaryState=byClass(panel,'smart-beta-summary-state');
+    assert.equal(summaryState.textContent,'未开启');assert.equal(panel.open,false);
     assert.equal(setup.hidden,false);assert.equal(comparison.hidden,true);assert.equal(risk.hidden,false);
     assert.match(risk.textContent,/InPrivate/);assert.match(risk.textContent,/请求观察权限/);assert.ok(riskDetail);
     assert.equal(progress.hidden,true);assert.equal(management.open,false);
     status={status:'active',observations:1,progress:{domains:1,proxySamples:1,directSamples:0}};tick();
     assert.equal(setup.hidden,true);assert.equal(comparison.hidden,false);assert.equal(progress.hidden,false);assert.equal(progress.open,false);
+    assert.equal(summaryState.textContent,'试用中');
+    status={status:'active',memoryFailed:true};tick();assert.equal(summaryState.textContent,'试用中 · 保存失败');
+    status={status:'recovery-required'};tick();assert.equal(summaryState.textContent,'需检查设置');
+    status={};tick();assert.equal(summaryState.textContent,'状态未知');
+    status={status:'active'};tick();
     assert.equal(byText(panel,'停止试用并恢复普通设置').hidden,false);
     assert.match(comparison.children[1].textContent,/其他页面及 InPrivate/);
     byText(panel,'停止试用并恢复普通设置').click();
-    assert.equal(setup.hidden,false);assert.equal(comparison.hidden,true);assert.equal(progress.hidden,true);
+    assert.equal(setup.hidden,false);assert.equal(comparison.hidden,true);assert.equal(progress.hidden,true);assert.equal(summaryState.textContent,'未开启');
     pagehide();
   }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });

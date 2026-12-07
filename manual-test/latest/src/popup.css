@@ -950,6 +950,10 @@ html.full-page .mode-panel { padding: 22px; }
   padding: 12px;
 }
 .smart-beta-panel .panel-body { padding-top: 12px; }
+.smart-beta-panel > summary { cursor: pointer; gap: 8px; }
+.smart-beta-panel[open] > summary .chevron { transform: rotate(225deg) translate(-2px, -2px); }
+.smart-beta-panel > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+.smart-beta-summary-state { flex: 0 1 auto; color: var(--muted); font-family: var(--font-sans); font-size: var(--text-xs); font-weight: 700; text-align: right; }
 .smart-beta-panel .backup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .smart-beta-panel p { line-height: 1.55; }
 

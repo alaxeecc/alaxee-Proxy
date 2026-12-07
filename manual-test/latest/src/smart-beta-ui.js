@@ -3,7 +3,12 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   if (!mount) return;
   const make=(tag,text,className)=>{const el=document.createElement(tag);if(text)el.textContent=text;if(className)el.className=className;return el;};
   const panel=make('details',null,'smart-beta-panel');
-  const summary=make('summary','智能分流（试用）','section-heading compact-heading panel-summary');
+  const summary=make('summary',null,'section-heading compact-heading panel-summary');
+  const summaryTitle=make('span','智能分流（试用）');
+  const summaryState=make('span','状态读取中','smart-beta-summary-state');
+  const summaryMeta=make('span',null,'summary-meta');
+  const chevron=make('span',null,'chevron');chevron.setAttribute('aria-hidden','true');
+  summaryMeta.append(summaryState,chevron);summary.append(summaryTitle,summaryMeta);
   const body=make('div',null,'panel-body');
   const riskBrief=make('p','开启需要可选的网站访问和请求观察权限，会观察网站请求并可能直连；原有域名规则不生效。直连可能暴露真实地址，影响同域 POST 和 InPrivate，也不能保证立即回退。','smart-beta-risk');
   const warning=make('details',null,'smart-beta-details');
@@ -58,6 +63,8 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   let comparePending=false, cancelPending=false, resultShown=false, compareSequence=0;
   const send=(message,done)=>{try {api.runtime.sendMessage(message,result=>{const error=api.runtime.lastError;done(error ? null : result);});}catch{done(null);}};
   function display(result){const status=result?.status;
+    const summaryLabels={off:'未开启',active:'试用中',starting:'开启中',stopping:'停止中',recovering:'恢复检查中','recovery-required':'需检查设置'};
+    summaryState.textContent=status==='active' && result?.memoryFailed ? '试用中 · 保存失败' : (summaryLabels[status]??'状态未知');
     if(lastStatus==='active' && status!=='active'){
       compareSequence++;comparePending=false;cancelPending=false;resultShown=false;compareConsent.checked=false;
       compareResult.textContent='先开启智能试用并确保普通代理可用，再手动开始测试。';
