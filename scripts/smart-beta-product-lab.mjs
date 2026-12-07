@@ -157,7 +157,7 @@ try {
   let learnedReport,phase='load',matrixResults=[];
   try {
     async function learnFetch(host,n){const result=await evaluate(matrixPages[host].session,`fetch('/training?n=${n}',{cache:'no-store'}).then(r=>r.text())`);if(result!=='COMPARISON_FIXTURE')throw new Error('学习请求失败');await wait(400);}
-    async function inPac(host,expected){await until(()=>evaluate(fixture.session,`chrome.proxy.settings.get({incognito:false}).then(s=>s.value?.pacScript?.data?.includes(${JSON.stringify(' + host + :')})===${expected})`),'学习 PAC 更新 '+host,20000);}
+    async function inPac(host,expected){await until(()=>evaluate(fixture.session,`chrome.proxy.settings.get({incognito:false}).then(s=>s.value?.pacScript?.data?.includes(${JSON.stringify(String.fromCharCode(34)+host+String.fromCharCode(34)+':')})===${expected})`),'学习 PAC 更新 '+host,20000);}
     phase='three-proxy-samples';for(const host of matrixHosts)for(let i=0;i<3;i++)await learnFetch(host,i);
     for(const host of matrixHosts){phase=`first-direct-${host}`;await inPac(host,true);await learnFetch(host,3);await inPac(host,false);}
     for(let trial=1;trial<3;trial++){
@@ -168,7 +168,7 @@ try {
     }
     await until(()=>evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.status==='active' && s.progress?.decisions>=1)"),'暂定直连策略');
     for(const host of matrixHosts){
-      const choice=await evaluate(fixture.session,`chrome.proxy.settings.get({incognito:false}).then(s=>s.value?.pacScript?.data?.includes(${JSON.stringify(' + host + :')})?'direct':'proxy')`);
+      const choice=await evaluate(fixture.session,`chrome.proxy.settings.get({incognito:false}).then(s=>s.value?.pacScript?.data?.includes(${JSON.stringify(String.fromCharCode(34)+host+String.fromCharCode(34)+':')})?'direct':'proxy')`);
       const truth=oracle(holdouts[host].proxy,holdouts[host].direct);
       const grade=['direct','proxy'].includes(truth.preference)?(truth.preference===choice?'consistent':'inconsistent'):'unresolved';
       const training=matrixRoutes.filter(x=>x.host===host&&x.path.startsWith('/training'));
