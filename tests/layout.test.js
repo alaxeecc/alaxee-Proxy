@@ -326,3 +326,16 @@ test("rule search retains the native clear affordance and rule type uses toggle 
   assert.match(html, /class="rule-tabs" role="group"/);
   assert.match(html, /id="whitelistTab"[^>]*aria-pressed="true"/);
 });
+
+
+test("the clear control clearly applies to the entire list", () => {
+  assert.match(html, /id="clearRulesButton"[^>]*>清空全部<\/button>/);
+});
+
+test("bulk deletion asks for confirmation before changing stored rules", async () => {
+  const controller = await readFile(path.join(root, "src/popup-controller.js"), "utf8");
+  const body = controller.slice(controller.indexOf("async function clearActiveRules()"), controller.indexOf("async function addCurrentRule("));
+  assert.match(body, /if \(!window\.confirm\(describeClearRules\(key, removed\.length, ruleSearch\)\)\) return;/);
+  assert.ok(body.indexOf("window.confirm") < body.indexOf("noteRemovals("));
+  assert.ok(body.indexOf("window.confirm") < body.indexOf("await commit("));
+});

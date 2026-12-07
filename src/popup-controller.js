@@ -51,6 +51,7 @@ import {
   applyPastedAddress,
   clearRestorePlan,
   createUi,
+  describeClearRules,
   renderConnectionFields,
   renderCurrentPage as renderCurrentPageView,
   renderCollapsedPanels as renderCollapsedPanelsView,
@@ -482,7 +483,7 @@ async function removeDomainRule(host, type) {
     };
     sendNotice(`${host} 已从${RULE_LABELS[key]}移除`, "success", {
       label: "撤销",
-      run: () => void restore()
+      run: () => void restore().catch(reportRuleError)
     });
   }
 }
@@ -492,9 +493,9 @@ async function clearActiveRules() {
   const removed = [...settings[key]];
   if (removed.length === 0) return;
 
-  // Clearing is a single click that destroys a whole list. Undo is offered afterwards
-  // rather than a modal beforehand: a modal on every clear becomes a rubber stamp,
-  // while undo catches the mistake when it actually happens.
+  // A filtered view can hide most of the list; confirm the full scope before
+  // deleting it. Undo remains available after the operation succeeds.
+  if (!window.confirm(describeClearRules(key, removed.length, ruleSearch))) return;
   noteRemovals(removed.map((entry) => entry.host));
   await commit({ [key]: [] }, `${RULE_LABELS[key]}已清空`);
   renderRules();
@@ -510,7 +511,7 @@ async function clearActiveRules() {
   };
   sendNotice(`已清空${RULE_LABELS[key]}（${removed.length} 条）`, "success", {
     label: "撤销",
-    run: () => void restore()
+    run: () => void restore().catch(reportRuleError)
   });
 }
 

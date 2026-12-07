@@ -16,6 +16,7 @@ import { buildPacScript } from "../src/core.js";
 import {
   applyPastedAddress,
   clearRestorePlan,
+  describeClearRules,
   describeModeHelp,
   describeRoute,
   describeSiteHint,
@@ -843,4 +844,12 @@ test("collapsed failover summary shows endpoint count and direct fallback", () =
   assert.equal(ui.failoverDirect.checked, true);
   renderFailoverList(ui, { failoverEndpoints: [], failoverDirect: false });
   assert.equal(ui.failoverCount.textContent, "（0 个备用）");
+});
+
+
+test("clearing a filtered list states the full destructive scope", () => {
+  assert.match(describeClearRules("whitelist", 12, "example"), /直连白名单的全部 12 条/);
+  assert.match(describeClearRules("whitelist", 12, "example"), /未显示的规则也会被清空/);
+  assert.match(describeClearRules("blacklist", 2), /代理黑名单的全部 2 条/);
+  assert.doesNotMatch(describeClearRules("blacklist", 2, "   "), /搜索/);
 });

@@ -486,6 +486,13 @@ export function visibleRules(entries, { search = "", sort = "recent" } = {}) {
   return filtered.reverse();
 }
 
+/** Confirmation for the entire active list, never just the visible search results. */
+export function describeClearRules(type, count, search = "") {
+  const name = type === "blacklist" ? "代理黑名单" : "直连白名单";
+  const filtered = String(search ?? "").trim() !== "";
+  return `确认清空${name}的全部 ${count} 条规则？${filtered ? "搜索只影响显示，未显示的规则也会被清空。" : ""}`;
+}
+
 export function renderRuleCounts(ui, settings, activeRuleType) {
   ui.totalRuleCount.textContent = String(totalRuleCount(settings));
   ui.ruleCount.textContent = String(ruleEntries(settings, activeRuleType).length);
