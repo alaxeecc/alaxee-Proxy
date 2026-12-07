@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Alaxee Proxy</title>
+  <link rel="stylesheet" href="brand/fonts.css">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <div class="brand-lockup">
+        <div class="brand-mark" id="brandMark" data-route="unknown" role="img" aria-label="当前页面状态：状态未知">
+          <!-- The kit's own artwork, one file per state, not a redrawn mark. The four
+               images are the brand's own pictures; swapping which one is shown is the
+               whole state indicator. -->
+          <img class="brand-icon" alt="" width="34" height="34"
+               src="brand/icons/icon-morning-small.svg" />
+        </div>
+        <div>
+          <div class="brand-name">远黛</div>
+          <div class="brand-sub">YUANDAI</div>
+          <div class="brand-caption">Alaxee Proxy</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="openSettingsButton" class="settings-button" type="button" title="打开完整设置" aria-label="打开完整设置"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/><path d="m19.4 15 .1 2-1.7 1.7-2-.1-1.4 1.4h-2.8l-1.4-1.4-2 .1-1.7-1.7.1-2L5 13.4v-2.8l1.5-1.4-.1-2 1.7-1.7 2 .1L11.6 4h2.8l1.4 1.6 2-.1 1.7 1.7-.1 2 1.5 1.4v2.8L19.4 15Z"/></svg><span>设置</span></button>
+        <div id="statePill" class="state-pill state-neutral"><span class="state-dot"></span><span id="stateText">读取状态中</span></div>
+      </div>
+    </header>
+
+    <section id="fullPageIntro" class="full-page-intro" hidden aria-labelledby="fullPageTitle">
+      <div class="eyebrow">ALAXEE PROXY</div>
+      <h1 id="fullPageTitle">完整代理设置</h1>
+      <p>在同一个页面管理代理模式、代理服务器地址、当前网站路由，以及直连白名单和强制代理黑名单。</p>
+    </section>
+
+    <nav class="view-nav" aria-label="面板导航">
+      <button class="view-nav-button" data-view="overview" aria-current="page" type="button">概览</button>
+      <button class="view-nav-button" data-view="rules" type="button">域名规则 <span id="totalRuleCount" class="nav-count">0</span></button>
+    </nav>
+
+    <div id="overviewView" class="popup-view">
+      <section class="mode-panel" aria-labelledby="modeTitle">
+        <div class="section-heading">
+          <div><h1 id="modeTitle">默认路由</h1></div>
+          <span class="subtle-label">仅影响 Edge</span>
+        </div>
+        <div class="mode-grid" id="modeGrid" role="group" aria-label="默认路由">
+          <button class="mode-button" type="button" data-mode="proxy" aria-pressed="true">
+            <span class="mode-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 18 18 5M9 5h9v9"/><path d="M5 8v10h10"/></svg></span><span class="mode-title">走代理服务器</span><span class="mode-hint">白名单例外直连</span>
+          </button>
+          <button class="mode-button" type="button" data-mode="direct" aria-pressed="false">
+            <span class="mode-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M8.5 12h7"/></svg></span><span class="mode-title">直接连接</span><span class="mode-hint">黑名单例外走代理</span>
+          </button>
+        </div>
+        <p class="endpoint-line" id="endpointLine">尚未填写代理服务器地址</p>
+        <details class="mode-help-details">
+          <summary class="rules-footnote-summary">这两种模式有什么区别</summary>
+          <p id="modeHelp" class="inline-help">普通网站交给代理服务器，域名规则可以为指定网站设置直连或强制走代理。</p>
+        </details>
+        <p class="microcopy">InPrivate 模式可能不使用本扩展的代理设置。在 edge://extensions 中允许 InPrivate 后，请在 InPrivate 中确认代理状态。</p>
+      </section>
+
+      <div id="smartBetaMount"></div>
+
+      <details class="config-panel panel-collapsible" id="configPanel">
+        <summary class="section-heading compact-heading panel-summary">
+          <div><h2 id="configTitle">代理服务器</h2></div>
+          <span class="summary-meta">
+            <span class="local-tag"><span></span><span id="endpointTag">未配置</span></span>
+            <span class="chevron" aria-hidden="true"></span>
+          </span>
+        </summary>
+        <div class="panel-body">
+          <div class="field-grid">
+            <label class="field field-scheme"><span>协议</span>
+              <select id="schemeInput">
+                <option value="socks5">SOCKS5</option>
+                <option value="http">HTTP</option>
+              </select>
+            </label>
+            <label class="field field-host"><span>地址</span><input id="hostInput" type="text" value="" autocomplete="off" spellcheck="false" placeholder="127.0.0.1"></label>
+            <label class="field field-port"><span>端口</span><input id="portInput" type="number" min="1" max="65535" step="1" value="" inputmode="numeric" placeholder="7890"></label>
+          </div>
+          <div id="portSuggestions" class="port-chips" aria-label="常见端口，点击填入"></div>
+          <div class="quick-fill">
+            <label class="search-field">
+              <span class="search-icon" aria-hidden="true">⌁</span>
+              <input id="pasteAddressInput" type="text" autocomplete="off" spellcheck="false"
+                     placeholder="粘贴地址，如 127.0.0.1:7890 或 socks5://127.0.0.1:7890" aria-label="粘贴代理地址">
+            </label>
+            <button id="pasteAddressButton" class="secondary-button" type="button">识别</button>
+          </div>
+          <p class="microcopy" id="pasteAddressHint" hidden></p>
+          <button id="saveConnectButton" class="primary-button" type="button">保存并启用代理</button>
+          <p class="microcopy" id="connectHint">填你代理软件监听的本机地址和端口。列出的端口只是常见默认值，请以代理软件界面显示的「本地监听 / Mixed 端口」为准。控制面板端口（如 9090）不转发流量，填它没用。</p>
+          <details class="troubleshoot" id="troubleshoot">
+            <summary>填了端口但不生效？</summary>
+            <ol id="troubleshootList"></ol>
+          </details>
+          <div class="failover-block">
+            <p class="failover-title">备用端点 <span class="failover-count" id="failoverCount"></span></p>
+            <p class="microcopy">主端点连不上时，浏览器会自动试用下面的备用端点。你有多个 VPS 或多个代理软件时可以填在这里。</p>
+            <ul class="failover-list" id="failoverList"></ul>
+            <div class="field-grid failover-add">
+              <label class="field field-scheme"><span>协议</span>
+                <select id="failoverSchemeInput">
+                  <option value="socks5">SOCKS5</option>
+                  <option value="http">HTTP</option>
+                </select>
+              </label>
+              <label class="field field-host"><span>地址</span><input id="failoverHostInput" type="text" value="" autocomplete="off" spellcheck="false" placeholder="127.0.0.1"></label>
+              <label class="field field-port"><span>端口</span><input id="failoverPortInput" type="number" min="1" max="65535" step="1" value="" inputmode="numeric" placeholder="7891"></label>
+            </div>
+            <button id="addFailoverButton" class="secondary-button" type="button">添加备用端点</button>
+            <label class="failover-direct"><input id="failoverDirectInput" type="checkbox"> 所有代理连不上时直接连接（强制代理网站除外）</label>
+            <p class="microcopy">默认关闭。开启后，未强制代理的网站可能直接连接，真实地址可能被看到；请确认后再开启。备用端点只在部分连接失败时切换，不能自动选最快的代理。</p>
+          </div>
+        </div>
+      </details>
+
+      <section class="site-panel" aria-labelledby="siteTitle">
+        <div class="section-heading compact-heading">
+          <div><h2 id="siteTitle">当前网站</h2></div>
+          <span id="siteRoutePill" class="route-pill route-unknown">读取中</span>
+        </div>
+        <div class="current-site-card">
+          <div class="site-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M3.8 12h16.4M12 3.5c2.3 2.3 3.5 5.2 3.5 8.5S14.3 18.2 12 20.5M12 3.5C9.7 5.8 8.5 8.7 8.5 12s1.2 6.2 3.5 8.5"/></svg></div>
+          <div class="site-details">
+            <div id="currentHost" class="current-host">正在识别网页…</div>
+            <div id="currentRoute" class="current-route">点击扩展图标即可管理当前网站</div>
+          </div>
+        </div>
+        <label class="check-row">
+          <input id="includeSubdomainsInput" type="checkbox" checked><span class="custom-check" aria-hidden="true"></span>
+          <span>同时应用到它的子域名</span>
+        </label>
+        <div class="site-actions">
+          <button id="addCurrentDirectButton" class="secondary-button" type="button" disabled>＋ 加入直连白名单</button>
+          <button id="addCurrentProxyButton" class="secondary-button force-proxy-button" type="button" disabled>↗ 强制走代理</button>
+          <button id="removeCurrentRuleButton" class="text-button" type="button" hidden>移除当前规则</button>
+        </div>
+        <p id="siteHint" class="microcopy">黑名单强制走代理，优先级高于直连白名单。</p>
+      </section>
+
+      <details class="bypass-panel panel-collapsible" id="bypassPanel">
+        <summary class="section-heading compact-heading panel-summary">
+          <div><h2 id="bypassTitle">本机地址</h2></div>
+          <span class="summary-meta">
+            <span class="local-tag"><span></span><span id="bypassTag">直接连接</span></span>
+            <span class="chevron" aria-hidden="true"></span>
+          </span>
+        </summary>
+        <div class="panel-body">
+          <label class="check-row">
+            <input id="localBypassToggle" type="checkbox" checked><span class="custom-check" aria-hidden="true"></span>
+            <span>本机地址默认直连，强制代理规则优先</span>
+          </label>
+          <p class="microcopy">包括 localhost、127.0.0.1、::1、*.local 和没带点的主机名。内网 IP（如 192.168.x.x）不受影响，因为公司代理通常正是访问内网的唯一通道。</p>
+          <p class="microcopy warning-text" id="bypassWarning" hidden>关闭后，本机网页会先交给代理服务器。如果代理软件没有放行这些地址，你会打不开本地开发服务器或路由器管理页。</p>
+        </div>
+      </details>
+    </div>
+
+    <div id="rulesView" class="popup-view" hidden>
+      <section class="rules-panel" aria-labelledby="rulesTitle">
+        <div class="section-heading compact-heading">
+          <div><h2 id="rulesTitle">域名规则</h2></div>
+          <span id="listCount" class="count-bubble">0</span>
+        </div>
+        <div class="rule-tabs" role="tablist" aria-label="域名规则类型">
+          <button id="whitelistTab" class="rule-tab" type="button" aria-pressed="true">直连白名单</button>
+          <button id="blacklistTab" class="rule-tab" type="button" aria-pressed="false">代理黑名单</button>
+        </div>
+        <div class="rule-list-heading">
+          <span id="activeRuleTitle">直连白名单</span>
+          <span class="rule-heading-actions">
+            <button id="toggleAddRuleButton" class="text-button" type="button" aria-expanded="false" aria-controls="ruleAddArea">＋ 添加</button>
+            <button id="clearRulesButton" class="text-button danger-text" type="button" hidden>清空</button>
+          </span>
+        </div>
+        <div id="ruleAddArea" class="rule-add-area" hidden>
+          <p id="ruleDescription" class="inline-help">命中白名单的网站会绕过浏览器代理，直接连接。</p>
+          <form id="ruleForm" class="rule-form">
+            <label class="field"><span>添加域名</span><input id="ruleHostInput" type="text" autocomplete="off" spellcheck="false" placeholder="example.com"></label>
+            <button id="addRuleButton" class="secondary-button" type="submit">添加规则</button>
+          </form>
+          <label class="check-row rule-subdomain-row">
+            <input id="ruleIncludeSubdomainsInput" type="checkbox" checked><span class="custom-check" aria-hidden="true"></span>
+            <span>同时应用到它的子域名</span>
+          </label>
+        </div>
+        <div class="rule-toolbar">
+          <label class="search-field">
+            <span class="search-icon" aria-hidden="true">⌕</span>
+            <input id="ruleSearch" type="search" autocomplete="off" spellcheck="false" placeholder="搜索域名" aria-label="搜索域名">
+          </label>
+          <label class="group-toggle" title="按站点分组显示">
+            <input id="ruleGroupToggle" type="checkbox"><span class="custom-check" aria-hidden="true"></span>
+            <span>分组</span>
+          </label>
+          <label class="sort-field">
+            <span class="visually-hidden">排序方式</span>
+            <select id="ruleSort" aria-label="规则排序方式">
+              <option value="recent">最近添加</option>
+              <option value="name">按域名</option>
+            </select>
+          </label>
+        </div>
+        <div id="rulesEmpty" class="empty-state">
+          <span class="empty-icon" aria-hidden="true">⌖</span><span>还没有添加域名</span>
+          <span class="empty-subtitle">可以在概览页将当前网站加入规则</span>
+        </div>
+        <div id="rulesNoMatch" class="empty-state" hidden>
+          <span class="empty-icon" aria-hidden="true">⌕</span><span>没有匹配的域名</span>
+          <span class="empty-subtitle">换个关键词，或清空搜索框</span>
+        </div>
+        <ul id="rulesList" class="whitelist-list" aria-label="域名规则列表"></ul>
+        <details class="rules-footnote-details">
+          <summary class="rules-footnote-summary">规则如何生效</summary>
+          <p class="rules-footnote">黑名单表示强制经代理服务器；白名单表示浏览器直连。两类规则重叠时黑名单优先。本机地址默认直连，但强制代理规则优先。</p>
+        </details>
+      </section>
+
+      <section id="syncPanel" class="sync-panel" aria-labelledby="syncTitle">
+        <div class="section-heading compact-heading">
+          <div><h2 id="syncTitle">跨设备同步</h2></div>
+          <span class="local-tag"><span></span><span id="syncTag">关闭</span></span>
+        </div>
+        <p class="microcopy">开启后，代理设置和域名规则会通过浏览器自带的同步存储，跟同一个账号的其他设备保持一致。不需要注册 Alaxee Proxy 账号，也不使用 Alaxee Proxy 服务器。</p>
+        <div class="sync-privacy" id="syncPrivacy">
+          <strong>开启前请确认你接受这一点</strong>
+          <p>同步的数据会经过微软的服务器。域名规则会暴露「哪些网站你必须绕过代理」——对使用代理的人来说，这可能正是最敏感的信息。默认关闭，只有你自己打开才会开始上传。</p>
+          <p>“所有代理连不上时直接连接”的设置也会同步并可能在其他已开启同步的设备自动生效；未强制代理的网站可能直接连接，真实地址可能被看到。</p>
+          <p>不会同步：浏览历史、页面内容、任何网页数据。只同步设置和规则。</p>
+        </div>
+        <div class="sync-actions">
+          <button id="syncEnableButton" class="secondary-button" type="button">我已了解，开启同步</button>
+          <button id="syncDisableButton" class="secondary-button" type="button" hidden>关闭同步</button>
+          <button id="syncNowButton" class="secondary-button" type="button" hidden>立即上传</button>
+        </div>
+        <p id="syncStatus" class="microcopy"></p>
+      </section>
+
+      <section class="status-permission-panel" aria-label="逐网页状态">
+        <div class="status-permission-copy">
+          <span class="eyebrow">标签页状态</span>
+          <strong>图标显示当前网页的浏览器路由设置</strong>
+          <small id="statusPermissionHint">区分交给代理服务器、白名单直连和黑名单强制走代理。</small>
+        </div>
+        <button id="statusPermissionButton" class="status-permission-button" type="button">启用逐网页显示</button>
+      </section>
+
+      <section class="backup-panel" aria-labelledby="backupTitle">
+        <div class="section-heading compact-heading">
+          <div><h2 id="backupTitle">备份与恢复</h2></div>
+          <span class="local-tag"><span></span>仅本地文件</span>
+        </div>
+        <p class="microcopy">设置和规则只存在这台电脑的这个浏览器配置里。导出一个 JSON 文件，可以在重装、换电脑或配置损坏时恢复。</p>
+        <div class="backup-actions">
+          <button id="exportBackupButton" class="secondary-button" type="button">导出 JSON</button>
+          <button id="importBackupButton" class="secondary-button" type="button">从文件恢复</button>
+        </div>
+        <input id="importBackupFile" type="file" accept="application/json,.json" hidden>
+        <div id="restorePreview" class="restore-preview" hidden>
+          <div id="restoreSummary"></div>
+          <div class="restore-actions">
+            <button id="confirmRestoreButton" class="danger-button" type="button">确认替换</button>
+            <button id="cancelRestoreButton" class="secondary-button" type="button">取消</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+    <footer class="footer"><span>ALAXEE PROXY</span><span>本地保存 · 无云端服务</span></footer>
+  </main>
+  <script type="module" src="popup-controller.js"></script>
+</body>
+</html>
