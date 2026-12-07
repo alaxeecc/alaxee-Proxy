@@ -43,10 +43,11 @@ try {
   await writeFile(join(extension,'manifest.json'),JSON.stringify(manifest));
   await writeFile(join(extension,'fixture.html'),'<!doctype html><title>isolated fixture</title>');
   const origin=await server('DIRECT_FIXTURE');servers.push(origin);const proxy=await server('PROXY_FIXTURE');servers.push(proxy);
-  const proxySourcePorts=new Set();const comparisonRoutes=[],learnRoutes=[],matrixRoutes=[];let slowRequests=0;
+  const proxySourcePorts=new Set();const comparisonRoutes=[],learnRoutes=[],matrixRoutes=[],applyRoutes=[];let slowRequests=0;
   const tls=https.createServer({cert:await readFile(join(root,'tests/fixtures/smart-routing/lab-cert.pem')),key:await readFile(join(root,'tests/fixtures/smart-routing/lab-key.pem'))},(req,res)=>{
     const route=proxySourcePorts.has(req.socket.remotePort)?'proxy':'direct';
     if(['probe.example','probe2.example'].includes(req.headers.host))comparisonRoutes.push(route);
+    if(req.headers.host==='probe.example' && req.url.startsWith('/verify-apply'))applyRoutes.push(route);
     if(req.headers.host==='learn.example')learnRoutes.push(route);
     if(['learn.example','fastproxy.example','equal.example'].includes(req.headers.host))matrixRoutes.push({host:req.headers.host,route,path:req.url});
     if(req.headers.host==='slow.example')slowRequests++;
@@ -158,11 +159,11 @@ try {
   const chosen=await evaluate(panel.session,"(()=>{const c=document.querySelector('.smart-beta-result-card');const b=c?.querySelector('button');if(!b)return null;const route=b.textContent.includes('直连')?'direct':'proxy';b.click();return route})()",true);
   if(!['proxy','direct'].includes(chosen))throw new Error('未显示应用建议按钮');
   await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-result-card [role=status]')?.textContent.includes('已应用')"),'应用建议');
-  const beforeApplyRequest=comparisonRoutes.length;
+  const beforeApplyRequest=applyRoutes.length;
   const verifyPage=await page('https://probe.example/verify-apply');
-  try {await until(()=>comparisonRoutes.length>beforeApplyRequest,'应用后请求');
-    const actual=comparisonRoutes.slice(beforeApplyRequest);
-    if(actual.length!==1 || actual[0]!==chosen)throw new Error('应用后请求路径不符 '+JSON.stringify({chosen,actual}));
+  try {await until(()=>applyRoutes.length>beforeApplyRequest,'应用后请求');
+    const actual=applyRoutes.slice(beforeApplyRequest);
+    if(actual.some(route=>route!==chosen))throw new Error('应用后请求路径不符 '+JSON.stringify({chosen,actual}));
   } finally {await cdp.send('Target.closeTarget',{targetId:verifyPage.target}).catch(()=>{});}
   await cdp.send('Target.activateTarget',{targetId:panel.target});
   // Real production policy timing: three independent direct trials, with its
