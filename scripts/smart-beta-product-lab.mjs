@@ -70,7 +70,7 @@ try {
   async function until(fn,label,ms=20000){const end=Date.now()+ms;let value;do{try{value=await fn();if(value)return value;}catch(error){if(!/execution context|Cannot find context/i.test(error.message))throw error;}await wait(100);}while(Date.now()<end);throw new Error(`${label}超时`);}
   async function openFixture(){const fixture=await page(`chrome-extension://${id}/fixture.html`);await until(()=>evaluate(fixture.session,"Boolean(chrome.proxy?.settings && chrome.storage?.local)"),'扩展测试页');return fixture;}
   async function prepare(fixture){const ok=await evaluate(fixture.session,`(async()=>{await chrome.storage.local.set({settings:${JSON.stringify(settings)}});await chrome.proxy.settings.set({value:${JSON.stringify(config)},scope:'regular'});return true;})()`);if(ok!==true)throw new Error('测试代理准备失败');}
-  async function openPanel(){const panel=await page(`chrome-extension://${id}/src/popup.html?full=1`);await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-setup input') && document.querySelector('.smart-beta-setup button')?.disabled===false"),'试用面板');return panel;}
+  async function openPanel(resumed=false){const panel=await page(`chrome-extension://${id}/src/popup.html?full=1`);await until(()=>evaluate(panel.session,resumed?"document.querySelector('.smart-beta-panel [role=status]') && document.querySelector('.smart-beta-panel .backup-actions button')":"document.querySelector('.smart-beta-setup input') && document.querySelector('.smart-beta-setup button')?.disabled===false"),'试用面板');return panel;}
   async function enable(panel,needsPrompt,saveLearning=false){await cdp.send('Target.activateTarget',{targetId:panel.target});const clicked=await evaluate(panel.session,`(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;const memory=p.querySelector('.smart-beta-setup input');if(memory.checked!==${saveLearning})memory.click();p.querySelector('.smart-beta-setup button').click();return true})()`,true);if(clicked!==true)throw new Error('试用面板点击失败');
     if(needsPrompt){await wait(1000);for(const key of ['Tab','Return']){const action=spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),key],{encoding:'utf8',timeout:5000,env:{...process.env,ALAXEE_LAB_HOST_UI:'1'}});if(action.status!==0)throw new Error('隔离权限提示失败');await wait(150);}}
     await until(()=>evaluate(panel.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.status==='active')"),'试用版开启');
@@ -270,7 +270,7 @@ try {
     let abaRejected=false;try{r.inspectSyntheticRecovery({journal:j,record:old,proxyState:{levelOfControl:'controlled_by_this_extension',value:j.expected},now:Date.now(),checks});}catch{abaRejected=true;}
     return {pendingRejected,abaRejected,revision:j.revision};})()`);
   if(revision?.pendingRejected!==true||revision?.abaRejected!==true||revision.revision!==2)throw new Error('合成版本与中断标记未拒绝旧快照');
-  panel=await openPanel();
+  panel=await openPanel(true);
   await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-panel [role=status]')?.textContent.includes('后台重新启动')"),'后台恢复提示');
   const savedBefore=await evaluate(fixture.session,"chrome.storage.local.get('smartBetaLocalLearning').then(r=>r.smartBetaLocalLearning)");
   if(!savedBefore?.learning?.domains?.length)throw new Error('真实产品本机学习数据未保存');
