@@ -288,12 +288,18 @@ try {
   // risk option lets the real browser recover through measured direct trials
   // and settle into a direct decision from failure evidence.
   panel=await openPanel();
-  await evaluate(fixture.session,`(async()=>{await chrome.storage.local.set({settings:${JSON.stringify({...settings,port:'1'})}});return true})()`);
+  // The writer only starts when the browser proxy already equals the baseline:
+  // write the dead endpoint into both the settings and the live proxy config.
+  const deadSettings={...settings,port:'1'};
+  const deadConfig=buildChromeProxyConfig(deadSettings);
+  await evaluate(fixture.session,`(async()=>{await chrome.storage.local.set({settings:${JSON.stringify(deadSettings)}});await chrome.proxy.settings.set({value:${JSON.stringify(deadConfig)},scope:'regular'});return true})()`);
   await enable(panel,false);
   const probe=await page(`http://127.0.0.1:${origin.address().port}/sample`);
   await until(()=>evaluate(probe.session,"document.readyState==='complete' && location.hostname==='127.0.0.1'"),'回环探测页');
   const stuckUrl=`http://route.alaxee.test:${origin.address().port}/sample`;
-  const attempt=n=>evaluate(probe.session,`fetch(${JSON.stringify(`${stuckUrl}?n=${n}`)},{mode:'no-cors',cache:'no-store'}).then(()=>'LOADED',()=> 'FAILED')`);
+  // A dead proxy can make Chromium retry the connection for longer than one
+  // evaluate; race each probe and treat a stall as the expected failure.
+  const attempt=n=>evaluate(probe.session,`Promise.race([fetch(${JSON.stringify(`${stuckUrl}?n=${n}`)},{mode:'no-cors',cache:'no-store'}).then(()=>'LOADED',()=> 'FAILED'),new Promise(r=>setTimeout(()=>r('FAILED'),8000))])`);
   for(let i=1;i<=3;i++)if(await attempt(i)!=='FAILED')throw new Error('代理下线后请求未失败');
   await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-progress')?.textContent.includes('经代理没有任何成功样本')"),'卡死域名提示',30000);
   const routeInPac=()=>evaluate(fixture.session,`chrome.proxy.settings.get({incognito:false}).then(s=>s.value?.pacScript?.data?.includes(${JSON.stringify('"route.alaxee.test":')})===true)`);
@@ -307,8 +313,10 @@ try {
   }
   await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-progress')?.textContent.includes('暂定直连')"),'失败证据直连决定',30000);
   if(await attempt(99)!=='LOADED')throw new Error('直连决定后页面未保持');
-  await stopPanel(panel,fixture);
-  await evaluate(fixture.session,`(async()=>{await chrome.storage.local.set({settings:${JSON.stringify(settings)}});return true})()`);
+  // Stop restores the dead baseline exactly (it is this run's journal baseline).
+  await evaluate(panel.session,"(()=>{document.querySelector('.smart-beta-panel .panel-body > .backup-actions > button').click();return true})()",true);
+  await until(()=>evaluate(fixture.session,`(async()=>{const s=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});const p=await chrome.proxy.settings.get({incognito:false});return s.status==='off' && p.levelOfControl==='controlled_by_this_extension' && p.value?.pacScript?.data===${JSON.stringify(deadConfig.pacScript.data)};})()`),'死端点基线恢复');
+  await evaluate(fixture.session,`(async()=>{await chrome.storage.local.set({settings:${JSON.stringify(settings)}});await chrome.proxy.settings.set({value:${JSON.stringify(config)},scope:'regular'});return true})()`);
   await cdp.send('Target.closeTarget',{targetId:probe.target}).catch(()=>{});
   await cdp.send('Target.closeTarget',{targetId:panel.target}).catch(()=>{});
   panel=await openPanel();
