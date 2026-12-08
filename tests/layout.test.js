@@ -109,12 +109,15 @@ test("the view nav has three equal tabs and the modules stay separated", () => {
     assert.ok(!rulesView.includes(marker), `${marker} must not sit inside the rules view`);
     assert.ok(html.slice(html.indexOf('id="moreView"')).includes(marker), `${marker} must sit in the more view`);
   }
-  // The opt-in trial panel comes last on the overview: experimental, default-off
-  // features do not get to sit above the daily-driver controls.
+  // The opt-in trial panel sits directly under the mode hero. Round 12 parked it
+  // at the bottom as "experimental"; the user's own workflow made it the headline
+  // feature, and reaching it there cost scrolling past every setup card. Ordering
+  // follows usage, not novelty.
   const overview = html.slice(html.indexOf('id="overviewView"'), html.indexOf('id="rulesView"'));
   const beta = overview.indexOf('id="smartBetaMount"');
-  assert.ok(beta > overview.indexOf('class="site-panel"'), "the trial panel belongs below the current-site actions");
-  assert.ok(beta > overview.indexOf('id="configPanel"'), "the trial panel belongs below the proxy setup");
+  assert.ok(beta > overview.indexOf('class="mode-panel"'), "the trial panel belongs under the mode hero");
+  assert.ok(beta < overview.indexOf('class="site-panel"'), "and above the current-site actions - no scrolling to reach it");
+  assert.ok(beta < overview.indexOf('id="configPanel"'), "and above the proxy setup");
 });
 
 test("hidden elements are actually hidden", () => {
@@ -395,7 +398,9 @@ test("the overview side cell has no fixed-height row to clip it", () => {
   // side cell instead.
   assert.match(html, /class="overview-side"/, "the setup cards share a side cell");
   assert.ok(html.indexOf('class="overview-side"') < html.indexOf('id="configPanel"'));
-  assert.ok(html.indexOf('id="bypassPanel"') < html.indexOf('id="smartBetaMount"'), "the side cell closes before the trial panel");
+  assert.ok(html.indexOf('id="configPanel"') < html.indexOf('id="bypassPanel"'), "the side cell stacks the two setup cards");
+  assert.ok(html.indexOf('id="bypassPanel"') < html.indexOf('id="rulesView"'), "and closes with the overview");
+  assert.ok(html.indexOf('id="smartBetaMount"') < html.indexOf('class="overview-side"'), "the trial panel lives above the side cell, not inside it");
   assert.doesNotMatch(css, /grid-template-rows: auto 52px auto/, "the fixed 52px row must not come back");
   assert.match(css, /html\.full-page #overviewView \.overview-side \{[^}]*grid-area: side/s);
 });
@@ -409,4 +414,15 @@ test("the trial panel is a first-class card, not an orphan box", () => {
   assert.match(block, /border-radius: 16px/);
   assert.match(block, /box-shadow:/);
   assert.match(block, /margin: 0 0 10px/, "and keeps the stack's 10px rhythm");
+});
+
+test("trial state is legible without opening anything", () => {
+  // The user's complaint: after enabling it you could not tell it was on. The
+  // collapsed summary now carries a status dot in the route colour, the panel
+  // border lights up while active, and the body status line is a banner rather
+  // than muted microcopy.
+  assert.match(css, /\.smart-beta-summary-state\.is-active \{ color: var\(--route-direct\)/);
+  assert.match(css, /\.smart-beta-summary-state::before/, "the summary state needs its status dot");
+  assert.match(css, /\.smart-beta-panel\.is-active \{ border-color:/);
+  assert.match(css, /#smart-beta-statusline \{[^}]*border-left: 3px solid/s, "the status banner carries a colour rail");
 });
