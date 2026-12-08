@@ -1,6 +1,6 @@
 {
   "name": "alaxee-proxy",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "type": "module",
   "description": "A lightweight Manifest V3 browser proxy switcher for any HTTP or SOCKS5 endpoint.",
