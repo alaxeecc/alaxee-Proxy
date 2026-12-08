@@ -36,6 +36,12 @@ test('smart panel keeps important controls visible while folding supporting deta
     assert.equal(setup.hidden,true);assert.equal(comparison.hidden,false);assert.equal(progress.hidden,false);assert.equal(progress.open,false);
     assert.equal(summaryState.textContent,'试用中');
     status={status:'active',memoryFailed:true};tick();assert.equal(summaryState.textContent,'试用中 · 保存失败');
+    status={status:'active',sessionFailed:true};tick();assert.equal(summaryState.textContent,'试用中 · 保存失败');
+    const state=find(panel,x=>x.attributes.role==='status' && x.className==='microcopy');
+    assert.match(state.textContent,/会话快照保存失败/);
+    status={status:'active',observations:1,recoveryNotice:'worker-resumed'};tick();
+    assert.match(state.textContent,/试用已自动恢复/);
+    assert.match(state.textContent,/浏览器完全退出后不会自动恢复/);
     status={status:'recovery-required'};tick();assert.equal(summaryState.textContent,'需检查设置');
     status={};tick();assert.equal(summaryState.textContent,'状态未知');
     status={status:'active'};tick();

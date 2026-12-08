@@ -15,7 +15,9 @@ function setup({granted=false,mode='proxy',saveFails=false}={}) {
     storage:{local:{async get(){return {settings};},async set(value){if(saveFails)throw Error('storage failed');settings=structuredClone(value.settings);}},session:{async get(key){return {[key]:structuredClone(session[key])};},async set(value){session={...session,...structuredClone(value)};},async remove(key){delete session[key];}}},
     permissions:{async contains(){return permission;}},tabs:{async get(id){return {id,incognito:id!==1};}}};
   integration=setupSmartBeta(api);
-  return {api,events,integration,get settings(){return settings;},get proxy(){return proxy;},set proxy(v){proxy=v;},grant(){permission=true;},deny(){permission=false;},get session(){return session;}};
+  // A reboot builds a fresh adapter over the same fake storage and proxy: the
+  // runtime memory of an MV3 worker restart is lost, the stores survive.
+  return {api,events,get integration(){return integration;},reboot(){integration=setupSmartBeta(api);return integration;},get settings(){return settings;},get proxy(){return proxy;},set proxy(v){proxy=v;},grant(){permission=true;},deny(){permission=false;},get session(){return session;}};
 }
 const event={url:'https://route.example/a?secret=1',method:'GET',tabId:1,type:'image',requestId:'1',timeStamp:100};
 function delay(){return new Promise(resolve=>setImmediate(resolve));}
@@ -145,4 +147,50 @@ test('settings save failure leaves an uncertain journal even after proxy write s
   assert.deepEqual(f.proxy,{mode:'direct'});assert.equal(f.settings.mode,'proxy');
   assert.equal(f.session.smartBetaSessionJournal.manualPending,true);
   assert.equal((await f.integration.handle({type:'SMART_BETA_STOP'})).status,'recovery-required');
+});
+
+test('a background worker restart resumes the trial with session learning intact',async()=>{
+  const f=setup({granted:true});
+  assert.equal((await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true})).status,'started');
+  // Three independent proxy samples start one direct trial for the domain.
+  for(let n=0;n<3;n++){
+    const d={...event,requestId:`restart${n}`};
+    f.events.onBeforeRequest.emit(d);f.events.onHeadersReceived.emit({...d,responseHeaders:[{name:'Content-Length',value:'1024'}]});
+    f.events.onCompleted.emit({...d,timeStamp:600,statusCode:200,fromCache:false});
+    for(let i=0;i<10;i++)await delay();
+  }
+  // Let the debounced session snapshot land before the worker dies.
+  await new Promise(resolve=>setTimeout(resolve,1200));
+  const snapshot=f.session.smartBetaSession;
+  assert.ok(snapshot);assert.equal(snapshot.state,'active');
+  assert.equal(snapshot.learning.domains[0].host,'route.example');
+  f.reboot();
+  const status=await f.integration.handle({type:'SMART_BETA_STATUS'});
+  assert.equal(status.status,'active');assert.equal(status.recoveryNotice,'worker-resumed');
+  assert.equal(status.progress.domains,1);assert.equal(status.progress.proxySamples,3);
+  // A direct decision is never revived: the interrupted trial cools down on proxy.
+  assert.equal(status.progress.cooldowns,1);
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STOP'})).status,'off');
+  assert.deepEqual(f.session,{});
+});
+
+test('a stopped trial stays stopped across a worker restart',async()=>{
+  const f=setup({granted:true});
+  await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true});
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STOP'})).status,'off');
+  f.reboot();
+  const status=await f.integration.handle({type:'SMART_BETA_STATUS'});
+  assert.equal(status.status,'off');
+  assert.equal(Object.hasOwn(f.session,'smartBetaSession'),false);
+});
+
+test('permission removal ends the session so a restart cannot resume',async()=>{
+  const f=setup({granted:true});
+  await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true});
+  f.deny();f.integration.permissionsRemoved();
+  for(let i=0;i<20 && (await f.integration.handle({type:'SMART_BETA_STATUS'})).status!=='off';i++) await delay();
+  assert.deepEqual(f.session,{});
+  f.reboot();
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).status,'off');
+  assert.equal(Object.hasOwn(f.session,'smartBetaSession'),false);
 });

@@ -252,8 +252,8 @@ try {
     workerStopped=!(await cdp.send('Target.getTargets')).targetInfos.some(t=>t.type==='service_worker' && t.url===`chrome-extension://${id}/background.js`);
   } while(!workerStopped && Date.now()<stopUntil);
   if(!workerStopped)throw new Error('无法确认产品后台已停止');
-  const wake=await evaluate(fixture.session,`(async()=>{const s=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});const p=await chrome.proxy.settings.get({incognito:false});const j=await chrome.storage.session.get('smartBetaSessionJournal');return {s,restored:p.levelOfControl==='controlled_by_this_extension' && p.value?.pacScript?.data===${JSON.stringify(config.pacScript.data)},journalCleared:!Object.hasOwn(j,'smartBetaSessionJournal')};})()`);
-  if(wake?.s?.status!=='off'||wake.s.recoveryNotice!=='worker-restored'||wake.restored!==true||wake.journalCleared!==true)throw new Error('后台唤醒恢复未确认 '+JSON.stringify(wake));
+  const wake=await evaluate(fixture.session,`(async()=>{const s=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});const p=await chrome.proxy.settings.get({incognito:false});const j=await chrome.storage.session.get('smartBetaSessionJournal');const snap=await chrome.storage.session.get('smartBetaSession');return {s,resumed:p.levelOfControl==='controlled_by_this_extension' && p.value?.pacScript?.mandatory===true && p.value?.pacScript?.data!==${JSON.stringify(config.pacScript.data)},journalActive:Object.hasOwn(j,'smartBetaSessionJournal'),sessionKept:Object.hasOwn(snap,'smartBetaSession')};})()`);
+  if(wake?.s?.status!=='active'||wake.s.recoveryNotice!=='worker-resumed'||wake.s.comparing!==false||wake.resumed!==true||wake.journalActive!==true||wake.sessionKept!==true)throw new Error('后台唤醒自动恢复未确认 '+JSON.stringify(wake));
   const checkpoint=await evaluate(fixture.session,"(async()=>{const m=await import('./scripts/smart-beta-checkpoint-lab.mjs');const {fixtureCheckpoint}=await chrome.storage.session.get('fixtureCheckpoint');return m.restoreFixtureCheckpoint(fixtureCheckpoint,Date.now())})()");
   if(checkpoint?.routes?.[0]?.route!=='proxy'||checkpoint.progress.proxySamples!==3||checkpoint.progress.directSamples!==1)throw new Error('合成会话样本回放失败');
   const cautious=await evaluate(fixture.session,`(async()=>{const m=await import('./scripts/smart-beta-checkpoint-lab.mjs');const {fixtureCheckpoint}=await chrome.storage.session.get('fixtureCheckpoint');
@@ -274,9 +274,9 @@ try {
   await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-panel [role=status]')?.textContent.includes('后台重新启动')"),'后台恢复提示');
   const savedBefore=await evaluate(fixture.session,"chrome.storage.local.get('smartBetaLocalLearning').then(r=>r.smartBetaLocalLearning)");
   if(!savedBefore?.learning?.domains?.length)throw new Error('真实产品本机学习数据未保存');
-  await enable(panel,false,true);
+  // The trial resumes itself from the session snapshot; no re-enable is needed.
   const loaded=await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'})");
-  if(loaded?.memoryEnabled!==true||loaded.memoryLoaded<1)throw new Error('后台重启后未载入已保存学习数据');
+  if(loaded?.status!=='active'||loaded?.memoryEnabled!==true||loaded?.memoryLoaded<1)throw new Error('后台唤醒后未载入会话学习数据 '+JSON.stringify(loaded));
   await stopPanel(panel,fixture);
   await stop();await launch();fixture=await openFixture();
   const survived=await evaluate(fixture.session,"chrome.storage.session.get('fixtureCheckpoint').then(r=>Object.hasOwn(r,'fixtureCheckpoint'))");
@@ -286,6 +286,6 @@ try {
   panel=await openPanel();
   await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;p.querySelector('.smart-beta-management').open=true;p.querySelectorAll('.smart-beta-management button')[1].click();return true})()",true);
   await until(()=>evaluate(fixture.session,"chrome.storage.local.get('smartBetaLocalLearning').then(r=>!Object.hasOwn(r,'smartBetaLocalLearning'))"),'清除已保存学习数据');
-  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名进度；另一虚构域名直连收到 HTTP 503 后回代理；两个虚构 HTTPS 地址各 6 次对照，服务端确认直连 6 次、代理 6 次；第三个域名经真实间隔学习（期间测试页显式保持后台运行）后，面板交错对照并由服务端确认各 3 次代理与直连，耗时报告=${learnedReport}；慢请求中途取消后智能配置已恢复；强制停止对照中途的产品后台并唤醒后，普通配置恢复、会话日志清除，面板显示后台重启提示；仅测试副本的合成会话快照在后台停止后可回放、临时浏览器重启后消失；模拟声明下的保守回放丢弃直连样本并拒绝未确认覆盖；模拟版本与中断标记拒绝过期快照。另通过产品面板自愿启用本机保存，强制后台重启后重新开启时载入数据，临时浏览器重启后仍存在并可清除。合成快照原型和模拟控制声明未接入产品。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
+  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名进度；另一虚构域名直连收到 HTTP 503 后回代理；两个虚构 HTTPS 地址各 6 次对照，服务端确认直连 6 次、代理 6 次；第三个域名经真实间隔学习（期间测试页显式保持后台运行）后，面板交错对照并由服务端确认各 3 次代理与直连，耗时报告=${learnedReport}；慢请求中途取消后智能配置已恢复；强制停止对照中途的产品后台并唤醒后，试用自动恢复并延续会话学习进度、应用智能配置，面板显示后台重启与自动恢复提示；仅测试副本的合成会话快照在后台停止后可回放、临时浏览器重启后消失；模拟声明下的保守回放丢弃直连样本并拒绝未确认覆盖；模拟版本与中断标记拒绝过期快照。另通过产品面板自愿启用本机保存，后台唤醒自动恢复时载入会话快照数据；临时浏览器重启后会话快照消失、本机数据仍存在并可清除。合成检查点回放与模拟控制声明仅存在于测试副本，未接入产品。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
 } catch(error){console.error(`隔离 Edge 产品试用版可选权限对照未完成：${error.message}`);process.exitCode=1;}
 finally {cdp?.close();if(child?.pid && child.exitCode===null && child.signalCode===null){const exited=new Promise(resolve=>child.once('exit',resolve));child.kill('SIGTERM');await timeout(exited,3000,'停止超时').catch(()=>child.kill('SIGKILL'));}for(const s of servers){s.closeAllConnections();await new Promise(resolve=>s.close(resolve));}if(dir)await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200}).catch(()=>{});}

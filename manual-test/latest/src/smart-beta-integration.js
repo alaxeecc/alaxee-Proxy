@@ -4,6 +4,7 @@ import {createSmartBetaWriter} from './smart-beta-writer.js';
 import {migrateStoredSettings,buildChromeProxyConfig,proxyConfigEquals} from './core.js';
 
 const JOURNAL='smartBetaSessionJournal';
+const SESSION='smartBetaSession';
 const LEARNING='smartBetaLocalLearning';
 const PERMISSIONS={permissions:['webRequest'],origins:['<all_urls>']};
 const FILTER={urls:['http://*/*','https://*/*']};
@@ -20,6 +21,10 @@ export function setupSmartBeta(api) {
   const runtime=createSmartBetaRuntime({writer,
     readSettings:async()=>migrateStoredSettings((await api.storage.local.get('settings'))?.settings).settings,
     learningStore:{read:async()=>(await api.storage.local.get(LEARNING))?.[LEARNING]??null,write:value=>api.storage.local.set({[LEARNING]:value}),clear:()=>api.storage.local.remove(LEARNING)},
+    // Session snapshot: resumes the trial after a background-worker restart in
+    // the same browser session. Session storage dies with the browser; this is
+    // deliberately not a cross-restart restore.
+    sessionStore:{read:async()=>(await api.storage.session.get(SESSION))[SESSION]??null,write:value=>api.storage.session.set({[SESSION]:value}),clear:()=>api.storage.session.remove(SESSION)},
     hasPermissions:async()=>attached && await api.permissions.contains(PERMISSIONS),
     isRegularTab:async id=>{try {const tab=await api.tabs.get(id);return tab?.id===id && tab.incognito===false;}catch{return false;}}
   });

@@ -112,3 +112,13 @@ Not covered, and therefore still requires manual checks below: the real Chromium
 - [ ] Only in an isolated profile with disposable, controlled local fixtures, confirm default proxy, bounded direct trials, stop/recovery, and manual changes while beta is enabled. Check browser proxy control independently; do not infer the actual path solely from toolbar icons, PAC, sample count or page load.
 - [ ] Test permission removal and background suspension without sensitive traffic; recovery is best-effort and read/write is not atomic. Never use payment, authentication or other non-idempotent real traffic for a trial.
 - [ ] The beta ignores normal whitelist/blacklist and can affect InPrivate even if the extension cannot observe it. Browser DIRECT does not prove bypass of VPN/TUN. Do not treat it as a privacy or leak-prevention feature.
+
+### Session snapshot and worker-restart resume
+
+- [ ] With the beta running, force the service worker to stop (or wait for suspension), then wake it: the panel must show that the trial resumed automatically and kept its session progress; the smart configuration must be reapplied. The first request is not guaranteed to wait for recovery.
+- [ ] Stop the trial, then wake the worker again: it must stay off. Stopping, manual proxy writes and settings changes must never be revived by an old snapshot.
+- [ ] Revoke the observation permission while the trial runs, then wake the worker: it must not resume.
+- [ ] Change the proxy endpoint while the worker is stopped, then wake it: the old session must not resume (baseline mismatch) and the panel must not claim progress was kept.
+- [ ] Let another extension or policy take over the proxy settings, then wake the worker: recovery must stop at "check settings" and must not overwrite the foreign configuration; the session snapshot is kept as evidence until an explicit stop clears it.
+- [ ] The panel must show a save-failure warning when session snapshot writes fail (e.g. storage errors); the warning must clear after a later successful write. Recent events may be lost to the 1-second debounced write.
+- [ ] The local-save checkbox must stay opt-in: without it, nothing is written to `chrome.storage.local`; with it, data survives a full browser restart and can be cleared from the panel. A full browser restart must NOT auto-resume the trial; session snapshot data is gone.

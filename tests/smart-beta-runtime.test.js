@@ -6,14 +6,31 @@ import {buildChromeProxyConfig} from '../src/core.js';
 
 const settings={mode:'proxy',scheme:'http',host:'127.0.0.1',port:'7890',whitelist:[{host:'direct.example',includeSubdomains:false}],blacklist:[{host:'force.example',includeSubdomains:false}]};
 const event={url:'https://media.example/image?private=secret',method:'GET',tabId:1,type:'image',requestId:'x',timeStamp:100};
-function setup(probe,learningStore,configuredSettings=settings){
-  const baseline=buildChromeProxyConfig(configuredSettings);let config=structuredClone(baseline),journal=null,clock=1000,permission=true;const writes=[];
+function setup(probe,learningStore,configuredSettings=settings,sessionStore){
+  const baseline=buildChromeProxyConfig(configuredSettings);let config=structuredClone(baseline),journal=null,clock=1000,permission=true,activeSettings=configuredSettings;const writes=[];
   const io={readProxy:async()=>({levelOfControl:'controlled_by_this_extension',value:structuredClone(config)}),
     writeProxy:async value=>{config=structuredClone(value);writes.push(config);},readJournal:async()=>structuredClone(journal),
     writeJournal:async value=>{journal=structuredClone(value);},clearJournal:async()=>{journal=null;}};
-  const writer=createSmartBetaWriter(io);
-  const runtime=createSmartBetaRuntime({writer,readSettings:async()=>configuredSettings,hasPermissions:async()=>permission,isRegularTab:async id=>id===1,now:()=>clock,...(probe?{probe}:{}),...(learningStore?{learningStore}:{})});
-  return {runtime,baseline,writes,get config(){return config;},set config(value){config=value;},get journal(){return journal;},tick(){clock++;},advance(ms){clock+=ms;},deny(){permission=false;},get clock(){return clock;}};
+  // A restart builds a fresh writer and runtime over the same storage and
+  // browser state: exactly what an MV3 background-worker wake loses and keeps.
+  function boot(){
+    return createSmartBetaRuntime({writer:createSmartBetaWriter(io),readSettings:async()=>activeSettings,hasPermissions:async()=>permission,isRegularTab:async id=>id===1,now:()=>clock,...(probe?{probe}:{}),...(learningStore?{learningStore}:{}),...(sessionStore?{sessionStore}:{})});
+  }
+  let runtime=boot();
+  return {get runtime(){return runtime;},baseline,writes,restart(nextSettings){if(nextSettings)activeSettings=nextSettings;runtime=boot();return runtime;},dropJournal(){journal=null;},get config(){return config;},set config(value){config=value;},get journal(){return journal;},tick(){clock++;},advance(ms){clock+=ms;},deny(){permission=false;},get clock(){return clock;}};
+}
+function makeSession(){
+  let saved=null;
+  const session={
+    failWrites:false,failClear:false,
+    get(){return saved===null?null:structuredClone(saved);},
+    store:{
+      read:async()=>structuredClone(saved),
+      write:async value=>{if(session.failWrites)throw Error('session write failed');saved=structuredClone(value);},
+      clear:async()=>{if(session.failClear)throw Error('session clear failed');saved=null;}
+    }
+  };
+  return session;
 }
 function route(config,host,now) {return new Function('Date',`${config.pacScript.data}\nreturn FindProxyForURL` )({now:()=>now})(`https://${host}/`,host);}
 async function sample(f,n,tabId=1) {
@@ -263,4 +280,152 @@ test('manual write response loss after beta restore stays recovery-required',asy
   assert.equal((await runtime.stop()).status,'recovery-required');assert.equal((await create().init()).status,'recovery-required');
   assert.equal(proxy.mode,'direct');loseResponse=false;
   assert.equal((await runtime.manual({mode:'direct'})).status,'unchanged');assert.equal(journal,null);
+});
+
+test('background worker restart resumes the trial and keeps session learning',async()=>{
+  const session=makeSession();
+  const f=setup(null,null,settings,session.store);
+  await f.runtime.init();
+  await f.runtime.start({consent:true,directTrialConsent:true});
+  await sample(f,1);await sample(f,2);await sample(f,3);
+  assert.equal(route(f.config,'media.example',f.clock),'DIRECT');
+  // The debounced session snapshot may lose the newest events; older progress survives.
+  await new Promise(resolve=>setTimeout(resolve,1200));
+  const snapshot=session.get();assert.ok(snapshot);assert.equal(snapshot.state,'active');
+  assert.equal(snapshot.learning.domains[0].host,'media.example');
+  const restarted=f.restart();
+  const result=await restarted.init();
+  assert.equal(result.status,'active');assert.equal(result.recovery,'restored');
+  assert.equal(restarted.getStatus().recoveryNotice,'worker-resumed');
+  assert.equal(restarted.getStatus().status,'active');
+  // Historical evidence only: the interrupted direct trial becomes a cooldown,
+  // while the proxy samples survive as comparison statistics.
+  assert.equal(route(f.config,'media.example',f.clock),'PROXY 127.0.0.1:7890');
+  assert.equal(restarted.getStatus().progress.cooldowns,1);
+  assert.equal(restarted.getStatus().progress.proxySamples,3);
+  assert.equal((await restarted.stop()).status,'off');
+  assert.equal(session.get(),null);
+});
+
+test('a user stop is never resumed by a stale session snapshot',async()=>{
+  const session=makeSession();
+  const f=setup(null,null,settings,session.store);
+  await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  await sample(f,1);
+  assert.equal((await f.runtime.stop()).status,'off');
+  assert.equal(session.get(),null);
+  const restarted=f.restart();
+  const result=await restarted.init();
+  assert.equal(result.status,'off');assert.equal(restarted.getStatus().recoveryNotice,undefined);
+  assert.equal(session.get(),null);
+});
+
+test('a stale snapshot without the writer journal cannot resume',async()=>{
+  const session=makeSession();
+  const f=setup(null,null,settings,session.store);
+  await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  await sample(f,1);
+  // The writer session ended (a completed stop) but the snapshot clear was lost.
+  f.dropJournal();
+  assert.ok(session.get());
+  const restarted=f.restart();
+  assert.equal((await restarted.init()).status,'off');
+  assert.equal(session.get(),null);
+});
+
+test('a wake after permission revocation does not resume',async()=>{
+  const session=makeSession();
+  const f=setup(null,null,settings,session.store);
+  await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  await sample(f,1);
+  f.deny();
+  const restarted=f.restart();
+  assert.equal((await restarted.init()).status,'off');
+  assert.equal(session.get(),null);
+});
+
+test('a wake after settings changes does not resume the old session',async()=>{
+  const session=makeSession();
+  const f=setup(null,null,settings,session.store);
+  await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  await sample(f,1);
+  const restarted=f.restart({...settings,port:'7891'});
+  assert.equal((await restarted.init()).status,'off');
+  assert.equal(session.get(),null);
+});
+
+test('a control conflict blocks resume and keeps the snapshot as evidence',async()=>{
+  const session=makeSession();
+  const f=setup(null,null,settings,session.store);
+  await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  await sample(f,1);
+  const foreign={mode:'pac_script',pacScript:{data:'foreign',mandatory:true}};f.config=foreign;
+  const restarted=f.restart();
+  assert.equal((await restarted.init()).status,'recovery-required');
+  assert.deepEqual(f.config,foreign);
+  assert.ok(session.get());assert.equal(session.get().state,'active');
+});
+
+test('a session snapshot write failure is surfaced and clears after a later write',async()=>{
+  const session=makeSession();session.failWrites=true;
+  const f=setup(null,null,settings,session.store);
+  await f.runtime.init();
+  assert.equal((await f.runtime.start({consent:true,directTrialConsent:true})).status,'started');
+  assert.equal(f.runtime.getStatus().status,'active');
+  assert.equal(f.runtime.getStatus().sessionFailed,true);
+  session.failWrites=false;
+  await sample(f,1);await new Promise(resolve=>setTimeout(resolve,1200));
+  assert.equal(f.runtime.getStatus().sessionFailed,false);
+  assert.ok(session.get());
+  assert.equal((await f.runtime.stop()).status,'off');
+});
+
+test('a failed snapshot clear falls back to a stopping marker that never resumes',async()=>{
+  const session=makeSession();
+  const f=setup(null,null,settings,session.store);
+  await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  await sample(f,1);
+  session.failClear=true;
+  assert.equal((await f.runtime.stop()).status,'off');
+  assert.equal(session.get().state,'stopping');
+  assert.equal(f.runtime.getStatus().sessionFailed,false);
+  session.failClear=false;
+  const restarted=f.restart();
+  assert.equal((await restarted.init()).status,'off');
+  assert.equal(session.get(),null);
+});
+
+test('the session snapshot works without local opt-in while local storage stays untouched',async()=>{
+  let writes=0;const store={read:async()=>null,write:async()=>{writes++;},clear:async()=>{}};
+  const session=makeSession();
+  const f=setup(null,store,settings,session.store);
+  await f.runtime.init();
+  assert.equal((await f.runtime.start({consent:true,directTrialConsent:true})).status,'started');
+  assert.ok(session.get());assert.equal(session.get().saveLearning,false);
+  assert.equal(writes,0,'local persistence stays behind the explicit checkbox');
+  await f.runtime.stop();assert.equal(session.get(),null);assert.equal(writes,0);
+});
+
+test('a manual proxy takeover ends the session and never resumes',async()=>{
+  const session=makeSession();
+  const f=setup(null,null,settings,session.store);
+  await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  await sample(f,1);
+  assert.equal((await f.runtime.manual({mode:'direct'})).status,'applied');
+  assert.equal(session.get(),null);
+  assert.deepEqual(f.config,{mode:'direct'});
+  const restarted=f.restart();
+  assert.equal((await restarted.init()).status,'off');
+  assert.equal(session.get(),null);
+});
+
+test('an expired session snapshot is discarded at wake',async()=>{
+  const session=makeSession();
+  const f=setup(null,null,settings,session.store);
+  await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  await sample(f,1);
+  f.advance(25*60*60*1000);
+  const restarted=f.restart();
+  assert.equal((await restarted.init()).status,'off');
+  assert.equal(session.get(),null);
 });

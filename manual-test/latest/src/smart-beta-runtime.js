@@ -3,42 +3,80 @@
  * Samples are best-effort estimates, not proof of route or privacy isolation.
  * Callers must surface the limitations and supply real permission state. The
  * proxy writer must be shared by all in-extension manual and automatic writes.
+ *
+ * Session snapshot: while the trial runs, a bounded learning snapshot is kept in
+ * the browser session store so a background-worker restart can resume instead of
+ * silently discarding progress. Resume is deliberately conservative: only an
+ * intact snapshot corroborated by the writer journal restarts the trial. A
+ * stop, a manual takeover or an unconfirmed state never resumes. The session
+ * store dies with the browser; this is not a cross-restart restore.
  */
 import {buildChromeProxyConfig, proxyConfigEquals} from './core.js';
-import {createSmartBetaPolicy, buildSmartBetaPac} from './smart-beta-policy.js';
+import {createSmartBetaPolicy, buildSmartBetaPac, SAMPLE_AGE_MS} from './smart-beta-policy.js';
 import {createSmartBetaObserver} from './smart-beta-observer.js';
 import {compareTargets,probeComparisonTarget,validateComparisonTargets} from './smart-beta-measure.js';
 
-export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isRegularTab,now=Date.now,probe=probeComparisonTarget,learningStore=null}) {
+export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isRegularTab,now=Date.now,probe=probeComparisonTarget,learningStore=null,sessionStore=null}) {
   if (!writer || typeof readSettings!=='function' || typeof hasPermissions!=='function' || typeof isRegularTab!=='function') throw new TypeError('invalid beta runtime dependencies');
+  if (sessionStore && ['read','write','clear'].some(key=>typeof sessionStore[key]!=='function')) throw new TypeError('invalid session store');
   let generation=0, policy=null, observer=null, context=null, settings=null, expected=null, applying=false;
   let status='off', observations=0, comparison=null, recoveryNotice=null, recommendations=null;
-  let memoryEnabled=false,memoryLoaded=0,memoryFailed=false,saveTimer=null,saveQueue=Promise.resolve();
-  const getStatus=()=>({status,active:status==='active',observations,memoryEnabled,memoryLoaded,memoryFailed,...(recoveryNotice?{recoveryNotice}:{}),
+  let memoryEnabled=false,memoryLoaded=0,memoryFailed=false,sessionFailed=false,saveTimer=null,saveQueue=Promise.resolve();
+  const getStatus=()=>({status,active:status==='active',observations,memoryEnabled,memoryLoaded,memoryFailed,sessionEnabled:sessionStore!==null,sessionFailed,...(recoveryNotice?{recoveryNotice}:{}),
     ...(status==='active' && policy ? {progress:policy.summary(context,now()),updating:applying,comparing:comparison!==null} : {})});
   async function baselineDigest(config) {
     const bytes=new TextEncoder().encode(JSON.stringify(config));
     return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
   }
+  // Captured regardless of the local opt-in: the session snapshot carries the
+  // progress that a background restart must not silently discard. Whether the
+  // local store may receive it is decided at capture time, because invalidate()
+  // resets the opt-in flag before the queued writes run.
   function captureLearning() {
-    if(!memoryEnabled || !policy || !context || !settings) return null;
+    if(!policy || !context || !settings) return null;
     const learning=policy.exportLearning(context,now());
-    return learning ? {version:1,baseline:buildChromeProxyConfig(settings),learning} : null;
+    return learning ? {version:1,baseline:buildChromeProxyConfig(settings),learning,local:memoryEnabled===true} : null;
   }
-  function saveCaptured(value) {
-    if(!value || !learningStore)return saveQueue;
-    saveQueue=saveQueue.catch(()=>{}).then(async()=>{
-      await learningStore.write({version:1,baselineHash:await baselineDigest(value.baseline),learning:value.learning});
-      memoryFailed=false;
-    }).catch(()=>{memoryFailed=true;});
+  function enqueueSave(task) {saveQueue=saveQueue.catch(()=>{}).then(task);return saveQueue;}
+  function saveLocal(value) {
+    if(!value || value.local!==true || !learningStore)return saveQueue;
+    return enqueueSave(async()=>{
+      try {await learningStore.write({version:1,baselineHash:await baselineDigest(value.baseline),learning:value.learning});memoryFailed=false;}
+      catch {memoryFailed=true;}
+    });
+  }
+  function saveSession(value) {
+    if(!value || !sessionStore)return saveQueue;
+    return enqueueSave(async()=>{
+      try {
+        await sessionStore.write({version:1,state:'active',savedAt:now(),consent:true,directTrialConsent:true,
+          saveLearning:value.local===true,baselineHash:await baselineDigest(value.baseline),learning:value.learning});
+        sessionFailed=false;
+      } catch {sessionFailed=true;}
+    });
+  }
+  // Ending the session first means a worker killed from here on can never find
+  // a resumable snapshot after the user stopped or took over manually. If the
+  // clear itself fails, a 'stopping' marker is the next best guarantee.
+  function endSession() {
+    if(!sessionStore)return Promise.resolve();
+    return enqueueSave(async()=>{
+      try {await sessionStore.clear();sessionFailed=false;return;}catch{}
+      try {await sessionStore.write({version:1,state:'stopping',savedAt:now()});sessionFailed=false;}
+      catch {sessionFailed=true;}
+    });
+  }
+  function persist(value) {
+    if(!value)return saveQueue;
+    saveLocal(value);saveSession(value);
     return saveQueue;
   }
   function scheduleLearning(token) {
-    if(!memoryEnabled || !learningStore || saveTimer!==null)return;
+    if(((!memoryEnabled || !learningStore) && !sessionStore) || saveTimer!==null)return;
     saveTimer=setTimeout(()=>{
       saveTimer=null;
       if(token===generation && status==='active') {
-        try {void saveCaptured(captureLearning());}catch{memoryFailed=true;}
+        try {void persist(captureLearning());}catch{memoryFailed=true;sessionFailed=true;}
       }
     },1000);
   }
@@ -59,21 +97,83 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     observer?.invalidate();
     observer=null;policy=null;context=null;settings=null;expected=null;applying=false;observations=0;
   }
+  function snapshotValid(value) {
+    if(value?.version!==1 || !['active','stopping'].includes(value.state) ||
+        !Number.isSafeInteger(value.savedAt) || value.savedAt>now()) return false;
+    // A stopping marker only records that the session must not resume.
+    if(value.state==='stopping') return true;
+    return typeof value.baselineHash==='string' && value.baselineHash.length>0 && value.baselineHash.length<=128 &&
+      (value.learning===null || (value.learning && typeof value.learning==='object' && !Array.isArray(value.learning))) &&
+      value.consent===true && value.directTrialConsent===true && typeof value.saveLearning==='boolean';
+  }
+  /**
+   * Conservative resume state machine. The only path that restarts the trial is
+   * an intact 'active' snapshot, fresh, for the current proxy baseline, with
+   * permissions still granted, corroborated by the writer journal the snapshot
+   * was written after. A stop, a manual takeover or an ended writer session
+   * ('nothing') discards the snapshot instead of resurrecting the trial;
+   * conflicts keep it as evidence and require explicit recovery. Transient read
+   * failures keep it too, so a later wake can still resume.
+   */
+  async function resumeSession(snapshot,recovery,token) {
+    if(!snapshotValid(snapshot)) {await endSession();return false;}
+    if(snapshot.state==='stopping' || now()-snapshot.savedAt>=SAMPLE_AGE_MS) {await endSession();return false;}
+    if(recovery==='nothing') {await endSession();return false;}
+    if(recovery!=='restored') return false;
+    try {
+      if(await hasPermissions()!==true) {await endSession();return false;}
+      const value=structuredClone(await readSettings());
+      if(value.mode!=='proxy') {await endSession();return false;}
+      const normal=buildChromeProxyConfig(value);
+      if(snapshot.baselineHash!==await baselineDigest(normal)) {await endSession();return false;}
+      const freshPolicy=createSmartBetaPolicy();
+      const freshContext={enabled:true,consent:true,directTrialConsent:true,observationAuthorized:true,hostsAuthorized:true,epoch:String(token)};
+      let imported=0;
+      if(snapshot.learning) {
+        // Historical evidence only: importLearning never revives a direct
+        // decision and rejects snapshots it cannot fully validate.
+        if(!freshPolicy.importLearning(snapshot.learning,freshContext,now())) {await endSession();return false;}
+        imported=freshPolicy.size;
+      }
+      buildSmartBetaPac(value,freshPolicy,freshContext,now());
+      const started=await writer.start(normal);
+      if(token!==generation) return false;
+      if(started.status!=='started') return false;
+      policy=freshPolicy;context=freshContext;settings=value;expected=normal;
+      memoryEnabled=snapshot.saveLearning===true && learningStore!==null;memoryLoaded=imported;
+      observer=createSmartBetaObserver({policy,getContext:()=>context,isRegularTab,now,onChange:async({sampleAccepted})=>{if(token===generation && sampleAccepted)observations++;await applyPlan(token);if(token===generation && status==='active')scheduleLearning(token);}});
+      status='active';
+      await applyPlan(token);
+      if(token!==generation || status!=='active') return false;
+      recoveryNotice='worker-resumed';
+      await saveSession(captureLearning());
+      return true;
+    } catch {
+      return false;
+    }
+  }
   async function init() {
-    invalidate();const token=generation;status='recovering';recoveryNotice=null;
+    invalidate();const token=generation;status='recovering';recoveryNotice=null;memoryFailed=false;sessionFailed=false;
+    // Read the snapshot before writer recovery so the resume decision cannot be
+    // tricked by a journal clear that happens during this boot.
+    let snapshot=null,snapshotUnreadable=false;
+    if(sessionStore){try{snapshot=await sessionStore.read();}catch{snapshotUnreadable=true;}}
     try {
       const result=await writer.recover();
       if(token!==generation) return {status:'cancelled'};
       status=['nothing','restored'].includes(result.status) ? 'off' : 'recovery-required';
       if(result.status==='restored')recoveryNotice='worker-restored';
+      if(snapshot && !snapshotUnreadable) await resumeSession(snapshot,result.status,token);
+      if(snapshotUnreadable)sessionFailed=true;
       return {...getStatus(),recovery:result.status};
     } catch {if(token!==generation)return {status:'cancelled'};status='recovery-required';return {...getStatus(),recovery:'failed'};}
   }
   async function stop() {
     let final=null;try{final=captureLearning();}catch{memoryFailed=true;}
+    const ended=endSession();
     invalidate();const token=generation;status='stopping';recoveryNotice=null;
     try {
-      const [,result]=await Promise.all([saveCaptured(final),writer.stop()]);
+      const [,,result]=await Promise.all([saveLocal(final),ended,writer.stop()]);
       if(token!==generation) return {status:'cancelled'};
       status=['nothing','restored'].includes(result.status) ? 'off' : 'recovery-required';
       return {...getStatus(),recovery:result.status};
@@ -81,9 +181,10 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
   }
   async function manual(value, finalize=null) {
     let final=null;try{final=captureLearning();}catch{memoryFailed=true;}
+    const ended=endSession();
     invalidate();const token=generation;status='stopping';recoveryNotice=null;
     try {
-      const [,result]=await Promise.all([saveCaptured(final),writer.manual(value,finalize)]);
+      const [,,result]=await Promise.all([saveLocal(final),ended,writer.manual(value,finalize)]);
       if(token!==generation) return {status:'cancelled'};
       status=['applied','unchanged'].includes(result.status) ? 'off' : 'recovery-required';
       return result;
@@ -106,7 +207,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
   async function start({consent=false,directTrialConsent=false,saveLearning=false}={}) {
     if (status!=='off') return {status:'not-ready'};
     if (consent!==true || directTrialConsent!==true) return {status:'consent-required'};
-    invalidate();const token=generation;status='starting';recoveryNotice=null;memoryFailed=false;
+    invalidate();const token=generation;status='starting';recoveryNotice=null;memoryFailed=false;sessionFailed=false;
     if(saveLearning===true && !learningStore){status='off';return {status:'memory-unavailable'};}
     try {
       const authorized=await hasPermissions();
@@ -137,6 +238,9 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       status='active';
       await applyPlan(token);
       if(token!==generation || status!=='active') return {status:'failed'};
+      // The snapshot is written only after the writer journal exists, so a wake
+      // can never resume from a snapshot without corroborating session state.
+      if(sessionStore) await saveSession(captureLearning());
       return {status:'started'};
     } catch {
       if(token===generation) {invalidate();status='recovery-required';}
