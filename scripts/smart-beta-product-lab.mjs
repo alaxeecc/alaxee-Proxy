@@ -283,9 +283,37 @@ try {
   if(survived!==false)throw new Error('临时浏览器重启后的合成会话状态仍存在');
   const diskSaved=await evaluate(fixture.session,"chrome.storage.local.get('smartBetaLocalLearning').then(r=>!!r.smartBetaLocalLearning?.learning?.domains?.length)");
   if(diskSaved!==true)throw new Error('临时浏览器重启后的本机学习数据未保留');
+  // Dead proxy end-to-end: with the endpoint gone every proxied request fails,
+  // the panel surfaces the stuck-domain count, and only the explicitly enabled
+  // risk option lets the real browser recover through measured direct trials
+  // and settle into a direct decision from failure evidence.
+  panel=await openPanel();
+  await evaluate(fixture.session,`(async()=>{await chrome.storage.local.set({settings:${JSON.stringify({...settings,port:'1'})}});return true})()`);
+  await enable(panel,false);
+  const probe=await page(`http://127.0.0.1:${origin.address().port}/sample`);
+  await until(()=>evaluate(probe.session,"document.readyState==='complete' && location.hostname==='127.0.0.1'"),'回环探测页');
+  const stuckUrl=`http://route.alaxee.test:${origin.address().port}/sample`;
+  const attempt=n=>evaluate(probe.session,`fetch(${JSON.stringify(`${stuckUrl}?n=${n}`)},{mode:'no-cors',cache:'no-store'}).then(()=>'LOADED',()=> 'FAILED')`);
+  for(let i=1;i<=3;i++)if(await attempt(i)!=='FAILED')throw new Error('代理下线后请求未失败');
+  await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-progress')?.textContent.includes('经代理没有任何成功样本')"),'卡死域名提示',30000);
+  const routeInPac=()=>evaluate(fixture.session,`chrome.proxy.settings.get({incognito:false}).then(s=>s.value?.pacScript?.data?.includes(${JSON.stringify('"route.alaxee.test":')})===true)`);
+  await evaluate(panel.session,"(()=>{document.querySelector('.smart-beta-management input').click();return true})()",true);
+  await until(()=>evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.proxyFailureTrialConsent===true)"),'风险选项生效');
+  for(let trial=1;trial<=3;trial++){
+    if(trial>1){for(let i=0;i<7;i++){await wait(10000);await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'})");}}
+    if(await attempt(10+trial)!=='FAILED')throw new Error(`第 ${trial} 次试验触发请求未走代理失败`);
+    await until(routeInPac,`失败触发直连试验 ${trial}`,30000);
+    if(await attempt(20+trial)!=='LOADED')throw new Error(`直连试验 ${trial} 期间页面未恢复`);
+  }
+  await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-progress')?.textContent.includes('暂定直连')"),'失败证据直连决定',30000);
+  if(await attempt(99)!=='LOADED')throw new Error('直连决定后页面未保持');
+  await stopPanel(panel,fixture);
+  await evaluate(fixture.session,`(async()=>{await chrome.storage.local.set({settings:${JSON.stringify(settings)}});return true})()`);
+  await cdp.send('Target.closeTarget',{targetId:probe.target}).catch(()=>{});
+  await cdp.send('Target.closeTarget',{targetId:panel.target}).catch(()=>{});
   panel=await openPanel();
   await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;p.querySelectorAll('.smart-beta-management button')[1].click();return true})()",true);
   await until(()=>evaluate(fixture.session,"chrome.storage.local.get('smartBetaLocalLearning').then(r=>!Object.hasOwn(r,'smartBetaLocalLearning'))"),'清除已保存学习数据');
-  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名进度；另一虚构域名直连收到 HTTP 503 后回代理；两个虚构 HTTPS 地址各 6 次对照，服务端确认直连 6 次、代理 6 次；第三个域名经真实间隔学习（期间测试页显式保持后台运行）后，面板交错对照并由服务端确认各 3 次代理与直连，耗时报告=${learnedReport}；慢请求中途取消后智能配置已恢复；强制停止对照中途的产品后台并唤醒后，试用自动恢复并延续会话学习进度、应用智能配置，面板显示后台重启与自动恢复提示；仅测试副本的合成会话快照在后台停止后可回放、临时浏览器重启后消失；模拟声明下的保守回放丢弃直连样本并拒绝未确认覆盖；模拟版本与中断标记拒绝过期快照。另通过产品面板自愿启用本机保存，后台唤醒自动恢复时载入会话快照数据；临时浏览器重启后会话快照消失、本机数据仍存在并可清除。合成检查点回放与模拟控制声明仅存在于测试副本，未接入产品。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
+  console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名进度；另一虚构域名直连收到 HTTP 503 后回代理；两个虚构 HTTPS 地址各 6 次对照，服务端确认直连 6 次、代理 6 次；第三个域名经真实间隔学习（期间测试页显式保持后台运行）后，面板交错对照并由服务端确认各 3 次代理与直连，耗时报告=${learnedReport}；慢请求中途取消后智能配置已恢复；强制停止对照中途的产品后台并唤醒后，试用自动恢复并延续会话学习进度、应用智能配置，面板显示后台重启与自动恢复提示；仅测试副本的合成会话快照在后台停止后可回放、临时浏览器重启后消失；模拟声明下的保守回放丢弃直连样本并拒绝未确认覆盖；模拟版本与中断标记拒绝过期快照。另通过产品面板自愿启用本机保存，后台唤醒自动恢复时载入会话快照数据；临时浏览器重启后会话快照消失、本机数据仍存在并可清除。合成检查点回放与模拟控制声明仅存在于测试副本，未接入产品。代理端点下线后请求全部失败、面板按聚合计数提示卡死域名且不自动改走直连；显式开启风险选项后，真实浏览器经失败证据直连试验恢复访问，三次试验后形成持续直连决定。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
 } catch(error){console.error(`隔离 Edge 产品试用版可选权限对照未完成：${error.message}`);process.exitCode=1;}
 finally {cdp?.close();if(child?.pid && child.exitCode===null && child.signalCode===null){const exited=new Promise(resolve=>child.once('exit',resolve));child.kill('SIGTERM');await timeout(exited,3000,'停止超时').catch(()=>child.kill('SIGKILL'));}for(const s of servers){s.closeAllConnections();await new Promise(resolve=>s.close(resolve));}if(dir)await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200}).catch(()=>{});}

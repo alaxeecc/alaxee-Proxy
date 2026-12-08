@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createSmartBetaRuntime} from '../src/smart-beta-runtime.js';
 import {createSmartBetaWriter} from '../src/smart-beta-writer.js';
 import {buildChromeProxyConfig} from '../src/core.js';
+import {INTERVAL_MS} from '../src/smart-beta-policy.js';
 
 const settings={mode:'proxy',scheme:'http',host:'127.0.0.1',port:'7890',whitelist:[{host:'direct.example',includeSubdomains:false}],blacklist:[{host:'force.example',includeSubdomains:false}]};
 const event={url:'https://media.example/image?private=secret',method:'GET',tabId:1,type:'image',requestId:'x',timeStamp:100};
@@ -37,6 +38,11 @@ async function sample(f,n,tabId=1) {
   const d={...event,requestId:String(n),tabId}; f.runtime.before(d);
   f.runtime.headers({...d,responseHeaders:[{name:'Content-Length',value:'1024'}]});f.tick();
   return f.runtime.complete({...d,timeStamp:600,statusCode:200,fromCache:false});
+}
+async function fail(f,n,tabId=1) {
+  const d={...event,requestId:String(n),tabId}; f.runtime.before(d);
+  f.tick();
+  return f.runtime.error({...d,timeStamp:600});
 }
 
 test('start requires consent and permission and does not touch settings on denial',async()=>{
@@ -329,6 +335,40 @@ test('the proxy-failure risk option is opt-in, persisted and switchable while ru
   assert.equal(session.get().proxyFailureTrialConsent,false);
   assert.equal(route(f.config,'media.example',f.clock),'PROXY 127.0.0.1:7890');
   assert.equal((await restarted.stop()).status,'off');
+});
+
+test('dead proxy end-to-end: failures stay stuck by default, the risk option recovers through measured trials',async()=>{
+  const f=setup();await f.runtime.init();
+  assert.equal((await f.runtime.start({consent:true,directTrialConsent:true})).status,'started');
+  // The proxy is dead: every attempt fails. Default behaviour never opens a
+  // direct trial, the host is stuck, and the summary only reports a count.
+  for(let n=1;n<=3;n++) assert.equal(await fail(f,n),true);
+  assert.equal(route(f.config,'media.example',f.clock),'PROXY 127.0.0.1:7890');
+  const stuck=f.runtime.getStatus().progress;
+  assert.equal(stuck.stuckDomains,1);assert.equal(stuck.trials,0);assert.equal(stuck.proxySamples,0);
+  assert.equal(JSON.stringify(stuck).includes('media.example'),false);
+  // Enabling the risk option mid-session lets the next failure start a trial.
+  assert.deepEqual(await f.runtime.setProxyFailureTrialConsent(true),{status:'set',proxyFailureTrialConsent:true});
+  assert.equal(await fail(f,4),true);
+  assert.equal(route(f.config,'media.example',f.clock),'DIRECT');
+  // One successful direct page load per trial, then back to the proxy.
+  assert.equal(await sample(f,5),true);
+  assert.equal(route(f.config,'media.example',f.clock),'PROXY 127.0.0.1:7890');
+  for(let trial=2;trial<=3;trial++){
+    f.advance(INTERVAL_MS+1000);
+    assert.equal(await fail(f,5+trial),true,'the next failure retriggers after the interval');
+    assert.equal(route(f.config,'media.example',f.clock),'DIRECT');
+    assert.equal(await sample(f,20+trial),true);
+    assert.equal(route(f.config,'media.example',f.clock),trial<3?'PROXY 127.0.0.1:7890':'DIRECT');
+  }
+  // Three completed trials with only direct successes settle into a measured
+  // direct decision: the proxy path for this host never once worked.
+  const decided=f.runtime.getStatus().progress;
+  assert.equal(decided.decisions,1);assert.equal(decided.trials,0);
+  // The decision outlives any trial window and is not an active trial.
+  f.advance(5*60*1000);
+  assert.equal(route(f.config,'media.example',f.clock),'DIRECT');
+  assert.equal((await f.runtime.stop()).status,'off');
 });
 
 test('a user stop is never resumed by a stale session snapshot',async()=>{
