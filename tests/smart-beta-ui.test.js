@@ -35,6 +35,9 @@ test('smart panel keeps important controls visible while folding supporting deta
     status={status:'active',observations:1,progress:{domains:1,proxySamples:1,directSamples:0}};tick();
     assert.equal(setup.hidden,true);assert.equal(comparison.hidden,false);assert.equal(progress.hidden,false);assert.equal(progress.open,false);
     assert.equal(summaryState.textContent,'试用中');
+    status={status:'active',observations:1,progress:{domains:2,proxySamples:1,directSamples:0,stuckDomains:2}};tick();
+    assert.match(JSON.stringify(progress.children),/无法开启直连试验/);
+    assert.match(JSON.stringify(progress.children),/手动应用直连建议/);
     status={status:'active',memoryFailed:true};tick();assert.equal(summaryState.textContent,'试用中 · 保存失败');
     status={status:'active',sessionFailed:true};tick();assert.equal(summaryState.textContent,'试用中 · 保存失败');
     const state=find(panel,x=>x.attributes.role==='status' && x.className==='microcopy');

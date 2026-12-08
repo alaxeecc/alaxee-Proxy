@@ -112,6 +112,7 @@ Not covered, and therefore still requires manual checks below: the real Chromium
 - [ ] Only in an isolated profile with disposable, controlled local fixtures, confirm default proxy, bounded direct trials, stop/recovery, and manual changes while beta is enabled. Check browser proxy control independently; do not infer the actual path solely from toolbar icons, PAC, sample count or page load.
 - [ ] Test permission removal and background suspension without sensitive traffic; recovery is best-effort and read/write is not atomic. Never use payment, authentication or other non-idempotent real traffic for a trial.
 - [ ] The beta ignores normal whitelist/blacklist and can affect InPrivate even if the extension cannot observe it. Browser DIRECT does not prove bypass of VPN/TUN. Do not treat it as a privacy or leak-prevention feature.
+- [ ] Open a host that only loads directly (e.g. an intranet name the proxy cannot reach) while the beta runs: its pages time out as documented and the progress panel reports a non-zero stuck-domain count with the manual-comparison hint. The manual comparison must suggest direct for that URL, and applying the suggestion must restore loading. Never expect the trial to switch such a host to direct on its own.
 
 ### Session snapshot and worker-restart resume
 

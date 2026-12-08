@@ -300,10 +300,10 @@ test('PAC wall-clock expiry is not monotonic if the system clock rolls back', ()
 
 test('privacy-preserving summary reports one comparable group and timed phases', () => {
   const lab=createSmartBetaPolicy();
-  assert.deepEqual(lab.summary(context,base),{domains:0,proxySamples:0,directSamples:0,trials:0,decisions:0,cooldowns:0});
+  assert.deepEqual(lab.summary(context,base),{domains:0,proxySamples:0,directSamples:0,trials:0,decisions:0,cooldowns:0,stuckDomains:0});
   baseline(lab);
   let report=lab.summary(context,base+3);
-  assert.deepEqual(report,{domains:1,proxySamples:3,directSamples:0,trials:0,decisions:0,cooldowns:0});
+  assert.deepEqual(report,{domains:1,proxySamples:3,directSamples:0,trials:0,decisions:0,cooldowns:0,stuckDomains:0});
   assert.equal(JSON.stringify(report).includes(host),false);
   assert.equal(lab.startTrial(host,context,base+100),true);
   assert.equal(lab.summary(context,base+100).trials,1);
@@ -314,6 +314,28 @@ test('privacy-preserving summary reports one comparable group and timed phases',
   assert.equal(report.trials,0);assert.equal(report.decisions,1);assert.equal(report.directSamples,3);
   assert.deepEqual(report.timing,{proxyCount:3,directCount:3,proxyMedianMs:500,directMedianMs:100});
   assert.equal(lab.summary(context,base+101+2*INTERVAL_MS+DECISION_MS).decisions,0);
+});
+
+test('summary counts hosts stuck on a proxy that never succeeded, without naming them', () => {
+  const lab=createSmartBetaPolicy();
+  const fail=route=>({host,route,type:'image',result:'failure',durationMs:500,bytes:1024,stable:true,redirected:false,fromCache:false});
+  // A host that only ever fails through the proxy can never collect the three
+  // successful proxy samples a direct trial requires, so its pages keep timing
+  // out on the proxy. The summary counts the condition; nothing is named and
+  // no route changes because of it.
+  assert.equal(lab.observe(fail('proxy'),context,base),true);
+  assert.equal(lab.observe(fail('proxy'),context,base+1),true);
+  assert.equal(lab.startTrial(host,context,base+2),false,'a host without proxy successes cannot start a trial');
+  let report=lab.summary(context,base+2);
+  assert.equal(report.stuckDomains,1);
+  assert.equal(JSON.stringify(report).includes(host),false);
+  // A later proxy success unsticks the host.
+  assert.equal(lab.observe(sample('proxy'),context,base+3),true);
+  report=lab.summary(context,base+3);
+  assert.equal(report.stuckDomains,0);assert.equal(report.proxySamples,1);
+  // A healthy host is never counted as stuck.
+  assert.equal(lab.observe({...sample('proxy'),host:'cdn.example.com'},context,base+5),true);
+  assert.equal(lab.summary(context,base+5).stuckDomains,0);
 });
 
 

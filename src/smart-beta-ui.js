@@ -18,7 +18,8 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     '试用需要先开启并验证普通代理模式。智能模式初始将非本机网站交给代理，并忽略普通白名单、黑名单及代理失败后直连选项，因此原本可访问的网站可能超时。直连试验也可能暴露真实网络地址；系统 VPN 或 TUN 仍可能接管。',
     '同域名的所有请求都可能受影响，包括登录、支付和 POST；InPrivate 窗口也可能直连。不能保证故障或撤权后立即回退，也不能保证实际路线归因。',
     '需要可选的网站访问和请求观察权限。被动学习仅在本地处理有限的域名和请求统计，不读取页面内容、不保存完整网址，也不重发用户请求。下方对照测试仅在单独确认后主动访问指定地址。',
-    '首次授权后 Edge 可能没有观察事件。如长期没有样本，请关闭 Edge 的所有窗口并重新打开，再次开启试用。扩展后台短暂重启会自动恢复试用并延续会话内学习进度；浏览器完全退出后会话数据清空，不会自动恢复。恢复不沿用旧直连决定，首个请求不保证等待恢复。'
+    '首次授权后 Edge 可能没有观察事件。如长期没有样本，请关闭 Edge 的所有窗口并重新打开，再次开启试用。扩展后台短暂重启会自动恢复试用并延续会话内学习进度；浏览器完全退出后会话数据清空，不会自动恢复。恢复不沿用旧直连决定，首个请求不保证等待恢复。',
+    '如果某些网站经代理无法打开，试用不会自动改走直连（那有隐私风险），这些网站可能持续超时。请先确认代理可以访问它们；确需直连时，可在下方对照测试中验证后手动应用直连建议。'
   ]) warning.append(make('p',text));
   const memoryWarning=make('p','可选保存域名和请求统计到本机，可能暴露浏览习惯；不会同步，可随时清除。','microcopy');
   const memoryDetails=make('details',null,'smart-beta-details');memoryDetails.append(make('summary','保存哪些数据？'),make('p','保存域名、资源类型、粗略大小、耗时、成功或失败及时间，不保存完整网址、页面内容或账号字段。试用进行中的学习进度会暂存在浏览器会话存储，扩展后台重启后自动延续，浏览器完全退出后清空；勾选本机保存后记录写入本机存储，保留至手动清除，超过 24 小时不用于学习。未完成写入的数据可能丢失；旧直连决定不会直接恢复，历史数据也可能不适合当前网络。'));
@@ -79,6 +80,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
       progressBody.replaceChildren(
         make('p',`策略记录：${count(p.domains)} 个域名；单组可比较样本：代理 ${count(p.proxySamples)}/3，直连 ${count(p.directSamples)}/3。`),
         make('p',`策略阶段：${count(p.trials)} 个域名直连试验中，${count(p.decisions)} 个域名暂定直连，${count(p.cooldowns)} 个域名冷却中。${result.updating?' 配置更新中。':''}`),
+        ...(p.stuckDomains>0?[make('p',`有 ${count(p.stuckDomains)} 个域名经代理没有任何成功样本，无法开启直连试验，页面可能持续超时；可在下方对照测试确认后手动应用直连建议。`)]:[]),
         make('p', p.timing && [p.timing.proxyCount,p.timing.directCount,p.timing.proxyMedianMs,p.timing.directMedianMs].every(Number.isSafeInteger)
           ? `同组成功请求耗时中位数：代理 ${p.timing.proxyMedianMs} 毫秒（${p.timing.proxyCount} 条），直连 ${p.timing.directMedianMs} 毫秒（${p.timing.directCount} 条）。`
           : '耗时对比：同组两条路线各需至少 3 个成功样本，目前数据不足。'),

@@ -225,8 +225,12 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
   }
   // Aggregate only: no hostnames, resource types, sizes or individual timings
   // leave the policy. The best group is not representative of all browsing.
+  // stuckDomains counts hosts that have only ever failed through the proxy:
+  // without a successful proxy sample a direct trial can never start, so such
+  // hosts stay on the proxy and their pages keep timing out. A count only - no
+  // host is named and no route is changed because of it.
   function summary(context, now) {
-    const result={domains:0,proxySamples:0,directSamples:0,trials:0,decisions:0,cooldowns:0};
+    const result={domains:0,proxySamples:0,directSamples:0,trials:0,decisions:0,cooldowns:0,stuckDomains:0};
     if (!activate(context,now)) return result;
     let best=null;
     for (const record of records.values()) {
@@ -234,6 +238,8 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
       if (record.route==='direct') {
         if (record.trial) result.trials++; else result.decisions++;
       } else if (record.cooldownUntil>now) result.cooldowns++;
+      if (record.route==='proxy' && ![...record.groups.values()].some(g=>g.proxy.length>0) &&
+          [...record.outcomes.values()].some(o=>o.proxy.some(s=>!s.success))) result.stuckDomains++;
       for (const group of record.groups.values()) {
         const proxySamples=Math.min(MIN_SAMPLES,group.proxy.length);
         const directSamples=Math.min(MIN_SAMPLES,group.direct.length);
