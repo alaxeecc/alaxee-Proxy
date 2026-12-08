@@ -19,10 +19,11 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     '同域名的所有请求都可能受影响，包括登录、支付和 POST；InPrivate 窗口也可能直连。不能保证故障或撤权后立即回退，也不能保证实际路线归因。',
     '需要可选的网站访问和请求观察权限。被动学习仅在本地处理有限的域名和请求统计，不读取页面内容、不保存完整网址，也不重发用户请求。下方对照测试仅在单独确认后主动访问指定地址。',
     '首次授权后 Edge 可能没有观察事件。如长期没有样本，请关闭 Edge 的所有窗口并重新打开，再次开启试用。扩展后台短暂重启会自动恢复试用并延续会话内学习进度；浏览器完全退出后会话数据清空，不会自动恢复。恢复不沿用旧直连决定，首个请求不保证等待恢复。',
-    '如果某些网站经代理无法打开，试用默认不会自动改走直连（那有隐私风险），这些网站可能持续超时。请先确认代理可以访问它们。如你明确接受风险，可在「权限与数据管理」中开启『代理失败时允许直连试验』：代理连不通的网站会被允许直连试验，若代理整体故障，大量网站都可能被尝试直连并暴露真实地址。不开启时可在下方对照测试中验证后手动应用直连建议。'
+    '如果某些网站经代理无法打开，试用默认不会自动改走直连（那有隐私风险），这些网站可能持续超时。请先确认代理可以访问它们。如你明确接受风险，可在「权限与数据管理」中开启『代理失败时允许直连试验』：代理连不通的网站会被允许直连试验，若代理整体故障，大量网站都可能被尝试直连并暴露真实地址。不开启时可在下方对照测试中验证后手动应用直连建议。',
+    '保存数据：保存域名、资源类型、粗略大小、耗时、成功或失败及时间，不保存完整网址、页面内容或账号字段。试用进行中的学习进度会暂存在浏览器会话存储，扩展后台重启后自动延续，浏览器完全退出后清空；勾选本机保存后记录写入本机存储，保留至手动清除，超过 24 小时不用于学习。未完成写入的数据可能丢失；旧直连决定不会直接恢复，历史数据也可能不适合当前网络。',
+    '对照测试：仅对你有权测试的 HTTPS 地址发起不带登录凭据的 GET，最多 3 个地址；浏览器或代理可能重试。请求可能有副作用，地址可能通过 DNS 解析到内网。不要输入密码、查询或片段；不跟随跳转，超时 8 秒、错误或超过 2 MiB 记为失败。测试结束后尝试恢复智能配置，配置不证明实际出口。结果不会自动应用；单独应用将影响该域名其他请求。'
   ]) warning.append(make('p',text));
   const memoryWarning=make('p','可选保存域名和请求统计到本机，可能暴露浏览习惯；不会同步，可随时清除。','microcopy');
-  const memoryDetails=make('details',null,'smart-beta-details');memoryDetails.append(make('summary','保存哪些数据？'),make('p','保存域名、资源类型、粗略大小、耗时、成功或失败及时间，不保存完整网址、页面内容或账号字段。试用进行中的学习进度会暂存在浏览器会话存储，扩展后台重启后自动延续，浏览器完全退出后清空；勾选本机保存后记录写入本机存储，保留至手动清除，超过 24 小时不用于学习。未完成写入的数据可能丢失；旧直连决定不会直接恢复，历史数据也可能不适合当前网络。'));
   const memoryRow=make('label',null,'check-row');const memoryConsent=make('input');memoryConsent.type='checkbox';
   const memoryCheck=make('span',null,'custom-check');memoryCheck.setAttribute('aria-hidden','true');
   memoryRow.append(memoryConsent,memoryCheck,make('span','可选：同意在本机保存并恢复学习数据'));
@@ -33,13 +34,13 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const setup=make('div',null,'smart-beta-setup');
   const startActions=make('div',null,'backup-actions');
   const start=make('button','同意风险并开启试用','primary-button');start.type='button';start.setAttribute('aria-describedby','smart-beta-risk');
-  startActions.append(start);setup.append(memoryRow,memoryWarning,failureRow,failureWarning,startActions,memoryDetails);
+  startActions.append(start);setup.append(memoryRow,memoryWarning,failureRow,failureWarning,startActions);
   const actions=make('div',null,'backup-actions');
   const stop=make('button','停止试用并恢复普通设置','secondary-button');stop.type='button';
   const revoke=make('button','撤销观察权限','secondary-button');revoke.type='button';
   const clearLearning=make('button','清除已保存的学习数据','secondary-button');clearLearning.type='button';
   actions.append(stop);
-  const management=make('details',null,'smart-beta-details smart-beta-management');management.append(make('summary','权限与数据管理'),make('p','观察权限可在停止试用后撤销；本机学习数据可清除。扩展后台重启会自动恢复试用并延续会话内进度；停止试用、手动切换设置或撤销权限后不会恢复。浏览器完全退出后会话数据清空。旧直连决定不会直接恢复。'));
+  const management=make('div',null,'smart-beta-details smart-beta-management');management.append(make('strong','权限与数据管理'),make('p','观察权限可在停止试用后撤销；本机学习数据可清除。扩展后台重启会自动恢复试用并延续会话内进度；停止试用、手动切换设置或撤销权限后不会恢复。浏览器完全退出后会话数据清空。旧直连决定不会直接恢复。'));
   const managementActions=make('div',null,'backup-actions');managementActions.append(revoke,clearLearning);management.append(managementActions);
   const failureToggleRow=make('label',null,'check-row');const failureToggle=make('input');failureToggle.type='checkbox';failureToggle.hidden=true;
   const failureToggleCheck=make('span',null,'custom-check');failureToggleCheck.setAttribute('aria-hidden','true');
@@ -47,12 +48,11 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const failureToggleNote=make('p','开启后，代理连不通的网站会被允许直连试验，可能绕过代理暴露真实地址；若代理整体故障，大量网站都可能被尝试直连。默认关闭，可随时切换；切换本身不改变任何域名的路线。','microcopy');
   management.append(failureToggleRow,failureToggleNote);
   const state=make('p','读取试用状态中','microcopy');state.setAttribute('role','status');state.setAttribute('aria-live','polite');
-  const progress=make('details',null,'smart-beta-progress');progress.hidden=true;
-  const progressBody=make('div');progress.append(make('summary','查看学习进度'),progressBody);
+  const progress=make('div',null,'smart-beta-progress');progress.hidden=true;
+  const progressBody=make('div');progress.append(make('strong','学习进度'),progressBody);
   const comparePanel=make('div',null,'smart-beta-compare');
   comparePanel.append(make('strong','直连与代理对比（手动）'));
   comparePanel.append(make('p','同一地址直连、代理各测 3 次。测试会切换整个浏览器代理，可能影响其他页面及 InPrivate；直连可能暴露真实地址。请关闭其他页面。跳转、超时或响应超限会记为失败。'));
-  const compareDetails=make('details',null,'smart-beta-details');compareDetails.append(make('summary','测试说明与风险'),make('p','仅对你有权测试的 HTTPS 地址发起不带登录凭据的 GET，最多 3 个地址；浏览器或代理可能重试。请求可能有副作用，地址可能通过 DNS 解析到内网。不要输入密码、查询或片段；不跟随跳转，超时 8 秒、错误或超过 2 MiB 记为失败。测试结束后尝试恢复智能配置，配置不证明实际出口。结果不会自动应用；单独应用将影响该域名其他请求。'));comparePanel.append(compareDetails);
   const targetLabel=make('label','测试地址（每行一个，最多三个）');targetLabel.htmlFor='smart-beta-targets';
   const targets=make('textarea');targets.id='smart-beta-targets';targets.rows=2;targets.placeholder='https://example.com/';targets.spellcheck=false;
   const compareRow=make('label',null,'check-row');
@@ -65,10 +65,10 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   compareActions.append(compareButton,cancelButton);
   const compareResult=make('div','先开启智能试用并确保普通代理可用，再手动开始测试。','smart-beta-compare-result');compareResult.setAttribute('role','status');
   comparePanel.append(targetLabel,targets,compareRow,compareActions,compareResult);
-  body.append(state,riskBrief,setup,warning,actions,comparePanel,progress,management);panel.append(summary,body);mount.append(panel);
+  body.append(state,riskBrief,setup,actions,comparePanel,progress,management,warning);panel.append(summary,body);mount.append(panel);
   const labels={off:'试用未开启。',active:'试用已开启；图标状态可能显示未知，不代表实际网络出口。',starting:'正在开启试用。',stopping:'正在停止试用。',recovering:'正在检查上次的代理设置。',
     'recovery-required':'试用已停止或状态不确定。请检查代理设置；可点击停止重试恢复。如仍有冲突，请检查控制权，再手动切换普通模式。'};
-  let busy=false, alive=true, lastStatus=null, notice='';
+  let busy=false, alive=true, lastStatus=null, notice='', failureTogglePending=false;
   let comparePending=false, cancelPending=false, resultShown=false, compareSequence=0;
   const send=(message,done)=>{try {api.runtime.sendMessage(message,result=>{const error=api.runtime.lastError;done(error ? null : result);});}catch{done(null);}};
   function display(result){const status=result?.status;
@@ -82,8 +82,12 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     if(status==='active' && result?.memoryEnabled)state.textContent+=` 本机保存已开启，已载入 ${Number.isSafeInteger(result.memoryLoaded)?result.memoryLoaded:0} 个域名。`;
     if(result?.memoryFailed)state.textContent+=' 最近一次本机保存失败，请检查存储。';
     if(result?.sessionFailed)state.textContent+=' 最近一次会话快照保存失败，后台重启后可能丢失最新进度。';
-    const active=status==='active';setup.hidden=active;riskBrief.hidden=active;stop.hidden=!['active','starting','recovery-required'].includes(status);comparePanel.hidden=!active;
-    failureToggle.hidden=!active;failureToggle.checked=result?.proxyFailureTrialConsent===true;failureToggle.disabled=busy;
+    const active=status==='active';setup.hidden=active;riskBrief.hidden=active;stop.hidden=!['active','starting','recovery-required'].includes(status);actions.hidden=stop.hidden;comparePanel.hidden=!active;
+    failureToggle.hidden=!active;
+    // Never overwrite the checkbox from a status snapshot taken before the
+    // user's change round-trip finished - that flash-and-revert looked broken.
+    if(!failureTogglePending) failureToggle.checked=result?.proxyFailureTrialConsent===true;
+    failureToggle.disabled=busy || failureTogglePending;
     progress.hidden=!(active && p);
     if(!progress.hidden) {
       const count=n=>Number.isSafeInteger(n)&&n>=0?n:0;
@@ -129,12 +133,12 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     });}catch{busy=false;memoryConsent.disabled=false;failureConsent.disabled=false;state.textContent=notice='无法请求权限，试用未开启。';start.disabled=false;}
   });
   failureToggle.addEventListener('change',()=>{
-    if(busy)return;
+    if(busy || failureTogglePending)return;
     const enabled=failureToggle.checked;
-    busy=true;failureToggle.disabled=true;
+    busy=true;failureTogglePending=true;failureToggle.disabled=true;
     send({type:'SMART_BETA_FAILURE_TRIAL_CONSENT',enabled},result=>{
-      busy=false;
-      if(result?.status!=='set')state.textContent=notice='风险选项切换失败，请重试。';
+      busy=false;failureTogglePending=false;
+      if(result?.status!=='set'){failureToggle.checked=!enabled;state.textContent=notice='风险选项切换失败，请重试。';}
       refresh();
     });
   });
