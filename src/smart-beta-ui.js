@@ -68,7 +68,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   body.append(state,riskBrief,setup,warning,actions,comparePanel,progress,management);panel.append(summary,body);mount.append(panel);
   const labels={off:'试用未开启。',active:'试用已开启；图标状态可能显示未知，不代表实际网络出口。',starting:'正在开启试用。',stopping:'正在停止试用。',recovering:'正在检查上次的代理设置。',
     'recovery-required':'试用已停止或状态不确定。请检查代理设置；可点击停止重试恢复。如仍有冲突，请检查控制权，再手动切换普通模式。'};
-  let busy=false, alive=true, lastStatus=null, notice='';
+  let busy=false, alive=true, lastStatus=null, notice='', failureTogglePending=false;
   let comparePending=false, cancelPending=false, resultShown=false, compareSequence=0;
   const send=(message,done)=>{try {api.runtime.sendMessage(message,result=>{const error=api.runtime.lastError;done(error ? null : result);});}catch{done(null);}};
   function display(result){const status=result?.status;
@@ -83,7 +83,11 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     if(result?.memoryFailed)state.textContent+=' 最近一次本机保存失败，请检查存储。';
     if(result?.sessionFailed)state.textContent+=' 最近一次会话快照保存失败，后台重启后可能丢失最新进度。';
     const active=status==='active';setup.hidden=active;riskBrief.hidden=active;stop.hidden=!['active','starting','recovery-required'].includes(status);comparePanel.hidden=!active;
-    failureToggle.hidden=!active;failureToggle.checked=result?.proxyFailureTrialConsent===true;failureToggle.disabled=busy;
+    failureToggle.hidden=!active;
+    // Never overwrite the checkbox from a status snapshot taken before the
+    // user's change round-trip finished - that flash-and-revert looked broken.
+    if(!failureTogglePending) failureToggle.checked=result?.proxyFailureTrialConsent===true;
+    failureToggle.disabled=busy || failureTogglePending;
     progress.hidden=!(active && p);
     if(!progress.hidden) {
       const count=n=>Number.isSafeInteger(n)&&n>=0?n:0;
@@ -129,12 +133,12 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     });}catch{busy=false;memoryConsent.disabled=false;failureConsent.disabled=false;state.textContent=notice='无法请求权限，试用未开启。';start.disabled=false;}
   });
   failureToggle.addEventListener('change',()=>{
-    if(busy)return;
+    if(busy || failureTogglePending)return;
     const enabled=failureToggle.checked;
-    busy=true;failureToggle.disabled=true;
+    busy=true;failureTogglePending=true;failureToggle.disabled=true;
     send({type:'SMART_BETA_FAILURE_TRIAL_CONSENT',enabled},result=>{
-      busy=false;
-      if(result?.status!=='set')state.textContent=notice='风险选项切换失败，请重试。';
+      busy=false;failureTogglePending=false;
+      if(result?.status!=='set'){failureToggle.checked=!enabled;state.textContent=notice='风险选项切换失败，请重试。';}
       refresh();
     });
   });
