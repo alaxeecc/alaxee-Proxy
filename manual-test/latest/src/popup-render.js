@@ -103,6 +103,7 @@ export function createUi() {
     totalRuleCount: $("totalRuleCount"),
     overviewView: $("overviewView"),
     rulesView: $("rulesView"),
+    moreView: $("moreView"),
     viewButtons: [...document.querySelectorAll("[data-view]")],
     whitelistTab: $("whitelistTab"),
     blacklistTab: $("blacklistTab"),
@@ -306,7 +307,7 @@ export function describeModeHelp(activeMode, settings) {
   return "当前浏览器代理设置无法识别。你仍可在这里选择一个模式接管 Edge。";
 }
 
-/** The endpoint summary under the mode buttons. */
+/** The endpoint readout at the top of the server card body. */
 export function renderEndpointLine(ui, settings) {
   ui.endpointLine.textContent = describeProxyEndpoint(settings);
   ui.endpointLine.classList.toggle("is-unset", !isConfigured(settings));
@@ -390,6 +391,7 @@ export function renderModes(ui, activeMode, settings) {
 export function renderViewSwitch(ui, activeView) {
   ui.overviewView.hidden = activeView !== "overview";
   ui.rulesView.hidden = activeView !== "rules";
+  if (ui.moreView) ui.moreView.hidden = activeView !== "more";
   for (const button of ui.viewButtons) {
     if (button.dataset.view === activeView) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
@@ -714,6 +716,7 @@ const FOREIGN_LABELS = new Set(["其他代理配置", "自动检测代理", "其
 
 /** Maps a describeProxyMode() label plus levelOfControl onto pill styling. */
 export function proxyStateClass(label, level) {
+  if (label === "智能分流中") return "state-pill state-smart";
   if (FOREIGN_LABELS.has(label)) return "state-pill state-warn";
   return `state-pill ${LEVEL_CLASSES[level] ?? "state-neutral"}`;
 }

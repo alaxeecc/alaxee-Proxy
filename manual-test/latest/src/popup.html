@@ -40,6 +40,7 @@
     <nav class="view-nav" aria-label="面板导航">
       <button class="view-nav-button" data-view="overview" aria-current="page" type="button">概览</button>
       <button class="view-nav-button" data-view="rules" type="button">域名规则 <span id="totalRuleCount" class="nav-count">0</span></button>
+      <button class="view-nav-button" data-view="more" type="button">更多</button>
     </nav>
 
     <div id="overviewView" class="popup-view">
@@ -56,7 +57,6 @@
             <span class="mode-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M8.5 12h7"/></svg></span><span class="mode-title">直接连接</span><span class="mode-hint">黑名单例外走代理</span>
           </button>
         </div>
-        <p class="endpoint-line" id="endpointLine">尚未填写代理服务器地址</p>
         <details class="mode-help-details">
           <summary class="rules-footnote-summary">这两种模式有什么区别</summary>
           <p id="modeHelp" class="inline-help">普通网站交给代理服务器，域名规则可以为指定网站设置直连或强制走代理。</p>
@@ -66,6 +66,30 @@
 
       <div id="smartBetaMount"></div>
 
+      <section class="site-panel" aria-labelledby="siteTitle">
+        <div class="section-heading compact-heading">
+          <div><h2 id="siteTitle">当前网站</h2></div>
+          <span id="siteRoutePill" class="route-pill route-unknown">读取中</span>
+        </div>
+        <div class="current-site-card">
+          <div class="site-details">
+            <div id="currentHost" class="current-host">正在识别网页…</div>
+            <div id="currentRoute" class="current-route">点击扩展图标即可管理当前网站</div>
+          </div>
+        </div>
+        <label class="check-row">
+          <input id="includeSubdomainsInput" type="checkbox" checked><span class="custom-check" aria-hidden="true"></span>
+          <span>同时应用到它的子域名</span>
+        </label>
+        <div class="site-actions">
+          <button id="addCurrentDirectButton" class="secondary-button" type="button" disabled>＋ 加入直连白名单</button>
+          <button id="addCurrentProxyButton" class="secondary-button force-proxy-button" type="button" disabled>↗ 强制走代理</button>
+          <button id="removeCurrentRuleButton" class="text-button" type="button" hidden>移除当前规则</button>
+        </div>
+        <p id="siteHint" class="microcopy">黑名单强制走代理，优先级高于直连白名单。</p>
+      </section>
+
+      <div class="overview-side">
       <details class="config-panel panel-collapsible" id="configPanel">
         <summary class="section-heading compact-heading panel-summary">
           <div><h2 id="configTitle">代理服务器</h2></div>
@@ -75,6 +99,7 @@
           </span>
         </summary>
         <div class="panel-body">
+          <p class="endpoint-line" id="endpointLine">尚未填写代理服务器地址</p>
           <div class="field-grid">
             <label class="field field-scheme"><span>协议</span>
               <select id="schemeInput">
@@ -122,30 +147,6 @@
         </div>
       </details>
 
-      <section class="site-panel" aria-labelledby="siteTitle">
-        <div class="section-heading compact-heading">
-          <div><h2 id="siteTitle">当前网站</h2></div>
-          <span id="siteRoutePill" class="route-pill route-unknown">读取中</span>
-        </div>
-        <div class="current-site-card">
-          <div class="site-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M3.8 12h16.4M12 3.5c2.3 2.3 3.5 5.2 3.5 8.5S14.3 18.2 12 20.5M12 3.5C9.7 5.8 8.5 8.7 8.5 12s1.2 6.2 3.5 8.5"/></svg></div>
-          <div class="site-details">
-            <div id="currentHost" class="current-host">正在识别网页…</div>
-            <div id="currentRoute" class="current-route">点击扩展图标即可管理当前网站</div>
-          </div>
-        </div>
-        <label class="check-row">
-          <input id="includeSubdomainsInput" type="checkbox" checked><span class="custom-check" aria-hidden="true"></span>
-          <span>同时应用到它的子域名</span>
-        </label>
-        <div class="site-actions">
-          <button id="addCurrentDirectButton" class="secondary-button" type="button" disabled>＋ 加入直连白名单</button>
-          <button id="addCurrentProxyButton" class="secondary-button force-proxy-button" type="button" disabled>↗ 强制走代理</button>
-          <button id="removeCurrentRuleButton" class="text-button" type="button" hidden>移除当前规则</button>
-        </div>
-        <p id="siteHint" class="microcopy">黑名单强制走代理，优先级高于直连白名单。</p>
-      </section>
-
       <details class="bypass-panel panel-collapsible" id="bypassPanel">
         <summary class="section-heading compact-heading panel-summary">
           <div><h2 id="bypassTitle">本机地址</h2></div>
@@ -163,6 +164,7 @@
           <p class="microcopy warning-text" id="bypassWarning" hidden>关闭后，本机网页会先交给代理服务器。如果代理软件没有放行这些地址，你会打不开本地开发服务器或路由器管理页。</p>
         </div>
       </details>
+      </div>
     </div>
 
     <div id="rulesView" class="popup-view" hidden>
@@ -224,7 +226,9 @@
           <p class="rules-footnote">黑名单表示强制经代理服务器；白名单表示浏览器直连。两类规则重叠时黑名单优先。本机地址默认直连，但强制代理规则优先。</p>
         </details>
       </section>
+    </div>
 
+    <div id="moreView" class="popup-view" hidden>
       <section id="syncPanel" class="sync-panel" aria-labelledby="syncTitle">
         <div class="section-heading compact-heading">
           <div><h2 id="syncTitle">跨设备同步</h2></div>

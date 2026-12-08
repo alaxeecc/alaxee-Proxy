@@ -182,7 +182,10 @@ def subset(source: Path) -> int:
     # displays where the browser's own rasteriser does the work, and the hints are
     # a large share of what remains after subsetting.
     options.hinting = False
-    options.layout_features = ["*"]
+    # No layout features: this face sets horizontal UI copy only - the vertical
+    # alternates and GPOS that a CJK face carries are dead weight in the package
+    # (164 KB with them, 82 KB without).
+    options.layout_features = []
     options.notdef_outline = True
 
     font = fonttools_subset.load_font(str(source), options)

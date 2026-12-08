@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draw the four toolbar icons.
+"""Draw the five toolbar icons.
 
 Why these are drawn rather than copied
 --------------------------------------
@@ -20,6 +20,8 @@ whatever the toolbar background is.
     proxy    filled disc      the normal state: solid, nothing unusual
     direct   hollow ring      empty inside - the connection is not going anywhere
     forced   filled triangle  a warning shape; nothing else is triangular
+    smart    four-point star  the kit's morning star: an adaptive policy is
+                              deciding this page's route (the smart trial)
     unknown  dashed ring      broken, not merely empty
 
 Colour carries the route (matching the popup tokens); shape carries it too, so the
@@ -39,7 +41,7 @@ import zlib
 from pathlib import Path
 
 try:
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageFilter
 except ImportError:  # pragma: no cover
     sys.exit("Pillow is required: pip install Pillow")
 
@@ -47,7 +49,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "icons" / "status"
 
 SIZES = (16, 32)
-ROUTES = ("proxy", "direct", "forced", "unknown")
+ROUTES = ("proxy", "direct", "forced", "smart", "unknown")
 
 # Route colours, identical to the popup's tokens so a state is the same colour in
 # both places. Each pair (fill, ink) is chosen to clear 4.5:1 against the white
@@ -56,6 +58,7 @@ FILL = {
     "proxy": (0xB5, 0x45, 0x7A),    # --accent
     "direct": (0x1F, 0x6B, 0x5F),   # --route-direct
     "forced": (0x8F, 0x57, 0x13),   # --route-forced
+    "smart": (0xB5, 0x45, 0x7A),    # --accent: the proxy family's colour, its own shape
     "unknown": (0x7C, 0x68, 0x73),  # --muted
 }
 OUTLINE = (0xFF, 0xFF, 0xFF, 255)
@@ -120,6 +123,31 @@ def draw(route: str, size: int) -> Image.Image:
         inner = [(cx, top), (cx + half, bottom), (cx - half, bottom)]
         d.polygon(outer, fill=OUTLINE)
         d.polygon(inner, fill=fill)
+    elif route == "smart":
+        # Four-point star - the kit's morning-star motif, flattened into a
+        # silhouette like its neighbours. Tips reach toward the tile edges and
+        # the notches cut deep (0.40 of the tip radius), so the concave outline
+        # survives 16px and cannot be mistaken for the solid disc it shares a
+        # colour with. The white rim is a true dilation of the silhouette, so it
+        # wraps the concave notches too instead of pinching off there.
+        cx = cy = n / 2
+        R = n / 2 - ring * 0.7
+        r = R * 0.40
+
+        def star_points(radius_out: float, radius_in: float):
+            pts = []
+            for k in range(4):
+                a_out = math.radians(90 * k - 90)
+                pts.append((cx + radius_out * math.cos(a_out), cy + radius_out * math.sin(a_out)))
+                a_in = math.radians(90 * k - 45)
+                pts.append((cx + radius_in * math.cos(a_in), cy + radius_in * math.sin(a_in)))
+            return pts
+
+        layer = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+        ImageDraw.Draw(layer).polygon(star_points(R, r), fill=fill)
+        dilated = layer.split()[3].filter(ImageFilter.MaxFilter(ring * 2 + 1))
+        img.paste(Image.new("RGBA", (n, n), OUTLINE), (0, 0), dilated)
+        img.alpha_composite(layer)
     else:  # unknown
         # Dashed ring. Six segments, not eight: at 16px eight segments average back
         # into a solid ring and the state becomes indistinguishable from direct.

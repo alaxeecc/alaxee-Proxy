@@ -1,7 +1,7 @@
 /** Browser API adapter for the explicitly enabled smart beta. */
 import {createSmartBetaRuntime} from './smart-beta-runtime.js';
 import {createSmartBetaWriter} from './smart-beta-writer.js';
-import {migrateStoredSettings,buildChromeProxyConfig,proxyConfigEquals} from './core.js';
+import {migrateStoredSettings,buildChromeProxyConfig,proxyConfigEquals,smartIconState} from './core.js';
 
 const JOURNAL='smartBetaSessionJournal';
 const SESSION='smartBetaSession';
@@ -89,5 +89,6 @@ export function setupSmartBeta(api) {
   function settingsChanged(){if(runtime.getStatus().status==='active' || runtime.getStatus().status==='starting')void runtime.stop();}
   function proxyChanged(){if(runtime.getStatus().status==='active')void runtime.checkControl();}
   function uncertainRoute(){return ["active","starting","stopping","recovering","recovery-required"].includes(runtime.getStatus().status);}
-  return {handle,permissionsAdded,permissionsRemoved,settingsChanged,proxyChanged,uncertainRoute};
+  function iconOverride(){return smartIconState(runtime.getStatus().status);}
+  return {handle,permissionsAdded,permissionsRemoved,settingsChanged,proxyChanged,uncertainRoute,iconOverride};
 }

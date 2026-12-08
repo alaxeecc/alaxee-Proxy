@@ -795,6 +795,22 @@ export function iconStateFor(route, hostname, settings) {
 }
 
 /**
+ * Maps a smart-beta lifecycle status onto the toolbar vocabulary.
+ *
+ * The toolbar used to collapse every trial state into "unknown", so a running
+ * trial looked exactly like a broken one - the user could not tell from the
+ * extension bar whether smart routing was on. The vocabulary now has a fifth
+ * state: "smart" (the kit's morning-star silhouette) while the trial decides
+ * routes, "unknown" while the state itself is uncertain (stopping, recovering,
+ * recovery-required), and null when the trial is not involved at all.
+ */
+export function smartIconState(status) {
+  if (status === "active" || status === "starting") return "smart";
+  if (["stopping", "recovering", "recovery-required"].includes(status)) return "unknown";
+  return null;
+}
+
+/**
  * Whether a chrome.proxy.settings value already expresses this configuration.
  *
  * Used to skip writes that would change nothing. Writing chrome.proxy tears down

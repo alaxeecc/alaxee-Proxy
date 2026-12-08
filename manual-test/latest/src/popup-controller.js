@@ -26,6 +26,7 @@ import {
   proxyStateForTab,
   reconcileRuleLists,
   requiresProxyEndpoint,
+  smartIconState,
   validateEndpoint,
   validateProxySettings
 } from "./core.js";
@@ -281,7 +282,7 @@ async function inspectCurrentPage() {
 }
 
 function switchView(view) {
-  activeView = view === "rules" ? "rules" : "overview";
+  activeView = view === "rules" || view === "more" ? view : "overview";
   renderViewSwitch(ui, activeView);
   if (activeView === "rules") renderRules();
 }
@@ -296,14 +297,18 @@ async function readProxyState() {
   try {
     const result = await chromeCall(chrome.proxy.settings, "get", { incognito: false });
     const beta = await chromeCall(chrome.runtime, "sendMessage", {type:"SMART_BETA_STATUS"}).catch(() => null);
-    const betaUncertain = ["active", "starting", "stopping", "recovering", "recovery-required"].includes(beta?.status);
+    // One source of truth for the state vocabulary (core.smartIconState): the
+    // toolbar icon and the header pill must never disagree about whether the
+    // trial is running.
+    const betaIcon = smartIconState(beta?.status);
+    const betaUncertain = betaIcon !== null;
     regularProxyState = result;
     const privateState = currentTab?.incognito === true
       ? await chromeCall(chrome.proxy.settings, "get", { incognito: true }).catch(() => null) : null;
     currentPageProxyState = betaUncertain ? null : proxyStateForTab(currentTab, regularProxyState, privateState);
     const level = result?.levelOfControl ?? "unknown";
     const current = result?.value ?? {};
-    const label = betaUncertain ? "状态未知" : describeProxyMode(current, settings);
+    const label = betaIcon === "smart" ? "智能分流中" : betaUncertain ? "状态未知" : describeProxyMode(current, settings);
     activeMode = betaUncertain ? null : inferActiveMode(current, settings);
     renderModes();
     renderCurrentPage();

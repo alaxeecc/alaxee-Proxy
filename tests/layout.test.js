@@ -92,6 +92,34 @@ test("overview warns that InPrivate routing requires separate confirmation", () 
   assert.match(copy,/在 InPrivate 中确认代理状态/);
 });
 
+test("the view nav has three equal tabs and the modules stay separated", () => {
+  // Round 11 moved sync/status/backup out of the rules tab into a "more" tab and
+  // pushed the opt-in trial panel to the bottom of the overview. The nav grid was
+  // hardcoded for two columns, so the third tab wrapped onto its own row; and the
+  // rules view had quietly become the junk drawer for every module without a home.
+  const nav = css.match(/\.view-nav \{[^}]*grid-template-columns: 1fr 1fr 1fr/);
+  assert.ok(nav, "the nav grid must size three columns, not two");
+  for (const view of ["overview", "rules", "more"]) {
+    assert.match(html, new RegExp(`data-view="${view}"`), `missing nav tab: ${view}`);
+  }
+  // The rules view shows the list; sync, per-tab status and backup live in "more".
+  const rulesView = html.slice(html.indexOf('id="rulesView"'), html.indexOf('id="moreView"'));
+  assert.ok(html.indexOf('id="moreView"') > html.indexOf('id="rulesView"'), "moreView must follow rulesView");
+  for (const marker of ['id="syncPanel"', "status-permission-panel", "backup-panel"]) {
+    assert.ok(!rulesView.includes(marker), `${marker} must not sit inside the rules view`);
+    assert.ok(html.slice(html.indexOf('id="moreView"')).includes(marker), `${marker} must sit in the more view`);
+  }
+  // The opt-in trial panel sits directly under the mode hero. Round 12 parked it
+  // at the bottom as "experimental"; the user's own workflow made it the headline
+  // feature, and reaching it there cost scrolling past every setup card. Ordering
+  // follows usage, not novelty.
+  const overview = html.slice(html.indexOf('id="overviewView"'), html.indexOf('id="rulesView"'));
+  const beta = overview.indexOf('id="smartBetaMount"');
+  assert.ok(beta > overview.indexOf('class="mode-panel"'), "the trial panel belongs under the mode hero");
+  assert.ok(beta < overview.indexOf('class="site-panel"'), "and above the current-site actions - no scrolling to reach it");
+  assert.ok(beta < overview.indexOf('id="configPanel"'), "and above the proxy setup");
+});
+
 test("hidden elements are actually hidden", () => {
   // Several panels use the hidden attribute; without this rule a class that sets
   // display would override it and the folded content would show through anyway.
@@ -349,4 +377,58 @@ test("rule removal keeps the commit warning alongside its undo action", async ()
   assert.match(removal, /await commit\(\{ \[key\]: nextEntries \},[^\n]*, undo\)/);
   assert.match(removal, /await commit\(\{ \[key\]: \[\] \},[^\n]*, undo\)/);
   assert.doesNotMatch(removal, /sendNotice\(/);
+});
+
+test("information lives with the controls it describes", () => {
+  // Round 12: the endpoint readout used to sit in the mode hero, duplicating the
+  // server card's own summary and costing 38px of first-screen height - the daily
+  // site buttons landed on the fold line of a 600px popup. It belongs at the top
+  // of the server card body, and the mode panel stays a pure state selector.
+  const endpoint = html.indexOf('id="endpointLine"');
+  assert.ok(html.indexOf('id="configPanel"') < endpoint, "the endpoint readout belongs to the server card");
+  assert.ok(endpoint < html.indexOf('id="bypassPanel"'), "and stays inside it");
+  const modePanel = html.slice(html.indexOf('class="mode-panel"'), html.indexOf('class="site-panel"'));
+  assert.ok(!modePanel.includes('id="endpointLine"'), "the mode hero must not echo the endpoint");
+});
+
+test("the overview side cell has no fixed-height row to clip it", () => {
+  // The full-page overview used grid-template-rows: auto 52px auto so the collapsed
+  // server card filled its row exactly - until fonts or zoom made the summary taller
+  // and the fixed track clipped it. The two setup cards now stack in one auto-sized
+  // side cell instead.
+  assert.match(html, /class="overview-side"/, "the setup cards share a side cell");
+  assert.ok(html.indexOf('class="overview-side"') < html.indexOf('id="configPanel"'));
+  assert.ok(html.indexOf('id="configPanel"') < html.indexOf('id="bypassPanel"'), "the side cell stacks the two setup cards");
+  assert.ok(html.indexOf('id="bypassPanel"') < html.indexOf('id="rulesView"'), "and closes with the overview");
+  assert.ok(html.indexOf('id="smartBetaMount"') < html.indexOf('class="overview-side"'), "the trial panel lives above the side cell, not inside it");
+  assert.doesNotMatch(css, /grid-template-rows: auto 52px auto/, "the fixed 52px row must not come back");
+  assert.match(css, /html\.full-page #overviewView \.overview-side \{[^}]*grid-area: side/s);
+});
+
+test("full-page layouts place smart routing directly below the mode panel", () => {
+  assert.match(css, /grid-template-areas: "mode mode" "smart smart" "side site"/);
+  assert.match(css, /grid-template-areas: "mode" "smart" "site" "side"/);
+  assert.match(css, /html\.full-page #overviewView #smartBetaMount \{[^}]*grid-area: smart/s);
+});
+
+test("the trial panel is a first-class card, not an orphan box", () => {
+  // It is the last row of the same stack as the server and bypass cards, so it has
+  // to carry the same surface, radius and shadow - a bare bordered box reads as an
+  // advertisement stuck on the end of the page.
+  const block = css.match(/\.smart-beta-panel \{[^}]*\}/s)?.[0] ?? "";
+  assert.match(block, /background: var\(--surface\)/);
+  assert.match(block, /border-radius: 16px/);
+  assert.match(block, /box-shadow:/);
+  assert.match(block, /margin: 0 0 10px/, "and keeps the stack's 10px rhythm");
+});
+
+test("trial state is legible without opening anything", () => {
+  // The user's complaint: after enabling it you could not tell it was on. The
+  // collapsed summary now carries a status dot in the route colour, the panel
+  // border lights up while active, and the body status line is a banner rather
+  // than muted microcopy.
+  assert.match(css, /\.smart-beta-summary-state\.is-active \{ color: var\(--route-direct\)/);
+  assert.match(css, /\.smart-beta-summary-state::before/, "the summary state needs its status dot");
+  assert.match(css, /\.smart-beta-panel\.is-active \{ border-color:/);
+  assert.match(css, /#smart-beta-statusline \{[^}]*border-left: 3px solid/s, "the status banner carries a colour rail");
 });

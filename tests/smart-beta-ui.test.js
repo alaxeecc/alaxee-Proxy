@@ -56,6 +56,29 @@ test('smart panel keeps important controls visible while folding supporting deta
   }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });
 
+test('trial state is readable at a glance from the summary',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  let tick,status={status:'off'};
+  try{
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
+    globalThis.setInterval=fn=>{tick=fn;return 1;};globalThis.clearInterval=()=>{};
+    const api={runtime:{lastError:null,sendMessage:(message,done)=>{done(status);}},permissions:{}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);
+    const panel=byClass(mount,'smart-beta-panel'),summaryState=byClass(panel,'smart-beta-summary-state');
+    assert.match(summaryState.className,/\bis-off\b/,'off reads as off');
+    assert.doesNotMatch(panel.className,/\bis-active\b/);
+    status={status:'active'};tick();
+    assert.match(summaryState.className,/\bis-active\b/,'active lights the summary in the route colour');
+    assert.match(panel.className,/\bis-active\b/,'and the panel border follows');
+    status={status:'recovery-required'};tick();
+    assert.match(summaryState.className,/\bis-warn\b/,'problems read as warnings, not as off');
+    assert.doesNotMatch(panel.className,/\bis-active\b/);
+    const banner=find(panel,x=>x.id==='smart-beta-statusline');
+    assert.ok(banner,'the body status line is addressable as the banner');
+    assert.equal(banner.attributes['aria-live'],'polite');
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+
 
 test('comparison locks inputs and clears stale results on edits or stop',()=>{
   const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};

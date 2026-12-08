@@ -25,6 +25,7 @@ import {
   reconcileRuleLists,
   requiresProxyEndpoint,
   iconStateFor,
+  smartIconState,
   resolveDomainRoute,
   resolveGlobalRoute,
   resolveTabRoute,
@@ -668,4 +669,17 @@ test("proxy routes with opt-in DIRECT failover have an unknown actual path", () 
   const directMode = { ...settings, mode: "direct" };
   assert.equal(resolveTabRoute("https://other.example/", stateFor(directMode), directMode), "direct");
   assert.equal(resolveTabRoute("https://forced.example/", stateFor(directMode), directMode), "proxy");
+});
+
+test("the smart lifecycle maps onto the toolbar vocabulary in one place", () => {
+  // The toolbar, the header pill and the panel summary must never disagree
+  // about whether the trial is running, so they all read this mapping.
+  assert.equal(smartIconState("active"), "smart", "a running trial shows the star");
+  assert.equal(smartIconState("starting"), "smart", "a starting trial already shows the star");
+  assert.equal(smartIconState("stopping"), "unknown", "a stopping trial is uncertain, not smart");
+  assert.equal(smartIconState("recovering"), "unknown");
+  assert.equal(smartIconState("recovery-required"), "unknown");
+  assert.equal(smartIconState("off"), null, "off shows the plain route");
+  assert.equal(smartIconState(undefined), null);
+  assert.equal(smartIconState("nonsense"), null);
 });

@@ -47,7 +47,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   failureToggleRow.append(failureToggle,failureToggleCheck,make('span','代理失败时允许直连试验（风险）'));
   const failureToggleNote=make('p','开启后，代理连不通的网站会被允许直连试验，可能绕过代理暴露真实地址；若代理整体故障，大量网站都可能被尝试直连。默认关闭，可随时切换；切换本身不改变任何域名的路线。','microcopy');
   management.append(failureToggleRow,failureToggleNote);
-  const state=make('p','读取试用状态中','microcopy');state.setAttribute('role','status');state.setAttribute('aria-live','polite');
+  const state=make('p','读取试用状态中','microcopy');state.id='smart-beta-statusline';state.setAttribute('role','status');state.setAttribute('aria-live','polite');
   const progress=make('div',null,'smart-beta-progress');progress.hidden=true;
   const progressBody=make('div');progress.append(make('strong','学习进度'),progressBody);
   const comparePanel=make('div',null,'smart-beta-compare');
@@ -74,6 +74,11 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   function display(result){const status=result?.status;
     const summaryLabels={off:'未开启',active:'试用中',starting:'开启中',stopping:'停止中',recovering:'恢复检查中','recovery-required':'需检查设置'};
     summaryState.textContent=status==='active' && (result?.memoryFailed || result?.sessionFailed) ? '试用中 · 保存失败' : (summaryLabels[status]??'状态未知');
+    // State legibility: a coloured dot and text in the summary, and an accent
+    // border on the panel, so "is it on?" is answerable at a glance - collapsed,
+    // expanded, or from the corner of the eye while doing something else.
+    summaryState.className='smart-beta-summary-state'+(status==='active'?' is-active':status==='off'?' is-off':['starting','stopping','recovering','recovery-required'].includes(status)?' is-warn':'');
+    panel.className='smart-beta-panel'+(status==='active'?' is-active':'');
     if(lastStatus==='active' && status!=='active'){
       compareSequence++;comparePending=false;cancelPending=false;resultShown=false;compareConsent.checked=false;
       compareResult.textContent='先开启智能试用并确保普通代理可用，再手动开始测试。';

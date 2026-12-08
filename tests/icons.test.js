@@ -21,7 +21,7 @@ import zlib from "node:zlib";
 
 const root = process.cwd();
 const manifest = JSON.parse(await readFile(path.join(root, "manifest.json"), "utf8"));
-const STATES = ["proxy", "direct", "forced", "unknown"];
+const STATES = ["proxy", "direct", "forced", "smart", "unknown"];
 const SIZES = [16, 32];
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -206,15 +206,6 @@ function pngPixels(file) {
 
 const STATUS_ICONS = path.join(root, "icons", "status");
 
-// Must match BADGE_FILL in scripts/status-badges.py. Kept as literals here rather
-// than parsed from Python, because a wrong value should fail loudly here.
-const BADGE_COLOURS = {
-  proxy: [0xb5, 0x45, 0x7a],
-  direct: [0x1f, 0x6b, 0x5f],
-  forced: [0xc2, 0x5a, 0x0a],
-  unknown: [0x5c, 0x4b, 0x55],
-};
-
 test("toolbar icons are drawn for 16px, and the kit artwork is not shipped there", () => {
   // The kit's icons are gradient illustrations; at 16px they resolve to a pale
   // smudge and two of the four measured 0.0097 apart in OKLab. The toolbar needs
@@ -236,34 +227,41 @@ test("toolbar icons are drawn for 16px, and the kit artwork is not shipped there
 });
 
 test("each route has its own silhouette, not just its own colour", () => {
-  // Four mutually exclusive shapes, so the icons survive greyscale and
-  // colour-blindness: a filled disc, a hollow ring, a triangle, a dashed ring.
+  // Five mutually exclusive shapes, so the icons survive greyscale and
+  // colour-blindness: a filled disc, a hollow ring, a triangle, a four-point
+  // star, a dashed ring.
   const script = readFileSync(path.join(root, "scripts", "toolbar-icons.py"), "utf8");
   for (const shape of ["d.ellipse(box, fill=fill)", "d.polygon(inner, fill=fill)", "d.arc("]) {
     assert.ok(script.includes(shape), `the generator should draw a ${shape} form`);
   }
+  assert.ok(script.includes("star_points"), "the smart state needs its four-point star");
   // Mixed fill ratios are the machine-checkable version of "different silhouette".
   const ratios = {};
-  for (const state of ["proxy", "direct", "forced", "unknown"]) {
+  for (const state of ["proxy", "direct", "forced", "smart", "unknown"]) {
     const img = pngPixels(path.join(STATUS_ICONS, `${state}16.png`));
     ratios[state] = inkRatio(img);
   }
-  // Measured shares on a 16x16 tile: disc ~0.44, triangle ~0.35, ring ~0.25,
-  // dashed ring ~0.19. The assertions are about the ordering rather than exact
-  // values, so the shapes can be tuned without the test becoming a nuisance.
+  // Measured shares on a 16x16 tile: disc ~0.44, ring/triangle ~0.25, star
+  // ~0.26, dashed ring ~0.19. The assertions are about the ordering rather than
+  // exact values, so the shapes can be tuned without the test becoming a nuisance.
   assert.ok(ratios.proxy > 0.30, `a filled disc should dominate its box, got ${ratios.proxy.toFixed(2)}`);
   assert.ok(ratios.direct < ratios.proxy - 0.10,
     `a hollow ring must be visibly emptier than a disc: ${ratios.direct.toFixed(2)} vs ${ratios.proxy.toFixed(2)}`);
   assert.ok(ratios.forced < ratios.proxy, "a triangle covers less of its box than a disc");
   assert.ok(ratios.forced > ratios.unknown, "a filled triangle covers more than a dashed ring");
   assert.ok(ratios.unknown < ratios.direct, "a dashed ring covers less than a solid ring");
+  // The star shares the proxy colour, so its silhouette must do the work: it
+  // reads thinner than the disc it cannot be confused with, and fills more of
+  // the tile than the dashed ring it must not be confused with either.
+  assert.ok(ratios.smart < ratios.proxy, "a star covers less of its box than a disc");
+  assert.ok(ratios.smart > ratios.unknown, "a star covers more than a dashed ring");
 });
 
 test("toolbar icons hold their shape on light and dark toolbars", () => {
   // No brand colour reaches 3:1 against both a light and a dark toolbar - the best
   // measured 2.91 - so every icon carries a white outline. This checks the outline
   // exists and is opaque, which is what makes the shape readable either way.
-  for (const state of ["proxy", "direct", "forced", "unknown"]) {
+  for (const state of ["proxy", "direct", "forced", "smart", "unknown"]) {
     const img = pngPixels(path.join(STATUS_ICONS, `${state}16.png`));
     let outline = 0;
     for (let p = 0; p < img.width * img.height; p += 1) {

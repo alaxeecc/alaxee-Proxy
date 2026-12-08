@@ -84,11 +84,14 @@ test('own change notifications do not stop an active beta',async()=>{
 test('route indicators are conservative while beta is active or control is uncertain',async()=>{
   const f=setup({granted:true});await f.integration.handle({type:'SMART_BETA_STATUS'});
   assert.equal(f.integration.uncertainRoute(),false);
+  assert.equal(f.integration.iconOverride(),null,'off shows the plain route again');
   await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true});
   assert.equal(f.integration.uncertainRoute(),true);
+  assert.equal(f.integration.iconOverride(),'smart','a running trial shows the star, not "unknown"');
   f.proxy={mode:'pac_script',pacScript:{data:'external',mandatory:true}};f.integration.proxyChanged();
   for(let i=0;i<20 && (await f.integration.handle({type:'SMART_BETA_STATUS'})).status!=='recovery-required';i++)await delay();
   assert.equal(f.integration.uncertainRoute(),true);
+  assert.equal(f.integration.iconOverride(),'unknown','an uncertain trial still shows unknown');
 });
 
 test('sample count contains no browsing details and resets when stopped',async()=>{
