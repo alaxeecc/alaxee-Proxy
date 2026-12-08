@@ -1,3 +1,4 @@
+import { mountSmartBetaPanel } from "./smart-beta-ui.js";
 /**
  * State and side effects for the popup and the full settings page.
  *
@@ -10,17 +11,22 @@
  */
 import {
   DEFAULT_SETTINGS,
+  MAX_FAILOVER_ENDPOINTS,
   RuleLimitError,
   buildChromeProxyConfig,
   createDomainEntry,
+  isOwnedProxyConfig,
   describeProxyMode,
   getPageHostname,
   inferActiveMode,
   isConfigured,
   migrateStoredSettings,
   normalizeDomainEntriesStrict,
+  normalizeFailoverEndpoints,
+  proxyStateForTab,
   reconcileRuleLists,
   requiresProxyEndpoint,
+  validateEndpoint,
   validateProxySettings
 } from "./core.js";
 import {
@@ -45,11 +51,13 @@ import {
   applyPastedAddress,
   clearRestorePlan,
   createUi,
+  describeClearRules,
   renderConnectionFields,
   renderCurrentPage as renderCurrentPageView,
   renderCollapsedPanels as renderCollapsedPanelsView,
   renderEndpointLine,
   renderEndpointTag,
+  renderFailoverList,
   renderLocalBypass,
   renderModes as renderModesView,
   renderProxyState,
@@ -81,11 +89,14 @@ if (fullPageMode) {
 }
 
 const ui = createUi();
+mountSmartBetaPanel(document.getElementById("smartBetaMount"), chrome, () => { void readProxyState(); });
 
 let settings = { ...DEFAULT_SETTINGS, whitelist: [], blacklist: [] };
 let currentHostname = null;
 let currentTabUrl = "";
-let proxyStateSnapshot = null;
+let currentTab = null;
+let regularProxyState = null;
+let currentPageProxyState = null;
 // null means the browser's proxy value is not one this extension wrote - another
 // extension, a policy, or a leftover config. The UI reports that as "unknown".
 let activeMode = null;
@@ -108,7 +119,7 @@ function renderCurrentPage() {
     currentTabUrl,
     currentHostname,
     settings,
-    proxyState: proxyStateSnapshot
+    proxyState: currentPageProxyState
   });
 }
 
@@ -116,6 +127,7 @@ function renderModes() {
   renderModesView(ui, activeMode, settings);
   renderEndpointLine(ui, settings);
   renderEndpointTag(ui, settings);
+  renderFailoverList(ui, settings);
 }
 
 function renderCollapsedPanels() {
@@ -200,7 +212,7 @@ async function loadSettings() {
   }
 }
 
-async function saveSettings(nextSettings) {
+function prepareSettings(nextSettings) {
   // Throws RuleLimitError instead of silently dropping entries past the cap.
   // The throw happens before any write, so a rejected edit leaves state intact.
   const whitelist = normalizeDomainEntriesStrict(nextSettings.whitelist ?? settings.whitelist);
@@ -210,14 +222,19 @@ async function saveSettings(nextSettings) {
   // than the cloud the instant the user turned sync on, and its empty rule list
   // then overwrote every other device. Only content counts.
   const edited = contentShape({ ...settings, ...nextSettings, whitelist, blacklist }) !== contentShape(settings);
-  settings = {
+  return {
     ...settings,
     ...nextSettings,
     whitelist,
     blacklist,
     updatedAt: edited ? Date.now() : (settings.updatedAt ?? 0)
   };
-  await chromeCall(chrome.storage.local, "set", { settings });
+}
+
+async function saveSettings(nextSettings) {
+  const prepared = prepareSettings(nextSettings);
+  await chromeCall(chrome.storage.local, "set", { settings: prepared });
+  settings = prepared;
   syncRuleCounts();
   if (syncEnabled) scheduleUpload();
 }
@@ -249,12 +266,16 @@ async function getCurrentTab() {
 
 async function inspectCurrentPage() {
   try {
-    const tab = await getCurrentTab();
-    currentTabUrl = tab?.url ?? "";
+    currentTab = await getCurrentTab();
+    currentTabUrl = currentTab?.url ?? "";
     currentHostname = getPageHostname(currentTabUrl);
+    // Until the matching profile is read, do not reuse the old page's route.
+    currentPageProxyState = proxyStateForTab(currentTab, regularProxyState, null);
   } catch {
+    currentTab = null;
     currentTabUrl = "";
     currentHostname = null;
+    currentPageProxyState = null;
   }
   renderCurrentPage();
 }
@@ -274,11 +295,16 @@ function switchRuleType(type) {
 async function readProxyState() {
   try {
     const result = await chromeCall(chrome.proxy.settings, "get", { incognito: false });
-    proxyStateSnapshot = result;
+    const beta = await chromeCall(chrome.runtime, "sendMessage", {type:"SMART_BETA_STATUS"}).catch(() => null);
+    const betaUncertain = ["active", "starting", "stopping", "recovering", "recovery-required"].includes(beta?.status);
+    regularProxyState = result;
+    const privateState = currentTab?.incognito === true
+      ? await chromeCall(chrome.proxy.settings, "get", { incognito: true }).catch(() => null) : null;
+    currentPageProxyState = betaUncertain ? null : proxyStateForTab(currentTab, regularProxyState, privateState);
     const level = result?.levelOfControl ?? "unknown";
     const current = result?.value ?? {};
-    const label = describeProxyMode(current, settings);
-    activeMode = inferActiveMode(current, settings);
+    const label = betaUncertain ? "状态未知" : describeProxyMode(current, settings);
+    activeMode = betaUncertain ? null : inferActiveMode(current, settings);
     renderModes();
     renderCurrentPage();
     renderProxyState(ui, { label, level });
@@ -288,6 +314,11 @@ async function readProxyState() {
     }
     return { level, current };
   } catch (error) {
+    regularProxyState = null;
+    currentPageProxyState = null;
+    activeMode = null;
+    renderModes();
+    renderCurrentPage();
     renderProxyStateError(ui);
     sendNotice(`读取浏览器代理状态失败：${error.message}`, "error");
     return null;
@@ -303,7 +334,15 @@ async function readProxyState() {
  *   - the browser proxy is owned by something else, so writing would either throw
  *     or be overwritten
  */
-async function commit(nextSettings, message) {
+async function commit(nextSettings, message, action = null) {
+  // Applying a normal rule edit must first leave the independent beta mode.
+  // Otherwise its temporary PAC looks foreign and the edit would only be saved.
+  const beta = await chromeCall(chrome.runtime, "sendMessage", {type:"SMART_BETA_STATUS"});
+  if (["active", "starting", "recovery-required"].includes(beta?.status)) {
+    const stopped = await chromeCall(chrome.runtime, "sendMessage", {type:"SMART_BETA_STOP"});
+    if (stopped?.status !== "off") throw new Error("试用未关闭，请检查代理设置。");
+    await readProxyState();
+  }
   const merged = { ...settings, ...nextSettings };
 
   if (requiresProxyEndpoint(merged) && !isConfigured(merged)) {
@@ -311,7 +350,7 @@ async function commit(nextSettings, message) {
     renderRules();
     renderCurrentPage();
     renderModes();
-    sendNotice(`${message} 已保存。但还没有填写代理服务器地址，所以浏览器代理尚未改变。`, "warning");
+    sendNotice(`${message} 已保存。但还没有填写代理服务器地址，所以浏览器代理尚未改变。`, "warning", action);
     return;
   }
 
@@ -319,12 +358,13 @@ async function commit(nextSettings, message) {
     await saveSettings(nextSettings);
     renderRules();
     renderCurrentPage();
-    sendNotice(`${message} 已保存；浏览器代理由其他程序控制，因此没有覆盖它。`, "warning");
+    renderModes();
+    sendNotice(`${message} 已保存；浏览器代理由其他程序控制，因此没有覆盖它。`, "warning", action);
     return;
   }
 
   await applyMode(activeMode, nextSettings);
-  sendNotice(`${message}。`, "success");
+  sendNotice(`${message}。`, "success", action);
 }
 
 async function applyMode(mode, overrides = {}) {
@@ -338,12 +378,28 @@ async function applyMode(mode, overrides = {}) {
     blacklist: normalizeDomainEntriesStrict(overrides.blacklist ?? settings.blacklist)
   };
 
-  const proxyConfig = buildChromeProxyConfig(next);
-  await chromeCall(chrome.proxy.settings, "set", {
-    value: proxyConfig,
-    scope: "regular"
-  });
-  await saveSettings(next);
+  next.failoverEndpoints = normalizeFailoverEndpoints(next);
+  const prepared = prepareSettings(next);
+  const proxyConfig = buildChromeProxyConfig(prepared);
+
+  // Only touch chrome.proxy when the configuration actually changes.
+  //
+  // Every write tears down every live connection the browser has: open sockets are
+  // re-established through the new proxy value, and re-resolution is forced for
+  // requests already in flight. Writing an identical config therefore costs a
+  // visible stall on whatever page the user is loading, and does nothing.
+  //
+  // This runs on more paths than it looks like. commit() is called for each rule
+  // added, each rule removed, each import, each sync adoption - so editing three
+  // domains in a row meant three connection teardowns. Toggling the mode to the
+  // one already active did the same.
+  const result = await chromeCall(chrome.runtime, "sendMessage", {type:"MANUAL_PROXY_WRITE",value:proxyConfig,settings:prepared});
+  if (!result || !["applied","unchanged"].includes(result.status)) {
+    throw new Error("代理设置未能确认，请检查扩展控制权。");
+  }
+  settings = prepared;
+  syncRuleCounts();
+  if (syncEnabled) scheduleUpload();
   activeMode = mode;
   renderModes();
   renderRules();
@@ -376,6 +432,10 @@ function contentShape(value) {
     scheme: value.scheme,
     host: value.host,
     port: value.port,
+    failoverDirect: value.failoverDirect === true,
+    failoverEndpoints: Array.isArray(value.failoverEndpoints)
+      ? value.failoverEndpoints.map(({ scheme, host, port }) => ({ scheme, host, port }))
+      : [],
     localBypass: value.localBypass !== false,
     whitelist: value.whitelist.map(({ host, includeSubdomains }) => ({ host, includeSubdomains })),
     blacklist: value.blacklist.map(({ host, includeSubdomains }) => ({ host, includeSubdomains })),
@@ -414,41 +474,24 @@ async function removeDomainRule(host, type) {
   const removed = settings[key].find((entry) => entry.host === host) ?? null;
   const nextEntries = settings[key].filter((entry) => entry.host !== host);
   if (nextEntries.length !== settings[key].length) noteRemovals([host]);
-  await commit({ [key]: nextEntries }, `${host} 已从${RULE_LABELS[key]}移除`);
+  const restore = async () => {
+    const current = settings[key].filter((entry) => entry.host !== removed.host);
+    settings.syncTombstones = (settings.syncTombstones ?? []).filter((name) => name !== removed.host);
+    await commit({ [key]: [...current, removed] }, `${removed.host} 已恢复`);
+    renderRules();
+    renderCurrentPage();
+  };
+  const undo = removed ? { label: "撤销", run: () => void restore().catch(reportRuleError) } : null;
+  await commit({ [key]: nextEntries }, `${host} 已从${RULE_LABELS[key]}移除`, undo);
   renderCurrentPage();
-
-  // Removing one rule is a single click on a small × and is easy to misfire. Offer the
-  // way back instead of relying on the user remembering the exact host to retype.
-  if (removed) {
-    const restore = async () => {
-      const current = settings[key].filter((entry) => entry.host !== removed.host);
-      // Re-adding clears the tombstone implicitly: a rule present locally is not
-      // something a peer's tombstone may suppress.
-      settings.syncTombstones = (settings.syncTombstones ?? []).filter((name) => name !== removed.host);
-      await commit({ [key]: [...current, removed] }, `${removed.host} 已恢复`);
-      renderRules();
-      renderCurrentPage();
-    };
-    sendNotice(`${host} 已从${RULE_LABELS[key]}移除`, "success", {
-      label: "撤销",
-      run: () => void restore()
-    });
-  }
 }
 
 async function clearActiveRules() {
   const key = activeRuleType === "blacklist" ? "blacklist" : "whitelist";
   const removed = [...settings[key]];
   if (removed.length === 0) return;
-
-  // Clearing is a single click that destroys a whole list. Undo is offered afterwards
-  // rather than a modal beforehand: a modal on every clear becomes a rubber stamp,
-  // while undo catches the mistake when it actually happens.
+  if (!window.confirm(describeClearRules(key, removed.length, ruleSearch))) return;
   noteRemovals(removed.map((entry) => entry.host));
-  await commit({ [key]: [] }, `${RULE_LABELS[key]}已清空`);
-  renderRules();
-  renderCurrentPage();
-
   const restore = async () => {
     const names = new Set(removed.map((entry) => entry.host));
     settings.syncTombstones = (settings.syncTombstones ?? []).filter((name) => !names.has(name));
@@ -457,10 +500,10 @@ async function clearActiveRules() {
     renderRules();
     renderCurrentPage();
   };
-  sendNotice(`已清空${RULE_LABELS[key]}（${removed.length} 条）`, "success", {
-    label: "撤销",
-    run: () => void restore()
-  });
+  const undo = { label: "撤销", run: () => void restore().catch(reportRuleError) };
+  await commit({ [key]: [] }, `已清空${RULE_LABELS[key]}（${removed.length} 条）`, undo);
+  renderRules();
+  renderCurrentPage();
 }
 
 async function addCurrentRule(type) {
@@ -510,6 +553,50 @@ async function connectProxy() {
     sendNotice(`已保存并启用 ${server.scheme}://${server.host}:${server.port}，Edge 的浏览器代理已切换为走这个地址。`, "success");
   } catch (error) {
     sendNotice(`连接设置未能应用：${error.message}`, "error");
+  }
+}
+
+async function addFailoverEndpoint() {
+  const candidate = {
+    scheme: ui.failoverScheme.value,
+    host: ui.failoverHost.value.trim(),
+    port: ui.failoverPort.value.trim()
+  };
+  let endpoint;
+  try {
+    endpoint = validateEndpoint(candidate);
+  } catch (error) {
+    sendNotice(`备用端点无效：${error.message}`, "error");
+    return;
+  }
+  const current = Array.isArray(settings.failoverEndpoints) ? settings.failoverEndpoints : [];
+  if (current.length >= MAX_FAILOVER_ENDPOINTS) {
+    sendNotice(`备用端点最多 ${MAX_FAILOVER_ENDPOINTS} 个，请先删除一个再添加。`, "error");
+    return;
+  }
+  const key = `${endpoint.scheme}://${endpoint.host}:${endpoint.port}`;
+  if (normalizeFailoverEndpoints({ ...settings, failoverEndpoints: [...current, endpoint] }).length <= current.length) {
+    sendNotice(`这个备用端点已经在列表里了。`, "warning");
+    return;
+  }
+  try {
+    await commit({ failoverEndpoints: [...current, endpoint] }, `已添加备用端点 ${key}`);
+    ui.failoverHost.value = "";
+    ui.failoverPort.value = "";
+  } catch (error) {
+    sendNotice(`保存备用端点失败：${error.message}`, "error");
+  }
+}
+
+async function removeFailoverEndpoint(target) {
+  const current = Array.isArray(settings.failoverEndpoints) ? settings.failoverEndpoints : [];
+  const key = `${target.scheme}://${target.host}:${target.port}`;
+  const next = current.filter((e) => `${e.scheme}://${e.host}:${e.port}` !== key);
+  if (next.length === current.length) return;
+  try {
+    await commit({ failoverEndpoints: next }, `已移除备用端点 ${key}`);
+  } catch (error) {
+    sendNotice(`移除备用端点失败：${error.message}`, "error");
   }
 }
 
@@ -854,7 +941,13 @@ async function initialize() {
   });
 
   ui.viewButtons.forEach((button) => {
-    button.addEventListener("click", () => switchView(button.dataset.view));
+    button.addEventListener("click", () => {
+      if (button.dataset.view === activeView) return;
+      switchView(button.dataset.view);
+      // A previously scrolled view must not leave the new view halfway down.
+      document.querySelector(".app-shell").scrollTop = 0;
+      if (document.documentElement.classList.contains("full-page")) window.scrollTo(0, 0);
+    });
   });
   ui.whitelistTab.addEventListener("click", () => switchRuleType("whitelist"));
   ui.blacklistTab.addEventListener("click", () => switchRuleType("blacklist"));
@@ -914,6 +1007,22 @@ async function initialize() {
 
   ui.saveConnect.addEventListener("click", () => {
     void connectProxy();
+  });
+  ui.failoverDirect.addEventListener("change", () => {
+    void commit({ failoverDirect: ui.failoverDirect.checked }, "直连设置已更新")
+      .catch((error) => { renderModes(); sendNotice(`保存失败：${error.message}`, "error"); });
+  });
+  ui.addFailover.addEventListener("click", () => {
+    void addFailoverEndpoint();
+  });
+  ui.failoverList.addEventListener("click", (event) => {
+    const button = event.target.closest(".failover-remove");
+    if (!button) return;
+    void removeFailoverEndpoint({
+      scheme: button.dataset.scheme,
+      host: button.dataset.host,
+      port: button.dataset.port
+    });
   });
   ui.pasteAddressButton.addEventListener("click", () => {
     applyPastedAddress(ui, ui.pasteAddress.value);
@@ -996,6 +1105,7 @@ async function initialize() {
       .catch((error) => sendNotice(`保存选项失败：${error.message}`, "error"));
   });
 
+  chrome.proxy.settings.onChange.addListener(() => { void readProxyState(); });
   startWatchingOtherSurface();
 }
 

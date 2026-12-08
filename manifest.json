@@ -32,6 +32,10 @@
     "type": "module"
   },
   "optional_permissions": [
-    "tabs"
+    "tabs",
+    "webRequest"
+  ],
+  "optional_host_permissions": [
+    "<all_urls>"
   ]
 }

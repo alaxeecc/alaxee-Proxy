@@ -8,6 +8,7 @@ import {
   createDomainEntry,
   describeProxyEndpoint,
   buildChromeProxyConfig,
+  proxyConfigEquals,
   buildPacScript,
   getPageHostname,
   inferActiveMode,
@@ -19,6 +20,7 @@ import {
   migrateStoredSettings,
   normalizeWhitelist,
   parseProxyAddress,
+  proxyStateForTab,
   readPacFingerprint,
   reconcileRuleLists,
   requiresProxyEndpoint,
@@ -26,6 +28,8 @@ import {
   resolveDomainRoute,
   resolveGlobalRoute,
   resolveTabRoute,
+  normalizeFailoverEndpoints,
+  validateEndpoint,
   validateProxySettings
 } from "../src/core.js";
 
@@ -44,6 +48,20 @@ function stateFor(settings) {
     value: buildChromeProxyConfig(settings)
   };
 }
+
+test("per-tab route state never falls back from private or unknown to regular", () => {
+  const regular=stateFor(BASE);
+  const privateState=stateFor({...BASE,mode:'direct'});
+  assert.equal(proxyStateForTab({incognito:false},regular,privateState),regular);
+  assert.equal(proxyStateForTab({incognito:true},regular,privateState),privateState);
+  assert.equal(proxyStateForTab({incognito:true},regular,null),null);
+  for (const tab of [null,{}, {incognito:undefined}, {incognito:'false'}]) {
+    assert.equal(proxyStateForTab(tab,regular,privateState),null);
+  }
+  assert.equal(resolveTabRoute('https://example.com/',proxyStateForTab({incognito:true},regular,privateState),BASE),'direct');
+  assert.equal(resolveTabRoute('https://example.com/',proxyStateForTab({incognito:true},regular,null),BASE),'unknown');
+  assert.equal(resolveTabRoute('https://example.com/',proxyStateForTab({incognito:false},regular,privateState),BASE),'proxy');
+});
 
 test("new installations prefer SOCKS5 while saved settings can still select HTTP", () => {
   assert.equal(DEFAULT_SETTINGS.scheme, "socks5");
@@ -222,10 +240,10 @@ test("keeps backward compatibility with the prior fixed-server config", () => {
   assert.equal(inferActiveMode(legacy, saved), "proxy");
   assert.equal(resolveTabRoute("https://example.com/", {
     levelOfControl: "controlled_by_this_extension", value: legacy
-  }, saved), "direct");
+  }, saved), "unknown");
   assert.equal(resolveTabRoute("https://elsewhere.example/", {
     levelOfControl: "controlled_by_this_extension", value: legacy
-  }, saved), "proxy");
+  }, saved), "unknown");
 });
 
 test("PAC output contains only JSON-serialized validated domain records", () => {
@@ -236,6 +254,101 @@ test("PAC output contains only JSON-serialized validated domain records", () => 
   const source = buildPacScript(settings);
   assert.match(source, /"host":"example\.com"/);
   assert.doesNotMatch(source, /alert\(/);
+});
+
+/* -------------------------------------------------------------------------- */
+/* Failover endpoints                                                           */
+/* -------------------------------------------------------------------------- */
+
+test("validateEndpoint normalises one endpoint", () => {
+  assert.deepEqual(
+    validateEndpoint({ scheme: "SOCKS5", host: " 127.0.0.1 ", port: "7890" }),
+    { scheme: "socks5", host: "127.0.0.1", port: 7890 }
+  );
+  assert.throws(() => validateEndpoint({ scheme: "socks5", host: "", port: "7890" }), /地址/);
+  assert.throws(() => validateEndpoint({ scheme: "socks5", host: "127.0.0.1", port: "0" }), /端口/);
+});
+
+test("normalizeFailoverEndpoints drops malformed entries instead of throwing", () => {
+  const settings = {
+    ...BASE,
+    failoverEndpoints: [
+      { scheme: "socks5", host: "10.0.0.2", port: "1080" },
+      { scheme: "socks5", host: "", port: "1080" },
+      { scheme: "bogus", host: "10.0.0.3", port: "1080" },
+      null,
+      "not-an-object"
+    ]
+  };
+  const endpoints = normalizeFailoverEndpoints(settings);
+  assert.equal(endpoints.length, 1);
+  assert.deepEqual(endpoints[0], { scheme: "socks5", host: "10.0.0.2", port: 1080 });
+});
+
+test("normalizeFailoverEndpoints de-duplicates and skips the primary", () => {
+  const settings = {
+    ...BASE,
+    failoverEndpoints: [
+      { scheme: "http", host: "127.0.0.1", port: "7890" },
+      { scheme: "socks5", host: "10.0.0.2", port: "1080" },
+      { scheme: "socks5", host: "10.0.0.2", port: "1080" }
+    ]
+  };
+  const endpoints = normalizeFailoverEndpoints(settings);
+  assert.equal(endpoints.length, 1);
+  assert.equal(endpoints[0].host, "10.0.0.2");
+});
+
+test("PAC emits a failover chain in priority order", () => {
+  const settings = {
+    ...BASE,
+    failoverEndpoints: [
+      { scheme: "socks5", host: "10.0.0.2", port: "1080" },
+      { scheme: "http", host: "10.0.0.3", port: "8080" }
+    ]
+  };
+  const source = buildPacScript(settings);
+  assert.match(source, /var ALAXEE_PROXY = "PROXY 127\.0\.0\.1:7890; SOCKS5 10\.0\.0\.2:1080; PROXY 10\.0\.0\.3:8080";/);
+});
+
+test("PAC without failover endpoints stays a single directive", () => {
+  const source = buildPacScript(BASE);
+  assert.match(source, /var ALAXEE_PROXY = "PROXY 127\.0\.0\.1:7890";/);
+  assert.doesNotMatch(source, /PROXY 127\.0\.0\.1:7890;/);
+});
+
+test("adding a failover endpoint changes the PAC fingerprint", () => {
+  const withFailover = {
+    ...BASE,
+    failoverEndpoints: [{ scheme: "socks5", host: "10.0.0.2", port: "1080" }]
+  };
+  assert.notEqual(
+    readPacFingerprint(buildPacScript(BASE)),
+    readPacFingerprint(buildPacScript(withFailover))
+  );
+});
+
+test("describeProxyEndpoint shows the whole chain", () => {
+  const settings = {
+    ...BASE,
+    failoverEndpoints: [{ scheme: "socks5", host: "10.0.0.2", port: "1080" }]
+  };
+  assert.equal(
+    describeProxyEndpoint(settings),
+    "浏览器代理 → http://127.0.0.1:7890 → socks5://10.0.0.2:1080"
+  );
+});
+
+test("migrateStoredSettings normalises failover endpoints on load", () => {
+  const { settings } = migrateStoredSettings({
+    ...BASE,
+    failoverEndpoints: [
+      { scheme: "socks5", host: "10.0.0.2", port: "1080" },
+      { scheme: "socks5", host: "", port: "1080" }
+    ]
+  });
+  assert.equal(settings.failoverEndpoints.length, 1);
+  assert.equal(settings.failoverEndpoints[0].host, "10.0.0.2");
 });
 
 test("reads only HTTP and HTTPS page hostnames", () => {
@@ -436,4 +549,123 @@ test("icon state falls back to the route when there is no host or no settings", 
   assert.equal(iconStateFor("proxy", null, { blacklist: [] }), "proxy");
   assert.equal(iconStateFor("unknown", "a.example", undefined), "unknown");
   assert.equal(iconStateFor("proxy", "a.example", undefined), "proxy");
+});
+
+test("an unchanged proxy config is recognised, so the write can be skipped", () => {
+  // Writing chrome.proxy.settings tears down every live connection in the browser.
+  // The popup reapplies the proxy on every rule edit, import and sync adoption, so
+  // writing an identical config turns routine edits into visible page stalls.
+  const base = { ...DEFAULT_SETTINGS, host: "127.0.0.1", port: "7890", mode: "proxy" };
+  const config = buildChromeProxyConfig(base);
+
+  assert.equal(proxyConfigEquals(config, config), true, "identical config must be recognised");
+  assert.equal(
+    proxyConfigEquals(config, buildChromeProxyConfig({ ...base, whitelist: [{ host: "example.com", includeSubdomains: true }] })),
+    false,
+    "adding a rule changes the script and must be written"
+  );
+  assert.equal(proxyConfigEquals({ mode: "direct" }, { mode: "direct" }), true);
+  assert.equal(proxyConfigEquals({ mode: "direct" }, config), false, "a mode change must be written");
+  assert.equal(proxyConfigEquals(null, config), false, "an unreadable current value must be overwritten");
+});
+
+test("existing single-endpoint PAC remains recognised after upgrading", () => {
+  assert.equal(readPacFingerprint(buildPacScript(BASE)), "4ec2fe0d");
+});
+
+test("direct fallback is opt-in and never overrides forced-proxy rules", () => {
+  const settings = { ...BASE, mode: "direct", blacklist: [{ host: "forced.example", includeSubdomains: false }], failoverEndpoints: [{ scheme: "socks5", host: "10.0.0.2", port: 1080 }] };
+  const find = new Function(`${buildPacScript(settings)}\nreturn FindProxyForURL;`)();
+  assert.equal(find("https://forced.example/", "forced.example"), "PROXY 127.0.0.1:7890; SOCKS5 10.0.0.2:1080");
+  const withDirect = { ...settings, failoverDirect: true };
+  const findDirect = new Function(`${buildPacScript(withDirect)}\nreturn FindProxyForURL;`)();
+  assert.equal(findDirect("https://forced.example/", "forced.example"), "PROXY 127.0.0.1:7890; SOCKS5 10.0.0.2:1080");
+  const proxyMode = new Function(`${buildPacScript({ ...withDirect, mode: "proxy" })}\nreturn FindProxyForURL;`)();
+  assert.equal(proxyMode("https://other.example/", "other.example"), "PROXY 127.0.0.1:7890; SOCKS5 10.0.0.2:1080; DIRECT");
+  assert.equal(proxyMode("https://forced.example/", "forced.example"), "PROXY 127.0.0.1:7890; SOCKS5 10.0.0.2:1080");
+  assert.notEqual(readPacFingerprint(buildPacScript(settings)), readPacFingerprint(buildPacScript(withDirect)));
+});
+
+test("forced subdomains and overlapping direct rules cannot fall back to DIRECT", () => {
+  const settings = { ...BASE, mode: "proxy", failoverDirect: true,
+    blacklist: [{ host: "example.com", includeSubdomains: true }],
+    whitelist: [{ host: "example.com", includeSubdomains: true }] };
+  const find = new Function(`${buildPacScript(settings)}\nreturn FindProxyForURL;`)();
+  for (const host of ["example.com", "cdn.example.com"]) {
+    assert.equal(find(`https://${host}/`, host), "PROXY 127.0.0.1:7890");
+    assert.equal(resolveTabRoute(`https://${host}/`, stateFor(settings), settings), "proxy");
+  }
+  assert.equal(find("https://otherexample.com/", "otherexample.com"), "PROXY 127.0.0.1:7890; DIRECT");
+});
+
+test("a previously installed permissive PAC is not mistaken for the new forced-proxy behavior", () => {
+  const settings = { ...BASE, failoverDirect: true, blacklist: [{ host: "example.com", includeSubdomains: false }] };
+  const config = buildChromeProxyConfig(settings);
+  const stale = structuredClone(config);
+  stale.pacScript.data = stale.pacScript.data.replace('var ALAXEE_PROXY = "PROXY 127.0.0.1:7890";',
+    'var ALAXEE_PROXY = "PROXY 127.0.0.1:7890; DIRECT";');
+  assert.notEqual(stale.pacScript.data, config.pacScript.data);
+  assert.equal(resolveTabRoute("https://example.com/", { levelOfControl: "controlled_by_this_extension", value: stale }, settings), "unknown");
+});
+
+test("proxy no-op detection requires exact PAC source, mandatory flag and extension ownership", async () => {
+  const { isOwnedProxyConfig } = await import("../src/core.js");
+  const expected = buildChromeProxyConfig({ mode: "proxy", host: "127.0.0.1", port: "7890", scheme: "http", whitelist: [], blacklist: [] });
+  const owned = (value) => ({ levelOfControl: "controlled_by_this_extension", value });
+  assert.equal(isOwnedProxyConfig(owned(structuredClone(expected)), expected), true);
+  const altered = structuredClone(expected);
+  altered.pacScript.data += '\nfunction FindProxyForURL() { return "DIRECT"; }';
+  assert.equal(isOwnedProxyConfig(owned(altered), expected), false, "same fingerprint cannot hide changed PAC");
+  for (const patch of [{ mandatory: false }, { mandatory: undefined }, { url: "http://example.test/pac" }]) {
+    assert.equal(isOwnedProxyConfig(owned({ ...expected, pacScript: { ...expected.pacScript, ...patch } }), expected), false);
+  }
+  for (const levelOfControl of ["controllable_by_this_extension", "controlled_by_other_extensions", "not_controllable", undefined]) {
+    assert.equal(isOwnedProxyConfig({ levelOfControl, value: expected }, expected), false);
+    assert.equal(isOwnedProxyConfig({ levelOfControl, value: { mode: "direct" } }, { mode: "direct" }), false);
+  }
+  assert.equal(isOwnedProxyConfig(owned({ mode: "direct" }), { mode: "direct" }), true);
+  assert.equal(isOwnedProxyConfig(null, expected), false);
+});
+
+test("route status does not trust a copied PAC fingerprint or an altered mandatory flag", async () => {
+  const { createTabRouteResolver } = await import("../src/core.js");
+  const settings = { ...BASE, whitelist: [{ host: "example.com", includeSubdomains: false }] };
+  const value = buildChromeProxyConfig(settings);
+  const state = { levelOfControl: "controlled_by_this_extension", value };
+  assert.equal(createTabRouteResolver(state, settings)("https://example.com/"), "direct");
+  const altered = structuredClone(value);
+  altered.pacScript.data += '\nfunction FindProxyForURL() { return "DIRECT"; }';
+  for (const candidate of [altered, { ...value, pacScript: { ...value.pacScript, mandatory: false } }]) {
+    const other = { ...state, value: candidate };
+    assert.equal(inferActiveMode(candidate, settings), null);
+    assert.equal(resolveGlobalRoute(other, settings), "unknown");
+    assert.equal(resolveTabRoute("https://example.com/", other, settings), "unknown");
+    assert.equal(createTabRouteResolver(other, settings)("https://other.example/"), "unknown");
+  }
+});
+
+test("legacy fixed-server status does not pretend saved PAC rules or bypasses are active", () => {
+  const settings = { ...BASE, whitelist: [{ host: "example.com", includeSubdomains: false }] };
+  for (const bypassList of [undefined, ["example.com"], ["other.example"], ["<local>"]]) {
+    const state = { levelOfControl: "controlled_by_this_extension", value: {
+      mode: "fixed_servers", rules: { singleProxy: { host: "127.0.0.1", port: 7890, scheme: "http" }, bypassList }
+    } };
+    assert.equal(resolveTabRoute("https://example.com/", state, settings), "unknown");
+    assert.equal(resolveTabRoute("https://other.example/", state, settings), "unknown");
+  }
+});
+
+test("proxy routes with opt-in DIRECT failover have an unknown actual path", () => {
+  const settings = { ...BASE, failoverDirect: true,
+    whitelist: [{ host: "allow.example", includeSubdomains: false }],
+    blacklist: [{ host: "forced.example", includeSubdomains: false }] };
+  const state = stateFor(settings);
+  assert.equal(resolveTabRoute("https://allow.example/", state, settings), "direct");
+  assert.equal(resolveTabRoute("http://localhost/", state, settings), "direct");
+  assert.equal(resolveTabRoute("https://forced.example/", state, settings), "proxy");
+  assert.equal(resolveTabRoute("https://other.example/", state, settings), "unknown");
+  assert.equal(resolveGlobalRoute(state, settings), "unknown");
+  const directMode = { ...settings, mode: "direct" };
+  assert.equal(resolveTabRoute("https://other.example/", stateFor(directMode), directMode), "direct");
+  assert.equal(resolveTabRoute("https://forced.example/", stateFor(directMode), directMode), "proxy");
 });

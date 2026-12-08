@@ -95,3 +95,11 @@ test("the preview is marked so a stale copy cannot pass for the real extension",
   const html = await (await fetch(`${base}/`)).text();
   assert.match(html, /preview\/chrome-shim\.js/);
 });
+
+test("the popup preview receives live reload without changing the packaged extension", async () => {
+  const html = await (await fetch(`${base}/`)).text();
+  assert.match(html, /src="\/preview\/reload\.js"/);
+  const source = await (await fetch(`${base}/preview/reload.js`)).text();
+  assert.match(source, /EventSource\('\/__events'\)/);
+  assert.match(source, /addEventListener\('change'/);
+});

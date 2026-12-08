@@ -1,0 +1,107 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createSmartBetaObserver } from '../src/smart-beta-observer.js';
+
+const context = () => ({enabled:true,consent:true,directTrialConsent:true,observationAuthorized:true,hostsAuthorized:true,epoch:'fixture'});
+const common = {requestId:'1',url:'https://images.example.test/private?token=secret',method:'GET',tabId:1,type:'image',timeStamp:100};
+function setup(options={}) {
+  const samples=[], trials=[], updates=[];
+  const policy={route:()=> 'proxy',observe(sample) {samples.push(sample);return true;},startTrial(host) {trials.push(host);}};
+  const observer=createSmartBetaObserver({policy,getContext:options.getContext??context,isRegularTab:options.isRegularTab??(async()=>true),now:options.now??(()=>1000),onChange:async data=>updates.push(data)});
+  return {observer,samples,trials,updates};
+}
+function headers(observer,details=common) {observer.headers({...details,responseHeaders:[{name:'Content-Length',value:'1024'}]});}
+function complete(observer,details=common,extra={}) {return observer.complete({...details,timeStamp:300,statusCode:200,fromCache:false,...extra});}
+
+test('only minimal host-level data reaches policy and no request is made', async () => {
+  const {observer,samples,trials,updates}=setup();
+  observer.before(common); headers(observer);
+  assert.equal(await complete(observer),true);
+  assert.deepEqual(samples,[{host:'images.example.test',route:'proxy',type:'image',result:'success',durationMs:200,bytes:1024,stable:true,redirected:false,fromCache:false}]);
+  assert.deepEqual(trials,['images.example.test']); assert.equal(updates.length,1);
+  assert.equal(observer.pendingCount,0);
+});
+
+test('private, unknown and removed tabs, POST and absent permissions are excluded', async () => {
+  for (const tabResult of [false,undefined]) {
+    const {observer,samples}=setup({isRegularTab:async()=>tabResult}); observer.before(common); headers(observer);
+    assert.equal(await complete(observer),false); assert.equal(samples.length,0);
+  }
+  const {observer,samples}=setup({isRegularTab:async()=>{throw new Error('closed');}});
+  observer.before(common); headers(observer); assert.equal(await complete(observer),false);
+  observer.before({...common,method:'POST'}); observer.before({...common,tabId:-1});
+  assert.equal(observer.pendingCount,0); assert.equal(samples.length,0);
+  for (const key of ['enabled','consent','directTrialConsent','observationAuthorized','hostsAuthorized']) {
+    const denied=setup({getContext:()=>({...context(),[key]:false})}); denied.observer.before(common);
+    assert.equal(denied.observer.pendingCount,0,key);
+  }
+});
+
+test('cache, HTTP errors, redirects and malformed data cannot produce observations', async () => {
+  for (const extra of [{fromCache:true},{fromCache:undefined},{statusCode:500},{statusCode:undefined},{timeStamp:50}]) {
+    const {observer,samples}=setup(); observer.before(common); headers(observer);
+    assert.equal(await complete(observer,common,extra),false); assert.equal(samples.length,0);
+  }
+  const {observer,samples}=setup(); observer.before(common); observer.redirect(common);
+  observer.before({...common,url:'https://other.example.test/'});
+  assert.equal(await complete(observer,{...common,url:'https://other.example.test/'}),false);
+  assert.equal(samples.length,0);
+});
+
+test('invalidating while tab privacy lookup is pending discards the old event', async () => {
+  let resolveTab; const lookup=new Promise(resolve=>{resolveTab=resolve;});
+  const {observer,samples}=setup({isRegularTab:()=>lookup});
+  observer.before(common); headers(observer); const finished=complete(observer);
+  observer.invalidate(); resolveTab(true);
+  assert.equal(await finished,false); assert.equal(samples.length,0);
+});
+
+test('redirect tombstones survive configuration invalidation', async () => {
+  const {observer,samples}=setup(); observer.before(common); observer.redirect(common); observer.invalidate();
+  const destination={...common,url:'https://other.example.test/'};
+  observer.before(destination); headers(observer,destination);
+  assert.equal(await complete(observer,destination),false); assert.equal(samples.length,0);
+});
+
+test('pending events and redirect markers are bounded and overflow fails closed', async () => {
+  const {observer,samples}=setup();
+  for(let n=0;n<300;n++) observer.before({...common,requestId:String(n)});
+  assert.equal(observer.pendingCount,256);
+  for(let n=0;n<257;n++) observer.redirect({requestId:`r${n}`});
+  assert.equal(observer.halted,true); assert.equal(observer.pendingCount,0);
+  observer.invalidate(); observer.before(common); assert.equal(observer.pendingCount,0);
+  assert.equal(await complete(observer),false); assert.equal(samples.length,0);
+});
+
+test('error handling does not pass browser error text or replay requests', async () => {
+  const {observer,samples}=setup(); observer.before(common);
+  assert.equal(await observer.error({...common,timeStamp:300,error:'net::ERR_SENSITIVE_VALUE'}),true);
+  assert.equal(samples[0].result,'failure'); assert.equal(JSON.stringify(samples).includes('ERR_SENSITIVE_VALUE'),false);
+});
+
+test('observer and beta policy coordinate bounded independent samples without retaining URLs', async () => {
+  const {createSmartBetaPolicy} = await import('../src/smart-beta-policy.js');
+  const policy=createSmartBetaPolicy({trialIntervalMs:1});
+  let clock=1000, ctx=context(), notifications=0;
+  const observer=createSmartBetaObserver({policy,getContext:()=>ctx,isRegularTab:async()=>true,now:()=>clock,onChange:async()=>{notifications++;}});
+  async function sample(n) {
+    const d={...common,requestId:`request-${n}`,timeStamp:100};
+    observer.before(d); headers(observer,d); clock++;
+    return complete(observer,d);
+  }
+  assert.equal(await sample(1),true); assert.equal(await sample(2),true); assert.equal(await sample(3),true);
+  assert.equal(policy.route('images.example.test',ctx,clock),'direct');
+  assert.equal(await sample(4),true);
+  assert.equal(policy.route('images.example.test',ctx,clock),'proxy');
+  assert.equal(notifications,4);
+  ctx={...ctx,hostsAuthorized:false}; observer.invalidate();
+  assert.equal(policy.route('images.example.test',ctx,clock),'proxy');
+  assert.equal(policy.size,0);
+});
+
+test('changed tab, method or resource type cannot finish an existing sample', async () => {
+  for (const extra of [{tabId:2},{method:'POST'},{type:'script'}]) {
+    const {observer,samples}=setup(); observer.before(common); headers(observer);
+    assert.equal(await complete(observer,common,extra),false); assert.deepEqual(samples,[]);
+  }
+});

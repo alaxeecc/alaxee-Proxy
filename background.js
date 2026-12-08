@@ -1,7 +1,10 @@
+import { setupSmartBeta } from "./src/smart-beta-integration.js";
 import {
+  createTabRouteResolver,
   getPageHostname,
   iconStateFor,
   migrateStoredSettings,
+  proxyStateForTab,
   resolveGlobalRoute,
   resolveTabRoute
 } from "./src/core.js";
@@ -69,7 +72,7 @@ async function readContext() {
  * competing labels, and the badge covered part of the shape at 16px.
  */
 async function setActionState(route, tabId) {
-  const safeRoute = ICON_PATHS[route] ? route : "unknown";
+  const safeRoute = smartBeta.uncertainRoute() ? "unknown" : ICON_PATHS[route] ? route : "unknown";
   const target = tabId == null ? {} : { tabId };
   await chromeCall(chrome.action, "setIcon", { path: ICON_PATHS[safeRoute], ...target });
   await chromeCall(chrome.action, "setTitle", { title: ICON_TITLES[safeRoute], ...target });
@@ -80,7 +83,12 @@ async function refreshTab(tabId, context) {
   if (!Number.isInteger(tabId)) return;
   const runtime = context ?? await readContext();
   const tab = await chromeCall(chrome.tabs, "get", tabId).catch(() => null);
-  const route = resolveTabRoute(tab?.url ?? "", runtime.proxyState, runtime.settings);
+  // A private profile may override the regular proxy. If the read fails or the
+  // tab's privacy is unknown, show unknown rather than use the regular state.
+  const privateState = tab?.incognito === true
+    ? await chromeCall(chrome.proxy.settings, "get", { incognito: true }).catch(() => null) : null;
+  const tabState = proxyStateForTab(tab, runtime.proxyState, privateState);
+  const route = resolveTabRoute(tab?.url ?? "", tabState, runtime.settings);
   await setActionState(iconStateFor(route, getPageHostname(tab?.url ?? ""), runtime.settings), tabId);
 }
 
@@ -104,11 +112,18 @@ async function refreshAllTabs() {
   }
 
   const globalRoute = resolveGlobalRoute(runtime.proxyState, runtime.settings);
+  // Read each profile once; an unavailable InPrivate state never falls back to
+  // the normal state. Keep full PAC verification shared across tabs per profile.
+  const privateState = (tabs ?? []).some(tab => tab?.incognito === true)
+    ? await chromeCall(chrome.proxy.settings, "get", { incognito: true }).catch(() => null) : null;
+  const regularResolver = createTabRouteResolver(runtime.proxyState, runtime.settings);
+  const privateResolver = createTabRouteResolver(privateState, runtime.settings);
   await setActionState(globalRoute);
   await Promise.all((tabs ?? [])
     .filter((tab) => Number.isInteger(tab.id))
     .map((tab) => {
-      const route = resolveTabRoute(tab.url ?? "", runtime.proxyState, runtime.settings);
+      const route = tab.incognito === false ? regularResolver(tab.url ?? "") :
+        tab.incognito === true ? privateResolver(tab.url ?? "") : "unknown";
       return setActionState(iconStateFor(route, getPageHostname(tab.url ?? ""), runtime.settings), tab.id);
     }));
 }
@@ -119,6 +134,8 @@ function refreshAllSafely() {
     console.warn("Alaxee Proxy status refresh failed:", error?.message ?? error);
   });
 }
+
+const smartBeta = setupSmartBeta(chrome);
 
 // A single user action fans out into several events: proxy.settings.onChange,
 // plus two storage writes because the popup persists and then applies. Refreshing
@@ -144,6 +161,10 @@ function refreshNow() {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (sender.id === chrome.runtime.id && ['SMART_BETA_STATUS','SMART_BETA_START','SMART_BETA_STOP','SMART_BETA_CLEAR_LEARNING','SMART_BETA_COMPARE','SMART_BETA_APPLY_COMPARISON','SMART_BETA_COMPARE_CANCEL','MANUAL_PROXY_WRITE'].includes(message?.type)) {
+    smartBeta.handle(message).then(result => { if (message.type !== 'SMART_BETA_STATUS') scheduleRefresh(); sendResponse(result); }, () => sendResponse({status:'failed'}));
+    return true;
+  }
   if (sender.id !== chrome.runtime.id || message?.type !== "SYNC_ALL_TABS") return;
 
   // An explicit sync supersedes any coalesced refresh that is still queued.
@@ -172,13 +193,13 @@ chrome.runtime.onInstalled.addListener(refreshNow);
 chrome.runtime.onStartup.addListener(refreshNow);
 
 // Proxy and storage changes arrive in bursts, so they are coalesced.
-chrome.proxy.settings.onChange.addListener(() => scheduleRefresh(60));
+chrome.proxy.settings.onChange.addListener(() => { smartBeta.proxyChanged(); scheduleRefresh(60); });
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName === "local" && changes.settings) scheduleRefresh(60);
+  if (areaName === "local" && changes.settings) { smartBeta.settingsChanged(); scheduleRefresh(60); }
 });
 
-chrome.permissions.onAdded.addListener(refreshNow);
-chrome.permissions.onRemoved.addListener(refreshNow);
+chrome.permissions.onAdded.addListener(() => { smartBeta.permissionsAdded(); refreshNow(); });
+chrome.permissions.onRemoved.addListener(() => { smartBeta.permissionsRemoved(); refreshNow(); });
 
 chrome.tabs.onActivated.addListener(({ tabId }) => {
   void hasTabsPermission()

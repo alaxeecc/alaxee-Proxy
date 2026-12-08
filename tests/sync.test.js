@@ -381,3 +381,16 @@ test("an old payload with no base still reads, and merges as a first sync", () =
   const merged = mergeSettings({ base: read.base, mine: { ...SETTINGS, whitelist: [R("mine.example")] }, theirs: read.settings });
   assert.ok(merged.whitelist.some((rule) => rule.host === "mine.example"));
 });
+
+test("sync preserves failover endpoints and opt-in direct fallback", () => {
+  const original = { ...SETTINGS, failoverEndpoints: [{ scheme: "http", host: "backup.example", port: 8080 }], failoverDirect: true };
+  const { area } = roundTrip(original);
+  const remote = readSyncState(area).settings;
+  assert.deepEqual(remote.failoverEndpoints, original.failoverEndpoints);
+  assert.equal(remote.failoverDirect, true);
+  assert.equal(settingsDiffer(original, remote), false);
+  assert.equal(settingsDiffer(original, { ...remote, failoverDirect: false }), true);
+  const merged = mergeSettings({ base: null, mine: { ...SETTINGS, updatedAt: 1 }, theirs: { ...remote, updatedAt: 2 } });
+  assert.deepEqual(merged.failoverEndpoints, original.failoverEndpoints);
+  assert.equal(merged.failoverDirect, true);
+});

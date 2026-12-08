@@ -1,0 +1,285 @@
+{
+  "run": 47735378570,
+  "attempt": 1,
+  "results": [
+    {
+      "host": "learn.example",
+      "choice": "direct",
+      "grade": "consistent",
+      "truth": {
+        "preference": "direct",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 239.54999999999927
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 12.899999999997817
+        },
+        "reason": "latency"
+      },
+      "training": {
+        "proxy": 5,
+        "direct": 3
+      },
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 234.09999999999854
+          },
+          {
+            "success": true,
+            "ms": 245.1999999999971
+          },
+          {
+            "success": true,
+            "ms": 233.5
+          },
+          {
+            "success": true,
+            "ms": 245.40000000000146
+          },
+          {
+            "success": true,
+            "ms": 233.5
+          },
+          {
+            "success": true,
+            "ms": 245
+          },
+          {
+            "success": true,
+            "ms": 233.39999999999418
+          },
+          {
+            "success": true,
+            "ms": 247
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 13.69999999999709
+          },
+          {
+            "success": true,
+            "ms": 12.799999999995634
+          },
+          {
+            "success": true,
+            "ms": 13
+          },
+          {
+            "success": true,
+            "ms": 12.69999999999709
+          },
+          {
+            "success": true,
+            "ms": 13.30000000000291
+          },
+          {
+            "success": true,
+            "ms": 12.799999999995634
+          },
+          {
+            "success": true,
+            "ms": 13
+          },
+          {
+            "success": true,
+            "ms": 12.69999999999709
+          }
+        ]
+      }
+    },
+    {
+      "host": "fastproxy.example",
+      "choice": "proxy",
+      "grade": "consistent",
+      "truth": {
+        "preference": "proxy",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 13
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 233.20000000000437
+        },
+        "reason": "latency"
+      },
+      "training": {
+        "proxy": 5,
+        "direct": 3
+      },
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 13.400000000001455
+          },
+          {
+            "success": true,
+            "ms": 13.099999999998545
+          },
+          {
+            "success": true,
+            "ms": 13.19999999999709
+          },
+          {
+            "success": true,
+            "ms": 12.799999999995634
+          },
+          {
+            "success": true,
+            "ms": 12.700000000004366
+          },
+          {
+            "success": true,
+            "ms": 13
+          },
+          {
+            "success": true,
+            "ms": 12.900000000001455
+          },
+          {
+            "success": true,
+            "ms": 13
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 234.90000000000146
+          },
+          {
+            "success": true,
+            "ms": 233.8000000000029
+          },
+          {
+            "success": true,
+            "ms": 233
+          },
+          {
+            "success": true,
+            "ms": 233.20000000000437
+          },
+          {
+            "success": true,
+            "ms": 232.90000000000146
+          },
+          {
+            "success": true,
+            "ms": 233.3000000000029
+          },
+          {
+            "success": true,
+            "ms": 233.1999999999971
+          },
+          {
+            "success": true,
+            "ms": 233.20000000000437
+          }
+        ]
+      }
+    },
+    {
+      "host": "equal.example",
+      "choice": "proxy",
+      "grade": "unresolved",
+      "truth": {
+        "preference": "neutral",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 33.29999999999927
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 32.95000000000073
+        },
+        "reason": "similar"
+      },
+      "training": {
+        "proxy": 5,
+        "direct": 3
+      },
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 33.5
+          },
+          {
+            "success": true,
+            "ms": 33.299999999995634
+          },
+          {
+            "success": true,
+            "ms": 33.19999999999709
+          },
+          {
+            "success": true,
+            "ms": 33.30000000000291
+          },
+          {
+            "success": true,
+            "ms": 33.400000000001455
+          },
+          {
+            "success": true,
+            "ms": 33.099999999998545
+          },
+          {
+            "success": true,
+            "ms": 33.299999999995634
+          },
+          {
+            "success": true,
+            "ms": 33.30000000000291
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 35.200000000004366
+          },
+          {
+            "success": true,
+            "ms": 33
+          },
+          {
+            "success": true,
+            "ms": 32.89999999999418
+          },
+          {
+            "success": true,
+            "ms": 33.200000000004366
+          },
+          {
+            "success": true,
+            "ms": 32.900000000001455
+          },
+          {
+            "success": true,
+            "ms": 33.200000000004366
+          },
+          {
+            "success": true,
+            "ms": 31.900000000001455
+          },
+          {
+            "success": true,
+            "ms": 32.900000000001455
+          }
+        ]
+      }
+    }
+  ]
+}
