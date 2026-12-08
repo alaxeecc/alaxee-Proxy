@@ -92,6 +92,31 @@ test("overview warns that InPrivate routing requires separate confirmation", () 
   assert.match(copy,/在 InPrivate 中确认代理状态/);
 });
 
+test("the view nav has three equal tabs and the modules stay separated", () => {
+  // Round 11 moved sync/status/backup out of the rules tab into a "more" tab and
+  // pushed the opt-in trial panel to the bottom of the overview. The nav grid was
+  // hardcoded for two columns, so the third tab wrapped onto its own row; and the
+  // rules view had quietly become the junk drawer for every module without a home.
+  const nav = css.match(/\.view-nav \{[^}]*grid-template-columns: 1fr 1fr 1fr/);
+  assert.ok(nav, "the nav grid must size three columns, not two");
+  for (const view of ["overview", "rules", "more"]) {
+    assert.match(html, new RegExp(`data-view="${view}"`), `missing nav tab: ${view}`);
+  }
+  // The rules view shows the list; sync, per-tab status and backup live in "more".
+  const rulesView = html.slice(html.indexOf('id="rulesView"'), html.indexOf('id="moreView"'));
+  assert.ok(html.indexOf('id="moreView"') > html.indexOf('id="rulesView"'), "moreView must follow rulesView");
+  for (const marker of ['id="syncPanel"', "status-permission-panel", "backup-panel"]) {
+    assert.ok(!rulesView.includes(marker), `${marker} must not sit inside the rules view`);
+    assert.ok(html.slice(html.indexOf('id="moreView"')).includes(marker), `${marker} must sit in the more view`);
+  }
+  // The opt-in trial panel comes last on the overview: experimental, default-off
+  // features do not get to sit above the daily-driver controls.
+  const overview = html.slice(html.indexOf('id="overviewView"'), html.indexOf('id="rulesView"'));
+  const beta = overview.indexOf('id="smartBetaMount"');
+  assert.ok(beta > overview.indexOf('class="site-panel"'), "the trial panel belongs below the current-site actions");
+  assert.ok(beta > overview.indexOf('id="configPanel"'), "the trial panel belongs below the proxy setup");
+});
+
 test("hidden elements are actually hidden", () => {
   // Several panels use the hidden attribute; without this rule a class that sets
   // display would override it and the folded content would show through anyway.

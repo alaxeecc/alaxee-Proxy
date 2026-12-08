@@ -103,6 +103,7 @@ export function createUi() {
     totalRuleCount: $("totalRuleCount"),
     overviewView: $("overviewView"),
     rulesView: $("rulesView"),
+    moreView: $("moreView"),
     viewButtons: [...document.querySelectorAll("[data-view]")],
     whitelistTab: $("whitelistTab"),
     blacklistTab: $("blacklistTab"),
@@ -390,6 +391,7 @@ export function renderModes(ui, activeMode, settings) {
 export function renderViewSwitch(ui, activeView) {
   ui.overviewView.hidden = activeView !== "overview";
   ui.rulesView.hidden = activeView !== "rules";
+  if (ui.moreView) ui.moreView.hidden = activeView !== "more";
   for (const button of ui.viewButtons) {
     if (button.dataset.view === activeView) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");

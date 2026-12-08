@@ -281,7 +281,7 @@ async function inspectCurrentPage() {
 }
 
 function switchView(view) {
-  activeView = view === "rules" ? "rules" : "overview";
+  activeView = view === "rules" || view === "more" ? view : "overview";
   renderViewSwitch(ui, activeView);
   if (activeView === "rules") renderRules();
 }
