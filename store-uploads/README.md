@@ -6,11 +6,11 @@
 | --- | --- |
 | `logo-300.png` | Store listings → Edit details → **Extension logo**（必填） |
 | `tile-440x280.png` | 同一页 → **Small promotional tile**（选填） |
-| `01-overview.png` | 同一页 → **Screenshots** 第 1 张 |
-| `02-rules.png` | 同一页 → **Screenshots** 第 2 张 |
-| `03-sync.png` | 同一页 → **Screenshots** 第 3 张 |
+| `01-overview.png` | **旧版截图，暂勿上传**；需重新截取 v0.4.0 正常状态概览 |
+| `02-rules.png` | 同一页 → **Screenshots**（v0.4.0 域名规则） |
+| `03-sync.png` | 同一页 → **Screenshots**（v0.4.0 更多与同步） |
 
-所有截图都是 1280×800，符合微软要求。
+截图均为 1280×800。新版两张来自实际截图：规则图包含 bilibili 域名，同步图包含最后更新时间，请在公开上传前确认。概览图尚未更新。
 
 `logo-300.png` 和 `tile-440x280.png` 由 `python3 scripts/store-assets.py` 从品牌套件生成，
 截图由 `python3 scripts/store-shot.py` 套进合规画布。想重新生成就重跑这两条命令。
