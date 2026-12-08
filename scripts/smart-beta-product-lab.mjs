@@ -42,6 +42,15 @@ try {
   if(manifest.permissions.includes('webRequest') || !manifest.optional_permissions.includes('webRequest') || !manifest.optional_host_permissions.includes('<all_urls>'))throw new Error('试用版权限清单不符');
   await writeFile(join(extension,'manifest.json'),JSON.stringify(manifest));
   await writeFile(join(extension,'fixture.html'),'<!doctype html><title>isolated fixture</title>');
+  // A second, disposable extension performs the same enable/disable operation
+  // as the extension management UI. It has no proxy or host permissions and is
+  // never packaged with the product.
+  const manager=join(dir,'manager');await mkdir(manager,{recursive:true});
+  const managerKey=generateKeyPairSync('rsa',{modulusLength:2048}).publicKey.export({type:'spki',format:'der'});
+  const managerId=[...createHash('sha256').update(managerKey).digest().subarray(0,16)].flatMap(n=>[n>>>4,n&15]).map(n=>String.fromCharCode(97+n)).join('');
+  await writeFile(join(manager,'manifest.json'),JSON.stringify({manifest_version:3,name:'Disposable extension lifecycle controller',version:'1.0',key:managerKey.toString('base64'),permissions:['management']}));
+  await writeFile(join(manager,'fixture.html'),'<!doctype html><title>temporary lifecycle controller</title>');
+
   const origin=await server('DIRECT_FIXTURE');servers.push(origin);const proxy=await server('PROXY_FIXTURE');servers.push(proxy);
   const proxySourcePorts=new Set();const comparisonRoutes=[],learnRoutes=[],matrixRoutes=[],applyRoutes=[];let slowRequests=0;
   const tls=https.createServer({cert:await readFile(join(root,'tests/fixtures/smart-routing/lab-cert.pem')),key:await readFile(join(root,'tests/fixtures/smart-routing/lab-key.pem'))},(req,res)=>{
@@ -59,7 +68,7 @@ try {
   const config=buildChromeProxyConfig(settings);
   const args=['--disable-gpu','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--disable-sync',
     `--host-resolver-rules=MAP route.alaxee.test 127.0.0.1, MAP failure.alaxee.test 127.0.0.1, MAP probe.example 127.0.0.1:${tls.address().port}, MAP probe2.example 127.0.0.1:${tls.address().port}, MAP learn.example 127.0.0.1:${tls.address().port}, MAP fastproxy.example 127.0.0.1:${tls.address().port}, MAP equal.example 127.0.0.1:${tls.address().port}, MAP slow.example 127.0.0.1:${tls.address().port}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`, '--ignore-certificate-errors',`--user-data-dir=${profile}`,
-    `--disable-extensions-except=${extension}`,`--load-extension=${extension}`,'--remote-debugging-port=0','--remote-allow-origins=*','about:blank'];
+    `--disable-extensions-except=${extension},${manager}`,`--load-extension=${extension},${manager}`,'--remote-debugging-port=0','--remote-allow-origins=*','about:blank'];
   if(process.env.SMART_LAB_NO_SANDBOX==='1')args.push('--no-sandbox');
   const env={PATH:process.env.PATH??'/usr/bin:/bin',HOME:dir,LANG:'C',DISPLAY:process.env.DISPLAY,
     ...(process.env.XAUTHORITY?{XAUTHORITY:process.env.XAUTHORITY}:{}),...(process.env.DBUS_SESSION_BUS_ADDRESS?{DBUS_SESSION_BUS_ADDRESS:process.env.DBUS_SESSION_BUS_ADDRESS}:{})};
@@ -120,6 +129,35 @@ try {
     await until(()=>evaluate(fixture.session,`(async()=>{const s=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});const p=await chrome.proxy.settings.get({incognito:false});return s.status==='off' && p.levelOfControl==='controlled_by_this_extension' && p.value?.pacScript?.data===${JSON.stringify(config.pacScript.data)} && p.value.pacScript.mandatory===true;})()`),'停止恢复');}
   await launch();let fixture=await openFixture();await prepare(fixture);let panel=await openPanel();await rejectPermission(panel,fixture);await enable(panel,true);
   const granted=await evaluate(fixture.session,"chrome.permissions.contains({permissions:['webRequest'],origins:['<all_urls>']})");if(granted!==true)throw new Error('首次可选权限未授予');
+  // A worker restart is not the same as disabling the extension. Keep the
+  // product's own manifest unchanged and exercise a real browser-level toggle.
+  const controller=await page(`chrome-extension://${managerId}/fixture.html`);
+  await until(()=>evaluate(controller.session,"Boolean(chrome.management?.setEnabled)"),'临时生命周期控制器');
+  await evaluate(controller.session,`chrome.management.setEnabled(${JSON.stringify(id)},false)`,true);
+  await until(()=>evaluate(controller.session,`chrome.management.get(${JSON.stringify(id)}).then(x=>x.enabled===false)`),'扩展禁用');
+  await evaluate(controller.session,`chrome.management.setEnabled(${JSON.stringify(id)},true)`,true);
+  await until(()=>evaluate(controller.session,`chrome.management.get(${JSON.stringify(id)}).then(x=>x.enabled===true)`),'扩展重新启用');
+  fixture=await openFixture();
+  let lifecycle=await until(()=>evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>['off','active','recovery-required'].includes(s.status)?s.status:null)"),'重新启用后的试用状态');
+  // Even when recovery is blocked, startup must not silently apply the saved
+  // normal proxy over an unknown value. The user-facing button is an explicit
+  // takeover; after it succeeds, the normal baseline must match exactly.
+  panel=await page(`chrome-extension://${id}/src/popup.html?full=1`);
+  await until(()=>evaluate(panel.session,"Boolean(document.querySelector('.smart-beta-panel'))"),'重新启用后的面板');
+  if(lifecycle==='off') {
+    await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-setup button')?.disabled===false"),'重新启用后的开启按钮');
+    await evaluate(panel.session,"document.querySelector('.smart-beta-setup button').click()",true);
+    lifecycle=await until(()=>evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>['active','recovery-required'].includes(s.status)?s.status:null)"),'重新开启试用');
+  }
+  if(lifecycle==='recovery-required') {
+    await until(()=>evaluate(panel.session,"[...document.querySelectorAll('.smart-beta-panel button')].some(b=>b.textContent==='重新应用已保存的普通代理' && !b.disabled && !b.hidden)"),'恢复按钮');
+    const clicked=await evaluate(panel.session,`(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;const b=[...p.querySelectorAll('button')].find(x=>x.textContent==='重新应用已保存的普通代理');if(!b || b.disabled || b.hidden)return false;b.click();return true})()`,true);
+    if(!clicked)throw new Error('恢复操作不可用');
+    await until(()=>evaluate(fixture.session,`(async()=>{const s=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});const p=await chrome.proxy.settings.get({incognito:false});return s.status==='off' && p.levelOfControl==='controlled_by_this_extension' && p.value?.pacScript?.data===${JSON.stringify(config.pacScript.data)};})()`),'主动恢复已保存的普通代理');
+    await enable(panel,false);
+  }
+  if(await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.status)")!=='active')throw new Error('禁用后重新启用无法开启智能分流');
+  console.log(`扩展禁用/启用隔离测试：重新启用状态=${lifecycle}；智能分流可开启`);
   const before=await samplePhase(fixture,panel,false);await stopPanel(panel,fixture);await stop();
   await launch();fixture=await openFixture();
   if(await evaluate(fixture.session,"chrome.permissions.contains({permissions:['webRequest'],origins:['<all_urls>']})")!==true)throw new Error('重启后可选权限未保留');
