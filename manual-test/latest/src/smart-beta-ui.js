@@ -70,7 +70,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   body.append(state,riskBrief,setup,actions,comparePanel,progress,management,warning);panel.append(summary,body);mount.append(panel);
   const labels={off:'试用未开启。',active:'试用已开启；图标状态可能显示未知，不代表实际网络出口。',starting:'正在开启试用。',stopping:'正在停止试用。',recovering:'正在检查上次的代理设置。',
     'recovery-required':'试用已停止或状态不确定。请检查代理设置；可点击停止重试恢复。如仍有冲突，请检查控制权，再手动切换普通模式。'};
-  let busy=false, alive=true, lastStatus=null, notice='', failureTogglePending=false;
+  let busy=false, alive=true, lastStatus=null, notice='', reapplyFailure='', failureTogglePending=false;
   let comparePending=false, cancelPending=false, resultShown=false, compareSequence=0;
   const send=(message,done)=>{try {api.runtime.sendMessage(message,result=>{const error=api.runtime.lastError;done(error ? null : result);});}catch{done(null);}};
   function display(result){const status=result?.status;
@@ -85,7 +85,8 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
       compareSequence++;comparePending=false;cancelPending=false;resultShown=false;compareConsent.checked=false;
       compareResult.textContent='先开启智能试用并确保普通代理可用，再手动开始测试。';
     }
-    if(status!==lastStatus){lastStatus=status;onStatusChange(status);}state.textContent=status==='recovery-required' ? labels[status] : notice || (status==='off' && result?.recoveryNotice==='worker-restored' ? '扩展后台重新启动，会话状态不满足自动恢复条件，试用已停止并恢复普通配置；会话内样本已清空。如曾勾选本机保存，可重新开启并勾选以载入已保存数据。' : status==='active' && result?.recoveryNotice==='worker-resumed' ? `扩展后台重新启动，试用已自动恢复并延续会话内学习进度；浏览器完全退出后不会自动恢复。${Number.isSafeInteger(result?.observations)?`已观察 ${result.observations} 个可用样本。`:''}` : status==='active' && Number.isSafeInteger(result?.observations) ? `试用已开启，已观察 ${result.observations} 个可用样本；图标状态可能显示未知。` : (labels[status]??'无法确认试用状态，请检查代理设置。'));const p=result?.progress;
+    if(status!=='recovery-required')reapplyFailure='';
+    if(status!==lastStatus){lastStatus=status;onStatusChange(status);}state.textContent=status==='recovery-required' ? labels[status]+(reapplyFailure?' '+reapplyFailure:'') : notice || (status==='off' && result?.recoveryNotice==='worker-restored' ? '扩展后台重新启动，会话状态不满足自动恢复条件，试用已停止并恢复普通配置；会话内样本已清空。如曾勾选本机保存，可重新开启并勾选以载入已保存数据。' : status==='active' && result?.recoveryNotice==='worker-resumed' ? `扩展后台重新启动，试用已自动恢复并延续会话内学习进度；浏览器完全退出后不会自动恢复。${Number.isSafeInteger(result?.observations)?`已观察 ${result.observations} 个可用样本。`:''}` : status==='active' && Number.isSafeInteger(result?.observations) ? `试用已开启，已观察 ${result.observations} 个可用样本；图标状态可能显示未知。` : (labels[status]??'无法确认试用状态，请检查代理设置。'));const p=result?.progress;
     if(status==='active' && result?.memoryEnabled)state.textContent+=` 本机保存已开启，已载入 ${Number.isSafeInteger(result.memoryLoaded)?result.memoryLoaded:0} 个域名。`;
     if(result?.memoryFailed)state.textContent+=' 最近一次本机保存失败，请检查存储。';
     if(result?.sessionFailed)state.textContent+=' 最近一次会话快照保存失败，后台重启后可能丢失最新进度。';
@@ -185,9 +186,11 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   });
   targets.addEventListener('input',()=>{if(resultShown && !comparePending){resultShown=false;compareResult.textContent='地址已更改，请重新对比。';}});
   cancelButton.addEventListener('click',()=>{if(cancelPending)return;cancelPending=true;cancelButton.disabled=true;compareResult.textContent='正在取消并尝试恢复配置。';send({type:'SMART_BETA_COMPARE_CANCEL'},()=>{});});
-  reapply.addEventListener('click',()=>{if(busy || lastStatus!=='recovery-required')return;busy=true;reapply.disabled=true;
+  reapply.addEventListener('click',()=>{if(busy || lastStatus!=='recovery-required')return;busy=true;reapply.disabled=true;reapplyFailure='';
     send({type:'SMART_BETA_REAPPLY_NORMAL',consent:true},result=>{busy=false;
-      notice=['applied','unchanged'].includes(result?.status)?'已重新应用已保存的普通代理；请确认可用后再开启试用。':'未能重新应用普通代理，请检查控制权及已保存设置。';refresh();});});
+      const success=['applied','unchanged'].includes(result?.status);
+      notice=success?'已重新应用已保存的普通代理；请确认可用后再开启试用。':'';
+      reapplyFailure=success?'':'未能重新应用普通代理，请检查控制权及已保存设置。';refresh();});});
   stop.addEventListener('click',()=>{if(busy)return;notice='';busy=true;stop.disabled=true;send({type:'SMART_BETA_STOP'},result=>{busy=false;display(result);});});
   clearLearning.addEventListener('click',()=>{if(busy)return;busy=true;clearLearning.disabled=true;send({type:'SMART_BETA_CLEAR_LEARNING'},result=>{busy=false;notice=result?.status==='cleared'?'已清除本机学习数据。':'未能清除，请先停止试用并检查存储。';state.textContent=notice;refresh();});});
   revoke.addEventListener('click',()=>{if(busy)return;notice='';busy=true;revoke.disabled=true;try{api.permissions.remove({permissions:['webRequest'],origins:['<all_urls>']},removed=>{const error=api.runtime.lastError;busy=false;state.textContent=notice=error || removed!==true?'撤销权限失败，请在扩展管理页检查。':'已撤销观察权限。';revoke.disabled=false;});}catch{busy=false;state.textContent=notice='撤销权限失败，请在扩展管理页检查。';}});
