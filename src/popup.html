@@ -57,7 +57,6 @@
             <span class="mode-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M8.5 12h7"/></svg></span><span class="mode-title">直接连接</span><span class="mode-hint">黑名单例外走代理</span>
           </button>
         </div>
-        <p class="endpoint-line" id="endpointLine">尚未填写代理服务器地址</p>
         <details class="mode-help-details">
           <summary class="rules-footnote-summary">这两种模式有什么区别</summary>
           <p id="modeHelp" class="inline-help">普通网站交给代理服务器，域名规则可以为指定网站设置直连或强制走代理。</p>
@@ -71,7 +70,6 @@
           <span id="siteRoutePill" class="route-pill route-unknown">读取中</span>
         </div>
         <div class="current-site-card">
-          <div class="site-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M3.8 12h16.4M12 3.5c2.3 2.3 3.5 5.2 3.5 8.5S14.3 18.2 12 20.5M12 3.5C9.7 5.8 8.5 8.7 8.5 12s1.2 6.2 3.5 8.5"/></svg></div>
           <div class="site-details">
             <div id="currentHost" class="current-host">正在识别网页…</div>
             <div id="currentRoute" class="current-route">点击扩展图标即可管理当前网站</div>
@@ -89,6 +87,7 @@
         <p id="siteHint" class="microcopy">黑名单强制走代理，优先级高于直连白名单。</p>
       </section>
 
+      <div class="overview-side">
       <details class="config-panel panel-collapsible" id="configPanel">
         <summary class="section-heading compact-heading panel-summary">
           <div><h2 id="configTitle">代理服务器</h2></div>
@@ -98,6 +97,7 @@
           </span>
         </summary>
         <div class="panel-body">
+          <p class="endpoint-line" id="endpointLine">尚未填写代理服务器地址</p>
           <div class="field-grid">
             <label class="field field-scheme"><span>协议</span>
               <select id="schemeInput">
@@ -162,6 +162,7 @@
           <p class="microcopy warning-text" id="bypassWarning" hidden>关闭后，本机网页会先交给代理服务器。如果代理软件没有放行这些地址，你会打不开本地开发服务器或路由器管理页。</p>
         </div>
       </details>
+      </div>
 
       <div id="smartBetaMount"></div>
     </div>

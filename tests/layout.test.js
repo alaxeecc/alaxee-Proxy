@@ -375,3 +375,38 @@ test("rule removal keeps the commit warning alongside its undo action", async ()
   assert.match(removal, /await commit\(\{ \[key\]: \[\] \},[^\n]*, undo\)/);
   assert.doesNotMatch(removal, /sendNotice\(/);
 });
+
+test("information lives with the controls it describes", () => {
+  // Round 12: the endpoint readout used to sit in the mode hero, duplicating the
+  // server card's own summary and costing 38px of first-screen height - the daily
+  // site buttons landed on the fold line of a 600px popup. It belongs at the top
+  // of the server card body, and the mode panel stays a pure state selector.
+  const endpoint = html.indexOf('id="endpointLine"');
+  assert.ok(html.indexOf('id="configPanel"') < endpoint, "the endpoint readout belongs to the server card");
+  assert.ok(endpoint < html.indexOf('id="bypassPanel"'), "and stays inside it");
+  const modePanel = html.slice(html.indexOf('class="mode-panel"'), html.indexOf('class="site-panel"'));
+  assert.ok(!modePanel.includes('id="endpointLine"'), "the mode hero must not echo the endpoint");
+});
+
+test("the overview side cell has no fixed-height row to clip it", () => {
+  // The full-page overview used grid-template-rows: auto 52px auto so the collapsed
+  // server card filled its row exactly - until fonts or zoom made the summary taller
+  // and the fixed track clipped it. The two setup cards now stack in one auto-sized
+  // side cell instead.
+  assert.match(html, /class="overview-side"/, "the setup cards share a side cell");
+  assert.ok(html.indexOf('class="overview-side"') < html.indexOf('id="configPanel"'));
+  assert.ok(html.indexOf('id="bypassPanel"') < html.indexOf('id="smartBetaMount"'), "the side cell closes before the trial panel");
+  assert.doesNotMatch(css, /grid-template-rows: auto 52px auto/, "the fixed 52px row must not come back");
+  assert.match(css, /html\.full-page #overviewView \.overview-side \{[^}]*grid-area: side/s);
+});
+
+test("the trial panel is a first-class card, not an orphan box", () => {
+  // It is the last row of the same stack as the server and bypass cards, so it has
+  // to carry the same surface, radius and shadow - a bare bordered box reads as an
+  // advertisement stuck on the end of the page.
+  const block = css.match(/\.smart-beta-panel \{[^}]*\}/s)?.[0] ?? "";
+  assert.match(block, /background: var\(--surface\)/);
+  assert.match(block, /border-radius: 16px/);
+  assert.match(block, /box-shadow:/);
+  assert.match(block, /margin: 0 0 10px/, "and keeps the stack's 10px rhythm");
+});

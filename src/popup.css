@@ -317,7 +317,7 @@ h1, h2 { margin: 0; font-family: var(--font-serif); font-size: var(--text-xl); f
 .route-proxy { color: var(--route-proxy); background: var(--accent-soft); border-color: var(--route-proxy); }
 .route-forced { color: var(--route-forced); background: color-mix(in srgb, var(--route-forced) 16%, var(--surface)); border-color: var(--route-forced); }
 .route-unknown { color: var(--route-unknown); background: var(--surface-soft); border-color: color-mix(in srgb, var(--route-unknown) 50%, transparent); }
-.current-site-card { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-soft); }
+.current-site-card { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-soft); }
 .site-symbol { flex: 0 0 31px; width: 31px; height: 31px; display: grid; place-items: center; background: var(--surface); color: var(--accent); border-radius: var(--radius-sm); font-size: 21px; }
 .site-details { min-width: 0; }
 .current-host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: 730; }
@@ -645,6 +645,10 @@ html.full-page .view-nav {
   overflow-wrap: anywhere;
 }
 .endpoint-line.is-unset { border-style: dashed; color: var(--warn-ink); background: var(--warn-surface); }
+/* The endpoint readout moved from the mode hero into the server card body, where
+   the value it echoes actually lives; as the first line of the body it needs no
+   top margin of its own. */
+.panel-body > .endpoint-line:first-child { margin-top: 0; }
 .bypass-panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 14px; margin-bottom: 10px; box-shadow: var(--shadow); }
 .warning-text { color: var(--warn-ink); }
 .local-tag[data-state="unset"] { color: var(--warn-ink); }
@@ -768,6 +772,15 @@ html.full-page .field input,
 html.full-page .field select { min-height: 44px; font-size: var(--text-md); }
 html.full-page .rules-panel { padding: 20px; }
 html.full-page #rulesList { max-height: none; }
+/* The "more" tab is three standalone tools - sync, per-tab status, backup - so the
+   settings page lays them out as peer cards instead of one endless column. */
+html.full-page #moreView {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+html.full-page #moreView > * { min-width: 0; margin-bottom: 0; }
 
 @media (max-width: 760px) {
   html.full-page .app-shell { padding: 18px 14px 28px; }
@@ -841,7 +854,7 @@ html.full-page #rulesList { max-height: none; }
 .endpoint-line { margin-top: 9px; padding: 6px 10px; border-style: solid; border-radius: 10px; }
 .mode-help-details { margin-top: 2px; }
 .site-panel { padding: 14px; }
-.current-site-card { padding: 11px; border-color: transparent; background: var(--surface-soft); }
+.current-site-card { padding: 9px 10px; border-color: transparent; background: var(--surface-soft); }
 .site-symbol { width: 34px; height: 34px; flex-basis: 34px; border: 1px solid var(--line); color: var(--accent-strong); }
 .current-host { font-size: var(--text-md); }
 .current-route { font-size: var(--text-xs); line-height: 1.4; }
@@ -857,16 +870,24 @@ html.full-page #rulesList { max-height: none; }
 .field input, .field select, .search-field input, .sort-field select { border-color: var(--line-strong); }
 .footer { padding-top: 6px; }
 html.full-page .app-shell { width: min(100%, 1100px); background: transparent; }
-html.full-page #overviewView { grid-template-areas: "mode mode" "config site" "bypass site"; grid-template-rows: auto 52px auto; }
-html.full-page #overviewView:has(.config-panel[open]) { grid-template-rows: auto auto auto; }
+html.full-page #overviewView { grid-template-areas: "mode mode" "side site"; grid-template-rows: auto auto; }
 html.full-page #overviewView .mode-panel { grid-area: mode; }
-html.full-page #overviewView .config-panel { grid-area: config; }
 html.full-page #overviewView .site-panel { grid-area: site; }
-html.full-page #overviewView .bypass-panel { grid-area: bypass; }
+html.full-page #overviewView .overview-side {
+  grid-area: side;
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  min-width: 0;
+}
+/* The side cell stacks the two setup cards; a fixed 52px row for the collapsed
+   server card used to clip its summary whenever fonts or zoom made it taller. */
+html.full-page #overviewView .overview-side .config-panel,
+html.full-page #overviewView .overview-side .bypass-panel { min-width: 0; margin-bottom: 0; }
 html.full-page .full-page-intro { padding: 26px; background: linear-gradient(120deg, var(--surface), color-mix(in srgb, var(--accent) 8%, var(--surface))); }
 html.full-page .mode-panel, html.full-page .site-panel, html.full-page .rules-panel { padding: 20px; }
 @media (max-width: 760px) {
-  html.full-page #overviewView, html.full-page #overviewView:has(.config-panel[open]) { grid-template-areas: "mode" "config" "site" "bypass"; grid-template-rows: none; }
+  html.full-page #overviewView, html.full-page #overviewView:has(.config-panel[open]) { grid-template-areas: "mode" "site" "side"; grid-template-rows: none; }
   html.full-page .rule-toolbar { grid-template-columns: minmax(0, 1fr) auto 96px; }
   html.full-page .full-page-intro { padding: 20px; }
 }
@@ -941,16 +962,21 @@ html.full-page .mode-panel { padding: 22px; }
   }
 }
 
-/* The safety disclosure uses the system font; brand assets remain unchanged. */
+/* The safety disclosure uses the system font; brand assets remain unchanged.
+   The card carries the same surface/shadow/radius as its neighbours - it is the
+   last row of the same stack, not an orphan box glued underneath it. */
 .smart-beta-panel {
   font-family: system-ui, sans-serif;
   border: 1px solid var(--line, #ddd);
-  border-radius: 12px;
-  margin: 12px 0;
-  padding: 12px;
+  border-radius: 16px;
+  margin: 0 0 10px;
+  padding: 0;
+  background: var(--surface);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 5%, transparent), 0 8px 24px -18px color-mix(in srgb, var(--ink) 22%, transparent);
 }
-.smart-beta-panel .panel-body { padding-top: 12px; }
-.smart-beta-panel > summary { cursor: pointer; gap: 8px; }
+.smart-beta-panel .panel-body { padding: 11px 14px 14px; }
+.smart-beta-panel > summary { cursor: pointer; gap: 8px; padding: 14px; }
+.smart-beta-panel[open] > summary { border-radius: 16px 16px 0 0; border-bottom: 1px solid var(--line); }
 .smart-beta-panel[open] > summary .chevron { transform: rotate(225deg) translate(-2px, -2px); }
 .smart-beta-panel > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
 .smart-beta-summary-state { flex: 0 1 auto; color: var(--muted); font-family: var(--font-sans); font-size: var(--text-xs); font-weight: 700; text-align: right; }

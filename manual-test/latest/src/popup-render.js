@@ -307,7 +307,7 @@ export function describeModeHelp(activeMode, settings) {
   return "当前浏览器代理设置无法识别。你仍可在这里选择一个模式接管 Edge。";
 }
 
-/** The endpoint summary under the mode buttons. */
+/** The endpoint readout at the top of the server card body. */
 export function renderEndpointLine(ui, settings) {
   ui.endpointLine.textContent = describeProxyEndpoint(settings);
   ui.endpointLine.classList.toggle("is-unset", !isConfigured(settings));
