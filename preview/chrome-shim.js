@@ -120,7 +120,13 @@
       id: "preview",
       lastError: undefined,
       getURL: (path) => `/${path}`,
-      sendMessage: (_message, callback) => callback?.({ ok: true }),
+      sendMessage: (message, callback) => {
+        if (message?.type === "MANUAL_PROXY_WRITE") {
+          proxyModes.set({value:message.value}, () => callback?.({status:"applied"}));
+        } else if (message?.type === "SMART_BETA_STATUS" || message?.type === "SMART_BETA_STOP") callback?.({status:"off"});
+        else if (message?.type === "SMART_BETA_START") callback?.({status:"permission-required"});
+        else callback?.({ok:true});
+      },
       onMessage: { addListener() {} },
       onInstalled: { addListener() {} },
       onStartup: { addListener() {} }
@@ -186,6 +192,7 @@
     permissions: {
       contains: callbackify((request) => (request.permissions ?? []).every((p) => p === "tabs") && params.get("tabs") === "1"),
       request: callbackify(() => true),
+      remove: callbackify(() => true),
       onAdded: { addListener() {} },
       onRemoved: { addListener() {} }
     },
@@ -194,9 +201,9 @@
       setTitle: callbackify(() => undefined)
     },
     tabs: {
-      query: callbackify(() => [{ id: 1, url: tabUrl, title: "Preview" }]),
-      get: callbackify((id) => ({ id, url: tabUrl })),
-      getCurrent: callbackify(() => ({ id: 1, url: tabUrl })),
+      query: callbackify(() => [{ id: 1, url: tabUrl, title: "Preview", incognito: false }]),
+      get: callbackify((id) => ({ id, url: tabUrl, incognito: false })),
+      getCurrent: callbackify(() => ({ id: 1, url: tabUrl, incognito: false })),
       create: callbackify(() => ({ id: 2 })),
       remove: callbackify(() => undefined),
       onActivated: { addListener() {} },

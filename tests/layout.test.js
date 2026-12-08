@@ -83,6 +83,15 @@ test("long explanatory copy is behind a disclosure, not inline", () => {
   assert.match(html, /<details class="mode-help-details">/);
 });
 
+test("overview warns that InPrivate routing requires separate confirmation", () => {
+  const start=html.indexOf('<p class="microcopy">InPrivate');
+  assert.ok(start>=0, 'the warning must be visible without opening a disclosure');
+  const copy=html.slice(start,html.indexOf('</p>',start));
+  assert.match(copy,/可能不使用本扩展的代理设置/);
+  assert.match(copy,/edge:\/\/extensions/);
+  assert.match(copy,/在 InPrivate 中确认代理状态/);
+});
+
 test("hidden elements are actually hidden", () => {
   // Several panels use the hidden attribute; without this rule a class that sets
   // display would override it and the folded content would show through anyway.
@@ -280,4 +289,64 @@ test("every panel still has a heading of its own", () => {
   for (const id of ["modeTitle", "configTitle", "siteTitle", "bypassTitle", "rulesTitle", "syncTitle", "backupTitle"]) {
     assert.ok(headings.includes(id), `missing heading #${id}`);
   }
+});
+
+test("full-page rule toolbar leaves space for all three controls", () => {
+  assert.match(css, /html\.full-page \.rule-toolbar\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto\s+150px/);
+});
+
+test("routing explanations preserve force-proxy precedence", () => {
+  assert.doesNotMatch(html, /强制走代理的网站也可能直接连接|本机地址始终直连/);
+  assert.match(html, /未强制代理的网站可能直接连接/);
+  assert.match(html, /本机地址默认直连，强制代理规则优先/);
+});
+
+
+test("advanced failover controls are folded without hiding their summary", () => {
+  assert.match(html, /<details class="failover-block" id="failoverPanel">\s*<summary class="failover-title">[^<]*<span class="failover-count" id="failoverCount">/);
+  assert.match(html, /id="failoverDirectInput"/);
+});
+
+
+test("backup is compact while sync disclosure remains visible before enabling", () => {
+  assert.match(html, /<details class="backup-panel panel-collapsible"[^>]*>\s*<summary/);
+  assert.match(html, /<div class="sync-privacy" id="syncPrivacy">/);
+  assert.match(html, /默认保存在本机；如已开启同步/);
+});
+
+test("operation feedback is visible independently of scroll position", () => {
+  const notice = rule(".notice {");
+  assert.match(notice, /position:\s*fixed/);
+  assert.match(notice, /z-index:/);
+  assert.match(html, /id="notice" class="notice" role="status" aria-live="polite"/);
+});
+
+test("rule search retains the native clear affordance and rule type uses toggle semantics", () => {
+  assert.doesNotMatch(css, /search-cancel-button\s*\{\s*display:\s*none/);
+  assert.match(html, /class="rule-tabs" role="group"/);
+  assert.match(html, /id="whitelistTab"[^>]*aria-pressed="true"/);
+});
+
+
+test("the clear control clearly applies to the entire list", () => {
+  assert.match(html, /id="clearRulesButton"[^>]*>清空全部<\/button>/);
+});
+
+test("bulk deletion asks for confirmation before changing stored rules", async () => {
+  const controller = await readFile(path.join(root, "src/popup-controller.js"), "utf8");
+  const body = controller.slice(controller.indexOf("async function clearActiveRules()"), controller.indexOf("async function addCurrentRule("));
+  assert.match(body, /if \(!window\.confirm\(describeClearRules\(key, removed\.length, ruleSearch\)\)\) return;/);
+  assert.ok(body.indexOf("window.confirm") < body.indexOf("noteRemovals("));
+  assert.ok(body.indexOf("window.confirm") < body.indexOf("await commit("));
+});
+
+test("rule removal keeps the commit warning alongside its undo action", async () => {
+  const controller = await readFile(path.join(root, "src/popup-controller.js"), "utf8");
+  const commit = controller.slice(controller.indexOf("async function commit("), controller.indexOf("async function applyMode("));
+  assert.match(commit, /浏览器代理尚未改变。`, "warning", action\)/);
+  assert.match(commit, /因此没有覆盖它。`, "warning", action\)/);
+  const removal = controller.slice(controller.indexOf("async function removeDomainRule("), controller.indexOf("async function addCurrentRule("));
+  assert.match(removal, /await commit\(\{ \[key\]: nextEntries \},[^\n]*, undo\)/);
+  assert.match(removal, /await commit\(\{ \[key\]: \[\] \},[^\n]*, undo\)/);
+  assert.doesNotMatch(removal, /sendNotice\(/);
 });

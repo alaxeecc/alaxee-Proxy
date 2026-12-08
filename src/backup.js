@@ -11,7 +11,7 @@
  * silently - see planImport for why.
  */
 
-import { reconcileRuleLists } from "./core.js";
+import { normalizeFailoverEndpoints, reconcileRuleLists } from "./core.js";
 
 export const BACKUP_FORMAT = "alaxee-proxy-settings";
 export const BACKUP_VERSION = 1;
@@ -34,6 +34,10 @@ export function exportSettings(settings, { exportedAt = new Date().toISOString()
       scheme: settings.scheme,
       host: settings.host,
       port: settings.port,
+      failoverEndpoints: Array.isArray(settings.failoverEndpoints)
+        ? settings.failoverEndpoints.map(({ scheme, host, port }) => ({ scheme, host, port }))
+        : [],
+      failoverDirect: settings.failoverDirect === true,
       includeSubdomains: settings.includeSubdomains !== false,
       localBypass: settings.localBypass !== false,
       whitelist: settings.whitelist.map(({ host, includeSubdomains }) => ({ host, includeSubdomains })),
@@ -101,6 +105,8 @@ export function planImport(text, { normalize } = {}) {
       scheme: validScheme,
       host: String(raw.host ?? "").trim(),
       port: String(raw.port ?? "").trim(),
+      failoverEndpoints: normalizeFailoverEndpoints(raw),
+      failoverDirect: raw.failoverDirect === true,
       includeSubdomains: raw.includeSubdomains !== false,
       localBypass: raw.localBypass !== false,
       whitelist,
@@ -139,6 +145,10 @@ export function describeImportPlan(plan) {
     `代理黑名单 ${plan.counts.blacklist} 条`,
     `模式：${plan.settings.mode === "proxy" ? "走代理服务器" : "直接连接"}`
   ];
+  if (plan.settings.failoverEndpoints.length > 0) parts.push(`备用端点 ${plan.settings.failoverEndpoints.length} 个`);
+  if (plan.settings.failoverDirect) {
+    parts.push("代理连接失败时允许未强制代理的网站直接连接，可能暴露真实地址");
+  }
   const dropped = plan.dropped.whitelist + plan.dropped.blacklist;
   if (dropped > 0) parts.push(`有 ${dropped} 条无效或重复的规则会被忽略`);
   if (!plan.settings.host || !plan.settings.port) {

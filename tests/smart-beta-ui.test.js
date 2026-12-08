@@ -1,0 +1,202 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mountSmartBetaPanel} from '../src/smart-beta-ui.js';
+
+class Element {
+  constructor(tag){this.tagName=tag;this.children=[];this.attributes={};this.events={};this.hidden=false;this.open=false;this.checked=false;this.className='';this.textContent='';}
+  append(...items){this.children.push(...items);}
+  replaceChildren(...items){this.children=[...items];}
+  setAttribute(name,value){this.attributes[name]=value;}
+  addEventListener(name,handler){this.events[name]=handler;}
+  click(){this.events.click?.();}
+  dispatch(name){this.events[name]?.();}
+}
+function find(root,predicate){if(predicate(root))return root;for(const child of root.children){const result=find(child,predicate);if(result)return result;}return null;}
+const byClass=(root,name)=>find(root,x=>x.className.split(' ').includes(name));
+const byText=(root,text)=>find(root,x=>x.textContent===text);
+
+test('smart panel keeps important controls visible while folding supporting detail',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  let tick, pagehide, status={status:'off'};
+  try{
+    globalThis.document={createElement:tag=>new Element(tag)};
+    globalThis.window={addEventListener:(name,fn)=>{if(name==='pagehide')pagehide=fn;}};
+    globalThis.setInterval=fn=>{tick=fn;return 1;};globalThis.clearInterval=()=>{};
+    const api={runtime:{lastError:null,sendMessage:(message,done)=>{if(message.type==='SMART_BETA_STOP')status={status:'off'};done(status);}},permissions:{}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);
+    const panel=byClass(mount,'smart-beta-panel'),setup=byClass(panel,'smart-beta-setup');
+    const comparison=byClass(panel,'smart-beta-compare'),progress=byClass(panel,'smart-beta-progress'),management=byClass(panel,'smart-beta-management');
+    const risk=byClass(panel,'smart-beta-risk'),riskDetail=byText(panel,'查看权限与风险详情');
+    const summaryState=byClass(panel,'smart-beta-summary-state');
+    assert.equal(summaryState.textContent,'未开启');assert.equal(panel.open,false);
+    assert.equal(setup.hidden,false);assert.equal(comparison.hidden,true);assert.equal(risk.hidden,false);
+    assert.match(risk.textContent,/InPrivate/);assert.match(risk.textContent,/请求观察权限/);assert.ok(riskDetail);
+    assert.equal(progress.hidden,true);assert.equal(management.open,false);
+    status={status:'active',observations:1,progress:{domains:1,proxySamples:1,directSamples:0}};tick();
+    assert.equal(setup.hidden,true);assert.equal(comparison.hidden,false);assert.equal(progress.hidden,false);assert.equal(progress.open,false);
+    assert.equal(summaryState.textContent,'试用中');
+    status={status:'active',observations:1,progress:{domains:2,proxySamples:1,directSamples:0,stuckDomains:2}};tick();
+    assert.match(JSON.stringify(progress.children),/无法开启直连试验/);
+    assert.match(JSON.stringify(progress.children),/手动应用直连建议/);
+    status={status:'active',memoryFailed:true};tick();assert.equal(summaryState.textContent,'试用中 · 保存失败');
+    status={status:'active',sessionFailed:true};tick();assert.equal(summaryState.textContent,'试用中 · 保存失败');
+    const state=find(panel,x=>x.attributes.role==='status' && x.className==='microcopy');
+    assert.match(state.textContent,/会话快照保存失败/);
+    status={status:'active',observations:1,recoveryNotice:'worker-resumed'};tick();
+    assert.match(state.textContent,/试用已自动恢复/);
+    assert.match(state.textContent,/浏览器完全退出后不会自动恢复/);
+    status={status:'recovery-required'};tick();assert.equal(summaryState.textContent,'需检查设置');
+    status={};tick();assert.equal(summaryState.textContent,'状态未知');
+    status={status:'active'};tick();
+    assert.equal(byText(panel,'停止试用并恢复普通设置').hidden,false);
+    assert.match(comparison.children[1].textContent,/其他页面及 InPrivate/);
+    byText(panel,'停止试用并恢复普通设置').click();
+    assert.equal(setup.hidden,false);assert.equal(comparison.hidden,true);assert.equal(progress.hidden,true);assert.equal(summaryState.textContent,'未开启');
+    pagehide();
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+
+
+test('comparison locks inputs and clears stale results on edits or stop',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  let tick,complete,cancelCalls=0,status={status:'active',observations:0,progress:{}};
+  try {
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
+    globalThis.setInterval=fn=>{tick=fn;return 1;};globalThis.clearInterval=()=>{};
+    const api={runtime:{lastError:null,sendMessage:(message,done)=>{
+      if(message.type==='SMART_BETA_COMPARE'){complete=done;return;}
+      if(message.type==='SMART_BETA_COMPARE_CANCEL'){cancelCalls++;done({status:'cancelling'});return;}
+      if(message.type==='SMART_BETA_STOP')status={status:'off'};done(status);
+    }},permissions:{}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);
+    const panel=byClass(mount,'smart-beta-panel'),comparison=byClass(panel,'smart-beta-compare');
+    const input=find(comparison,x=>x.tagName==='textarea'),consent=find(comparison,x=>x.tagName==='input');
+    const start=byText(comparison,'开始对照测试'),cancel=byText(comparison,'取消对照测试'),result=byClass(comparison,'smart-beta-compare-result');
+    input.value='https://one.example/';consent.checked=true;start.click();
+    assert.equal(input.disabled,true);assert.equal(consent.disabled,true);assert.equal(cancel.hidden,false);
+    tick();assert.equal(input.disabled,true,'a stale status response must not unlock an active test');
+    cancel.click();cancel.click();assert.equal(cancelCalls,1);tick();assert.equal(cancel.disabled,true);
+    complete({status:'cancelled'});assert.equal(input.disabled,false);assert.equal(cancel.hidden,true);
+    start.click();
+    const stats={successes:3,medianMs:100,samples:[100,100,100],failures:0,failuresByReason:{}};
+    complete({status:'completed',results:[{target:1,proxy:stats,direct:stats,recommendation:'proxy'}]});
+    assert.match(JSON.stringify(result.children),/5 分钟/);
+    input.value='https://another.example/';input.dispatch('input');assert.equal(result.textContent,'地址已更改，请重新对比。');
+    start.click();byText(panel,'停止试用并恢复普通设置').click();
+    assert.equal(consent.checked,false);complete({status:'cancelled'});
+    assert.equal(result.textContent,'先开启智能试用并确保普通代理可用，再手动开始测试。');
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+
+test('one explicit start click requests permission and keeps learning storage opt-in',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  try {
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
+    globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};
+    let granted=false, status={status:'off'}, requests=0;const starts=[];
+    const api={runtime:{lastError:null,sendMessage:(message,done)=>{
+      if(message.type==='SMART_BETA_START'){starts.push(message);status={status:'active'};done({status:'started'});}
+      else if(message.type==='SMART_BETA_STOP'){status={status:'off'};done(status);}
+      else done(status);
+    }},permissions:{request:(permission,done)=>{requests++;assert.deepEqual(permission,{permissions:['webRequest'],origins:['<all_urls>']});done(granted);}}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);
+    const panel=byClass(mount,'smart-beta-panel'),setup=byClass(panel,'smart-beta-setup');
+    const start=byText(setup,'同意风险并开启试用');const saving=find(setup,x=>x.tagName==='input');
+    assert.equal(saving.checked,false);assert.equal(starts.length,0);
+    start.click();assert.equal(requests,1);assert.equal(starts.length,0,'denying permission must not start');
+    granted=true;start.click();assert.equal(requests,2);assert.equal(starts[0].consent,true);assert.equal(starts[0].directTrialConsent,true);assert.equal(starts[0].saveLearning,false);
+    byText(panel,'停止试用并恢复普通设置').click();saving.checked=true;start.click();assert.equal(starts[1].saveLearning,true);
+  } finally {for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+
+test('starting shows progress and keeps the saving choice fixed until the request completes',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  try {
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
+    globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};
+    let permissionDone,startDone,startMessage,tickStatus={status:'off'};
+    const api={runtime:{lastError:null,sendMessage:(message,done)=>{
+      if(message.type==='SMART_BETA_START'){startMessage=message;startDone=done;} else done(tickStatus);
+    }},permissions:{request:(_permission,done)=>{permissionDone=done;}}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);
+    const panel=byClass(mount,'smart-beta-panel'),setup=byClass(panel,'smart-beta-setup');
+    const start=byText(setup,'同意风险并开启试用'),saving=find(setup,x=>x.tagName==='input');
+    const state=find(panel,x=>x.attributes.role==='status' && x.className==='microcopy');
+    assert.equal(start.attributes['aria-describedby'],'smart-beta-risk');
+    assert.match(byClass(panel,'smart-beta-risk').textContent,/先开启并确认普通代理可用/);
+    saving.checked=true;start.click();assert.equal(state.textContent,'正在请求权限…');assert.equal(saving.disabled,true);
+    saving.checked=false;permissionDone(true);assert.equal(state.textContent,'正在开启试用…');assert.equal(startMessage.saveLearning,true);
+    tickStatus={status:'active',observations:0};startDone({status:'started'});
+    assert.equal(saving.disabled,false);assert.match(state.textContent,/试用已开启/);
+  } finally {for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+
+test('a failed start surfaces the recovery-required state despite an earlier notice',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  try {
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
+    globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};
+    let status={status:'off'};
+    const api={runtime:{lastError:null,sendMessage:(message,done)=>{
+      if(message.type==='SMART_BETA_START'){status={status:'recovery-required'};done({status:'failed'});} else done(status);
+    }},permissions:{request:(_p,done)=>done(true)}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);
+    const panel=byClass(mount,'smart-beta-panel');byText(panel,'同意风险并开启试用').click();
+    const state=find(panel,x=>x.attributes.role==='status' && x.className==='microcopy');
+    assert.match(state.textContent,/状态不确定/);
+    assert.equal(byClass(panel,'smart-beta-summary-state').textContent,'需检查设置');
+    assert.equal(byText(panel,'停止试用并恢复普通设置').hidden,false);
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+
+test('the apply button submits the displayed comparison identifier',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  try {
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
+    globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};
+    let applied;const stats={successes:3,medianMs:100,samples:[100,100,100],failures:0};
+    const api={runtime:{lastError:null,sendMessage:(message,done)=>{
+      if(message.type==='SMART_BETA_COMPARE')done({status:'completed',comparisonId:'report-123',results:[{target:1,proxy:stats,direct:stats,recommendation:'direct'}]});
+      else if(message.type==='SMART_BETA_APPLY_COMPARISON'){applied=message;done({status:'applied'});}
+      else done({status:'active'});
+    }},permissions:{}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);const panel=byClass(mount,'smart-beta-panel');
+    const compare=byClass(panel,'smart-beta-compare');find(compare,x=>x.tagName==='textarea').value='https://site.example/';
+    find(compare,x=>x.tagName==='input').checked=true;byText(compare,'开始对照测试').click();byText(compare,'应用直连建议').click();
+    assert.deepEqual(applied,{type:'SMART_BETA_APPLY_COMPARISON',target:1,comparisonId:'report-123',consent:true});
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+
+test('failure-trial risk option is opt-in at start and switchable while running',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  let tick,status={status:'off'};const messages=[];
+  try {
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
+    globalThis.setInterval=fn=>{tick=fn;return 1;};globalThis.clearInterval=()=>{};
+    const api={runtime:{lastError:null,sendMessage:(message,done)=>{
+      messages.push(message);
+      if(message.type==='SMART_BETA_START')done({status:'started'});
+      else if(message.type==='SMART_BETA_FAILURE_TRIAL_CONSENT')done({status:'set',proxyFailureTrialConsent:message.enabled===true});
+      else done(status);
+    }},permissions:{request:(perms,granted)=>granted(true)}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);const panel=byClass(mount,'smart-beta-panel');
+    const setup=byClass(panel,'smart-beta-setup'),management=byClass(panel,'smart-beta-management');
+    // The start-time checkbox and its warning are present and default unchecked.
+    assert.match(JSON.stringify(setup.children),/代理失败时允许直连试验（风险）/);
+    assert.match(JSON.stringify(setup.children),/可能绕过代理暴露真实地址/);
+    const setupRow=find(setup,x=>x.tagName==='label' && x.children.some(c=>c.textContent==='可选：代理失败时允许直连试验（风险）'));
+    const setupConsent=setupRow.children[0];assert.equal(setupConsent.checked,false);
+    // The mid-session toggle stays hidden until the beta runs.
+    const toggleRow=find(management,x=>x.tagName==='label' && x.children.some(c=>c.textContent==='代理失败时允许直连试验（风险）'));
+    const failureToggle=toggleRow.children[0];assert.equal(failureToggle.hidden,true);
+    // Starting with the checkbox on passes the consent along.
+    setupConsent.checked=true;byText(panel,'同意风险并开启试用').click();
+    assert.ok(messages.some(m=>m.type==='SMART_BETA_START' && m.proxyFailureTrialConsent===true));
+    // Running: the toggle shows the current flag and switching it is a message.
+    status={status:'active',observations:1,progress:{},proxyFailureTrialConsent:false};tick();
+    assert.equal(failureToggle.hidden,false);assert.equal(failureToggle.checked,false);
+    failureToggle.checked=true;failureToggle.dispatch('change');
+    assert.ok(messages.some(m=>m.type==='SMART_BETA_FAILURE_TRIAL_CONSENT' && m.enabled===true));
+    assert.match(JSON.stringify(management.children),/若代理整体故障，大量网站都可能被尝试直连/);
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});

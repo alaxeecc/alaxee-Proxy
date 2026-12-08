@@ -25,6 +25,26 @@ jobs:
           python-version: "3.x"
       - name: Run tests
         run: npm test
+      # Full Edge runs only with a disposable profile and copied runtime files.
+      # Failure to load the MV3 worker is a test failure, not a skipped pass.
+      - name: Verify proxy settings with isolated Edge extension
+        env:
+          ALAXEE_LAB_FULL_BROWSER: /usr/bin/microsoft-edge
+          SMART_LAB_NO_SANDBOX: "1"
+          ALAXEE_LAB_HEADED: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node --test tests/extension-proxy-lab.test.js > "$RUNNER_TEMP/edge-lab.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-lab.log"
+          if [ "$status" -ne 0 ]; then
+            details=$(tail -60 "$RUNNER_TEMP/edge-lab.log")
+            details=${details//'%'/'%25'}
+            details=${details//$'\r'/'%0D'}
+            details=${details//$'\n'/'%0A'}
+            echo "::error title=Edge compatibility lab::$details"
+          fi
+          exit "$status"
       - name: Check JavaScript syntax
         run: npm run check
       - name: Validate manifest JSON
@@ -49,3 +69,438 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
           retention-days: 30
+
+  edge-observation-lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Disposable manifest only: webRequest and synthetic test hosts.
+      - name: Compare webRequest events for local fixture routes
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_ALTERNATE: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-observation.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-observation.log"
+          details=$(tail -40 "$RUNNER_TEMP/edge-observation.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge observation lab::$details"
+          else
+            echo "::error title=Edge observation lab::$details"
+          fi
+          exit "$status"
+
+      # Capability comparison only: debugger is added to a disposable extension,
+      # never to the product; no user profile, site or debugging port is used.
+      - name: Test isolated extension debugger context capability
+        env:
+          ALAXEE_LAB_DEBUGGER_CONTEXT: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-debugger.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-debugger.log"
+          details=$(tail -10 "$RUNNER_TEMP/edge-debugger.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge debugger capability control::$details"
+          else
+            echo "::error title=Edge debugger capability control::$details"
+          fi
+          exit "$status"
+
+      # A restart of the disposable browser tests persisted optional grants and
+      # worker wake-up; it is not a workaround applied to a user's browser.
+      - name: Test optional observation after isolated browser restart
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_RESTART_AFTER_GRANT: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-optional.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-optional.log"
+          details=$(tail -20 "$RUNNER_TEMP/edge-optional.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge optional permission control::$details"
+          else
+            echo "::error title=Edge optional permission control::$details"
+          fi
+          exit "$status"
+
+      # Disposable profile: migrate a synthetic host from required to optional,
+      # then test removal. This is not a first-time host permission UI test.
+      - name: Test removal of a previously granted optional host
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_RESTART_AFTER_GRANT: "1"
+          ALAXEE_LAB_OPTIONAL_HOST_TRANSITION: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-optional-host.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-optional-host.log"
+          details=$(tail -20 "$RUNNER_TEMP/edge-optional-host.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge optional host control::$details"
+          else
+            echo "::error title=Edge optional host control::$details"
+          fi
+          exit "$status"
+
+      # Test browser UI only in its own Xvfb display and disposable profile.
+      - name: Test first-time optional host permission dialog
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_HOST_UI: "1"
+          ALAXEE_LAB_EXTENSION_RELOAD: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-host-ui.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-host-ui.log"
+          details=$(tail -15 "$RUNNER_TEMP/edge-host-ui.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge optional host UI control::$details"
+          else
+            echo "::error title=Edge optional host UI control::$details"
+          fi
+          exit "$status"
+
+      # Diagnostic only: an inert second extension has required webRequest but
+      # no host access. It ships nowhere and cannot observe fixture hosts.
+      - name: Compare optional API with inert required-API extension
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_OPTIONAL_BASELINE: "1"
+          ALAXEE_LAB_HOST_UI: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-api-helper.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-api-helper.log"
+          details=$(tail -15 "$RUNNER_TEMP/edge-api-helper.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge inert required API contrast::$details"
+          else
+            echo "::error title=Edge inert required API contrast::$details"
+          fi
+          exit "$status"
+
+      # Investigate internal request interception activation using an unused
+      # required DNR permission, exclusively in a disposable extension. No DNR
+      # rules are installed; this is not a proposed product permission.
+      - name: Compare unused declarative API permission control
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_DNR_CONTROL: "1"
+          ALAXEE_LAB_HOST_UI: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-dnr-control.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-dnr-control.log"
+          details=$(tail -15 "$RUNNER_TEMP/edge-dnr-control.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge unused declarative API contrast::$details"
+          else
+            echo "::error title=Edge unused declarative API contrast::$details"
+          fi
+          exit "$status"
+
+      # Contrast only in a second disposable extension: required webRequest API,
+      # with the same first-time optional host UI sequence as above.
+      - name: Compare host permission UI with required observation API
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_HOST_UI: "1"
+          ALAXEE_LAB_HOST_UI_REQUIRED_API: "1"
+          ALAXEE_LAB_EXTENSION_RELOAD: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-host-ui-required-api.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-host-ui-required-api.log"
+          details=$(tail -15 "$RUNNER_TEMP/edge-host-ui-required-api.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge host UI required API contrast::$details"
+          else
+            echo "::error title=Edge host UI required API contrast::$details"
+          fi
+          exit "$status"
+
+      # Order control: first request the synthetic optional host via browser UI,
+      # then grant the optional observation API. Uses a separate profile.
+      - name: Compare host-first optional permission order
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_HOST_UI: "1"
+          ALAXEE_LAB_HOST_FIRST: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-host-first.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-host-first.log"
+          details=$(tail -15 "$RUNNER_TEMP/edge-host-first.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge host-first permission contrast::$details"
+          else
+            echo "::error title=Edge host-first permission contrast::$details"
+          fi
+          exit "$status"
+
+      # Request the optional API and synthetic host together in one user prompt.
+      - name: Compare combined optional permissions request
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_HOST_UI: "1"
+          ALAXEE_LAB_COMBINED_GRANT: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-combined.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-combined.log"
+          details=$(tail -15 "$RUNNER_TEMP/edge-combined.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge combined permission contrast::$details"
+          else
+            echo "::error title=Edge combined permission contrast::$details"
+          fi
+          exit "$status"
+
+  # Additional permission is confined to this disposable diagnostic only.
+  # It is neither used nor requested by the packaged extension.
+  edge-optional-dnr-lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Compare optional observation with an inert optional ruleset
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_HOST_UI: "1"
+          ALAXEE_LAB_COMBINED_GRANT: "1"
+          ALAXEE_LAB_OPTIONAL_DNR: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-optional-dnr.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-optional-dnr.log"
+          details=$(tail -20 "$RUNNER_TEMP/edge-optional-dnr.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge optional declarative API contrast::$details"
+          else
+            echo "::error title=Edge optional declarative API contrast::$details"
+          fi
+          exit "$status"
+      # Separate required host-scoped DNR control in the disposable extension.
+      # No rules are installed and this is not a proposed product permission.
+      - name: Compare unused host-scoped declarative API control
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_HOST_UI: "1"
+          ALAXEE_LAB_DNR_HOST_CONTROL: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-dnr-host-control.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-dnr-host-control.log"
+          details=$(tail -20 "$RUNNER_TEMP/edge-dnr-host-control.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge required host-scoped declarative API contrast::$details"
+          else
+            echo "::error title=Edge required host-scoped declarative API contrast::$details"
+          fi
+          exit "$status"
+      # Broader declaration, but DNS/network isolation and the listener still
+      # limit this test to the synthetic local fixture. Not a product grant.
+      - name: Compare optional all-URLs host authorization
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_HOST_UI: "1"
+          ALAXEE_LAB_ALL_HOSTS: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-all-hosts.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-all-hosts.log"
+          details=$(tail -20 "$RUNNER_TEMP/edge-all-hosts.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge optional all-host permission contrast::$details"
+          else
+            echo "::error title=Edge optional all-host permission contrast::$details"
+          fi
+          exit "$status"
+      - name: Compare all-URLs grant with required observation API
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_OPTIONAL_API: "1"
+          ALAXEE_LAB_HOST_UI: "1"
+          ALAXEE_LAB_HOST_UI_REQUIRED_API: "1"
+          ALAXEE_LAB_ALL_HOSTS: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-all-hosts-required.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-all-hosts-required.log"
+          details=$(tail -20 "$RUNNER_TEMP/edge-all-hosts-required.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge all-host required API control::$details"
+          else
+            echo "::error title=Edge all-host required API control::$details"
+          fi
+          exit "$status"
+
+  # A disposable profile only: contrast enabling this test extension in
+  # InPrivate with the default-disabled experiment. Never alter a user profile.
+  edge-inprivate-lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Compare InPrivate with extension access enabled
+        env:
+          ALAXEE_LAB_OBSERVE: "1"
+          ALAXEE_LAB_ALTERNATE: "1"
+          ALAXEE_LAB_INPRIVATE_ENABLED: "1"
+          ALAXEE_LAB_SMART_BETA: "1"
+          ALAXEE_LAB_PRODUCT_BETA: "1"
+          ALAXEE_LAB_MANAGEMENT_REVOKE: "1"
+          ALAXEE_LAB_HEADED: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/extension-proxy-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-inprivate.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-inprivate.log"
+          # Keep the final failure/result visible within the annotation size cap.
+          details=$(tail -6 "$RUNNER_TEMP/edge-inprivate.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge InPrivate access contrast::$details"
+          else
+            echo "::error title=Edge InPrivate access contrast::$details"
+          fi
+          exit "$status"
+
+  edge-smart-beta-optional-lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test beta UI with optional permissions in isolated Edge
+        env:
+          ALAXEE_PRODUCT_BETA_LAB: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/smart-beta-product-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-beta-product.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-beta-product.log"
+          details=$(tail -5 "$RUNNER_TEMP/edge-beta-product.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge beta optional permission control::$details"
+          else
+            echo "::error title=Edge beta optional permission control::$details"
+          fi
+          exit "$status"

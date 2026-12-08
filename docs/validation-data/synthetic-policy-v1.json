@@ -1,0 +1,7840 @@
+{
+  "protocol": "synthetic-policy-observer-v1",
+  "results": [
+    {
+      "scenario": "direct-faster",
+      "replicate": 0,
+      "choice": "direct",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "direct",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 502
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "reason": "latency"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 1,
+        "cooldowns": 0,
+        "timing": {
+          "proxyCount": 5,
+          "directCount": 7,
+          "proxyMedianMs": 496,
+          "directMedianMs": 108
+        }
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 512
+          },
+          {
+            "success": true,
+            "ms": 500
+          },
+          {
+            "success": true,
+            "ms": 504
+          },
+          {
+            "success": true,
+            "ms": 492
+          },
+          {
+            "success": true,
+            "ms": 510
+          },
+          {
+            "success": true,
+            "ms": 488
+          },
+          {
+            "success": true,
+            "ms": 508
+          },
+          {
+            "success": true,
+            "ms": 496
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": true,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": true,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 488,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 508,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 496,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 500,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 492,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 110,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 88,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 108,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 5,
+        "direct": 7,
+        "failures": 0,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "direct-faster",
+      "replicate": 1,
+      "choice": "direct",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "direct",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 502
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "reason": "latency"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 1,
+        "cooldowns": 0,
+        "timing": {
+          "proxyCount": 5,
+          "directCount": 7,
+          "proxyMedianMs": 508,
+          "directMedianMs": 100
+        }
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 500
+          },
+          {
+            "success": true,
+            "ms": 504
+          },
+          {
+            "success": true,
+            "ms": 492
+          },
+          {
+            "success": true,
+            "ms": 510
+          },
+          {
+            "success": true,
+            "ms": 488
+          },
+          {
+            "success": true,
+            "ms": 508
+          },
+          {
+            "success": true,
+            "ms": 496
+          },
+          {
+            "success": true,
+            "ms": 512
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": true,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 508,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 496,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 512,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 504,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 510,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 88,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 108,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 5,
+        "direct": 7,
+        "failures": 0,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "direct-faster",
+      "replicate": 2,
+      "choice": "direct",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "direct",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 502
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "reason": "latency"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 1,
+        "cooldowns": 0,
+        "timing": {
+          "proxyCount": 5,
+          "directCount": 7,
+          "proxyMedianMs": 496,
+          "directMedianMs": 104
+        }
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 504
+          },
+          {
+            "success": true,
+            "ms": 492
+          },
+          {
+            "success": true,
+            "ms": 510
+          },
+          {
+            "success": true,
+            "ms": 488
+          },
+          {
+            "success": true,
+            "ms": 508
+          },
+          {
+            "success": true,
+            "ms": 496
+          },
+          {
+            "success": true,
+            "ms": 512
+          },
+          {
+            "success": true,
+            "ms": 500
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": true,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": true,
+            "ms": 100
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 496,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 512,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 500,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 492,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 110,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 488,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 108,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 5,
+        "direct": 7,
+        "failures": 0,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "direct-faster",
+      "replicate": 3,
+      "choice": "direct",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "direct",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 502
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "reason": "latency"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 1,
+        "cooldowns": 0,
+        "timing": {
+          "proxyCount": 5,
+          "directCount": 7,
+          "proxyMedianMs": 508,
+          "directMedianMs": 96
+        }
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 492
+          },
+          {
+            "success": true,
+            "ms": 510
+          },
+          {
+            "success": true,
+            "ms": 488
+          },
+          {
+            "success": true,
+            "ms": 508
+          },
+          {
+            "success": true,
+            "ms": 496
+          },
+          {
+            "success": true,
+            "ms": 512
+          },
+          {
+            "success": true,
+            "ms": 500
+          },
+          {
+            "success": true,
+            "ms": 504
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": true,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 512,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 500,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 504,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 510,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 88,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 508,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 5,
+        "direct": 7,
+        "failures": 0,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "direct-faster",
+      "replicate": 4,
+      "choice": "direct",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "direct",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 502
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "reason": "latency"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 1,
+        "cooldowns": 0,
+        "timing": {
+          "proxyCount": 5,
+          "directCount": 7,
+          "proxyMedianMs": 496,
+          "directMedianMs": 108
+        }
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 510
+          },
+          {
+            "success": true,
+            "ms": 488
+          },
+          {
+            "success": true,
+            "ms": 508
+          },
+          {
+            "success": true,
+            "ms": 496
+          },
+          {
+            "success": true,
+            "ms": 512
+          },
+          {
+            "success": true,
+            "ms": 500
+          },
+          {
+            "success": true,
+            "ms": 504
+          },
+          {
+            "success": true,
+            "ms": 492
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": true,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": true,
+            "ms": 92
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 500,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 504,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 492,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 110,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 488,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 108,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 496,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 110,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 5,
+        "direct": 7,
+        "failures": 0,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "proxy-faster",
+      "replicate": 0,
+      "choice": "proxy",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "proxy",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 502
+        },
+        "reason": "latency"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 3,
+          "proxyMedianMs": 98,
+          "directMedianMs": 510
+        }
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": true,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": true,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 512
+          },
+          {
+            "success": true,
+            "ms": 500
+          },
+          {
+            "success": true,
+            "ms": 504
+          },
+          {
+            "success": true,
+            "ms": 492
+          },
+          {
+            "success": true,
+            "ms": 510
+          },
+          {
+            "success": true,
+            "ms": 488
+          },
+          {
+            "success": true,
+            "ms": 508
+          },
+          {
+            "success": true,
+            "ms": 496
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 88,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 108,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 512,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 504,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 510,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 88,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 108,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 9,
+        "direct": 3,
+        "failures": 0,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "proxy-faster",
+      "replicate": 1,
+      "choice": "proxy",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "proxy",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 502
+        },
+        "reason": "latency"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 3,
+          "proxyMedianMs": 106,
+          "directMedianMs": 492
+        }
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": true,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 500
+          },
+          {
+            "success": true,
+            "ms": 504
+          },
+          {
+            "success": true,
+            "ms": 492
+          },
+          {
+            "success": true,
+            "ms": 510
+          },
+          {
+            "success": true,
+            "ms": 488
+          },
+          {
+            "success": true,
+            "ms": 508
+          },
+          {
+            "success": true,
+            "ms": 496
+          },
+          {
+            "success": true,
+            "ms": 512
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 108,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 500,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 492,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 110,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 488,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 108,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 9,
+        "direct": 3,
+        "failures": 0,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "proxy-faster",
+      "replicate": 2,
+      "choice": "proxy",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "proxy",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 502
+        },
+        "reason": "latency"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 3,
+          "proxyMedianMs": 100,
+          "directMedianMs": 508
+        }
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": true,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": true,
+            "ms": 100
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 504
+          },
+          {
+            "success": true,
+            "ms": 492
+          },
+          {
+            "success": true,
+            "ms": 510
+          },
+          {
+            "success": true,
+            "ms": 488
+          },
+          {
+            "success": true,
+            "ms": 508
+          },
+          {
+            "success": true,
+            "ms": 496
+          },
+          {
+            "success": true,
+            "ms": 512
+          },
+          {
+            "success": true,
+            "ms": 500
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 504,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 510,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 88,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 508,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 9,
+        "direct": 3,
+        "failures": 0,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "proxy-faster",
+      "replicate": 3,
+      "choice": "proxy",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "proxy",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 502
+        },
+        "reason": "latency"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 3,
+          "proxyMedianMs": 104,
+          "directMedianMs": 492
+        }
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": true,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 492
+          },
+          {
+            "success": true,
+            "ms": 510
+          },
+          {
+            "success": true,
+            "ms": 488
+          },
+          {
+            "success": true,
+            "ms": 508
+          },
+          {
+            "success": true,
+            "ms": 496
+          },
+          {
+            "success": true,
+            "ms": 512
+          },
+          {
+            "success": true,
+            "ms": 500
+          },
+          {
+            "success": true,
+            "ms": 504
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 492,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 110,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 488,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 108,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 496,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 9,
+        "direct": 3,
+        "failures": 0,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "proxy-faster",
+      "replicate": 4,
+      "choice": "proxy",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "proxy",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 502
+        },
+        "reason": "latency"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 3,
+          "proxyMedianMs": 98,
+          "directMedianMs": 510
+        }
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": true,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": true,
+            "ms": 92
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 510
+          },
+          {
+            "success": true,
+            "ms": 488
+          },
+          {
+            "success": true,
+            "ms": 508
+          },
+          {
+            "success": true,
+            "ms": 496
+          },
+          {
+            "success": true,
+            "ms": 512
+          },
+          {
+            "success": true,
+            "ms": 500
+          },
+          {
+            "success": true,
+            "ms": 504
+          },
+          {
+            "success": true,
+            "ms": 492
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 510,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 88,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 508,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 512,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 110,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 9,
+        "direct": 3,
+        "failures": 0,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "similar",
+      "replicate": 0,
+      "choice": "proxy",
+      "grade": "unresolved",
+      "oracle": {
+        "preference": "neutral",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 302
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 292
+        },
+        "reason": "similar"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 3,
+          "proxyMedianMs": 298,
+          "directMedianMs": 300
+        }
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 312
+          },
+          {
+            "success": true,
+            "ms": 300
+          },
+          {
+            "success": true,
+            "ms": 304
+          },
+          {
+            "success": true,
+            "ms": 292
+          },
+          {
+            "success": true,
+            "ms": 310
+          },
+          {
+            "success": true,
+            "ms": 288
+          },
+          {
+            "success": true,
+            "ms": 308
+          },
+          {
+            "success": true,
+            "ms": 296
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 302
+          },
+          {
+            "success": true,
+            "ms": 290
+          },
+          {
+            "success": true,
+            "ms": 294
+          },
+          {
+            "success": true,
+            "ms": 282
+          },
+          {
+            "success": true,
+            "ms": 300
+          },
+          {
+            "success": true,
+            "ms": 278
+          },
+          {
+            "success": true,
+            "ms": 298
+          },
+          {
+            "success": true,
+            "ms": 286
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 288,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 308,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 296,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 302,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 300,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 294,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 292,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 300,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 288,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 308,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 296,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 312,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 9,
+        "direct": 3,
+        "failures": 0,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "similar",
+      "replicate": 1,
+      "choice": "proxy",
+      "grade": "unresolved",
+      "oracle": {
+        "preference": "neutral",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 302
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 292
+        },
+        "reason": "similar"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 3,
+          "proxyMedianMs": 306,
+          "directMedianMs": 282
+        }
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 300
+          },
+          {
+            "success": true,
+            "ms": 304
+          },
+          {
+            "success": true,
+            "ms": 292
+          },
+          {
+            "success": true,
+            "ms": 310
+          },
+          {
+            "success": true,
+            "ms": 288
+          },
+          {
+            "success": true,
+            "ms": 308
+          },
+          {
+            "success": true,
+            "ms": 296
+          },
+          {
+            "success": true,
+            "ms": 312
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 290
+          },
+          {
+            "success": true,
+            "ms": 294
+          },
+          {
+            "success": true,
+            "ms": 282
+          },
+          {
+            "success": true,
+            "ms": 300
+          },
+          {
+            "success": true,
+            "ms": 278
+          },
+          {
+            "success": true,
+            "ms": 298
+          },
+          {
+            "success": true,
+            "ms": 286
+          },
+          {
+            "success": true,
+            "ms": 302
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 308,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 296,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 312,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 290,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 304,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 282,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 310,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 278,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 308,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 296,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 312,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 300,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 9,
+        "direct": 3,
+        "failures": 0,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "similar",
+      "replicate": 2,
+      "choice": "proxy",
+      "grade": "unresolved",
+      "oracle": {
+        "preference": "neutral",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 302
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 292
+        },
+        "reason": "similar"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 3,
+          "proxyMedianMs": 300,
+          "directMedianMs": 298
+        }
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 304
+          },
+          {
+            "success": true,
+            "ms": 292
+          },
+          {
+            "success": true,
+            "ms": 310
+          },
+          {
+            "success": true,
+            "ms": 288
+          },
+          {
+            "success": true,
+            "ms": 308
+          },
+          {
+            "success": true,
+            "ms": 296
+          },
+          {
+            "success": true,
+            "ms": 312
+          },
+          {
+            "success": true,
+            "ms": 300
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 294
+          },
+          {
+            "success": true,
+            "ms": 282
+          },
+          {
+            "success": true,
+            "ms": 300
+          },
+          {
+            "success": true,
+            "ms": 278
+          },
+          {
+            "success": true,
+            "ms": 298
+          },
+          {
+            "success": true,
+            "ms": 286
+          },
+          {
+            "success": true,
+            "ms": 302
+          },
+          {
+            "success": true,
+            "ms": 290
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 296,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 312,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 300,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 294,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 292,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 300,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 288,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 298,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 296,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 312,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 300,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 304,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 9,
+        "direct": 3,
+        "failures": 0,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "similar",
+      "replicate": 3,
+      "choice": "proxy",
+      "grade": "unresolved",
+      "oracle": {
+        "preference": "neutral",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 302
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 292
+        },
+        "reason": "similar"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 3,
+          "proxyMedianMs": 304,
+          "directMedianMs": 282
+        }
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 292
+          },
+          {
+            "success": true,
+            "ms": 310
+          },
+          {
+            "success": true,
+            "ms": 288
+          },
+          {
+            "success": true,
+            "ms": 308
+          },
+          {
+            "success": true,
+            "ms": 296
+          },
+          {
+            "success": true,
+            "ms": 312
+          },
+          {
+            "success": true,
+            "ms": 300
+          },
+          {
+            "success": true,
+            "ms": 304
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 282
+          },
+          {
+            "success": true,
+            "ms": 300
+          },
+          {
+            "success": true,
+            "ms": 278
+          },
+          {
+            "success": true,
+            "ms": 298
+          },
+          {
+            "success": true,
+            "ms": 286
+          },
+          {
+            "success": true,
+            "ms": 302
+          },
+          {
+            "success": true,
+            "ms": 290
+          },
+          {
+            "success": true,
+            "ms": 294
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 312,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 300,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 304,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 282,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 310,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 278,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 308,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 286,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 312,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 300,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 304,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 292,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 9,
+        "direct": 3,
+        "failures": 0,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "similar",
+      "replicate": 4,
+      "choice": "proxy",
+      "grade": "unresolved",
+      "oracle": {
+        "preference": "neutral",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 302
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 292
+        },
+        "reason": "similar"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 3,
+          "proxyMedianMs": 298,
+          "directMedianMs": 300
+        }
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 310
+          },
+          {
+            "success": true,
+            "ms": 288
+          },
+          {
+            "success": true,
+            "ms": 308
+          },
+          {
+            "success": true,
+            "ms": 296
+          },
+          {
+            "success": true,
+            "ms": 312
+          },
+          {
+            "success": true,
+            "ms": 300
+          },
+          {
+            "success": true,
+            "ms": 304
+          },
+          {
+            "success": true,
+            "ms": 292
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 300
+          },
+          {
+            "success": true,
+            "ms": 278
+          },
+          {
+            "success": true,
+            "ms": 298
+          },
+          {
+            "success": true,
+            "ms": 286
+          },
+          {
+            "success": true,
+            "ms": 302
+          },
+          {
+            "success": true,
+            "ms": 290
+          },
+          {
+            "success": true,
+            "ms": 294
+          },
+          {
+            "success": true,
+            "ms": 282
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 300,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 304,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 292,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 300,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 288,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 298,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 296,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 302,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 300,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 304,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 292,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 310,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 9,
+        "direct": 3,
+        "failures": 0,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "direct-unreliable",
+      "replicate": 0,
+      "choice": "proxy",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "proxy",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 402
+        },
+        "direct": {
+          "success": 4,
+          "total": 8,
+          "medianMs": 109
+        },
+        "reason": "success"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 0,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 412
+          },
+          {
+            "success": true,
+            "ms": 400
+          },
+          {
+            "success": true,
+            "ms": 404
+          },
+          {
+            "success": true,
+            "ms": 392
+          },
+          {
+            "success": true,
+            "ms": 410
+          },
+          {
+            "success": true,
+            "ms": 388
+          },
+          {
+            "success": true,
+            "ms": 408
+          },
+          {
+            "success": true,
+            "ms": 396
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": false,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": false,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": false,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": false,
+            "ms": 96
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 388,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 408,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 396,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 400,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 392,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 110,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": false,
+          "ms": 88,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 408,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 396,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 412,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 8,
+        "direct": 4,
+        "failures": 1,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "direct-unreliable",
+      "replicate": 1,
+      "choice": "proxy",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "proxy",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 402
+        },
+        "direct": {
+          "success": 4,
+          "total": 8,
+          "medianMs": 109
+        },
+        "reason": "success"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 0,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 400
+          },
+          {
+            "success": true,
+            "ms": 404
+          },
+          {
+            "success": true,
+            "ms": 392
+          },
+          {
+            "success": true,
+            "ms": 410
+          },
+          {
+            "success": true,
+            "ms": 388
+          },
+          {
+            "success": true,
+            "ms": 408
+          },
+          {
+            "success": true,
+            "ms": 396
+          },
+          {
+            "success": true,
+            "ms": 412
+          }
+        ],
+        "direct": [
+          {
+            "success": false,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": false,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": false,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": false,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 408,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 396,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": false,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 404,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 392,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 410,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 388,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 408,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 396,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 400,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 11,
+        "direct": 1,
+        "failures": 1,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "direct-unreliable",
+      "replicate": 2,
+      "choice": "proxy",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "proxy",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 402
+        },
+        "direct": {
+          "success": 4,
+          "total": 8,
+          "medianMs": 109
+        },
+        "reason": "success"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 0,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 404
+          },
+          {
+            "success": true,
+            "ms": 392
+          },
+          {
+            "success": true,
+            "ms": 410
+          },
+          {
+            "success": true,
+            "ms": 388
+          },
+          {
+            "success": true,
+            "ms": 408
+          },
+          {
+            "success": true,
+            "ms": 396
+          },
+          {
+            "success": true,
+            "ms": 412
+          },
+          {
+            "success": true,
+            "ms": 400
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": false,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": false,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": false,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": false,
+            "ms": 100
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 396,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 400,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 392,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 110,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 388,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 108,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": false,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 400,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 404,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 8,
+        "direct": 4,
+        "failures": 1,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "direct-unreliable",
+      "replicate": 3,
+      "choice": "proxy",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "proxy",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 402
+        },
+        "direct": {
+          "success": 4,
+          "total": 8,
+          "medianMs": 109
+        },
+        "reason": "success"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 0,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 392
+          },
+          {
+            "success": true,
+            "ms": 410
+          },
+          {
+            "success": true,
+            "ms": 388
+          },
+          {
+            "success": true,
+            "ms": 408
+          },
+          {
+            "success": true,
+            "ms": 396
+          },
+          {
+            "success": true,
+            "ms": 412
+          },
+          {
+            "success": true,
+            "ms": 400
+          },
+          {
+            "success": true,
+            "ms": 404
+          }
+        ],
+        "direct": [
+          {
+            "success": false,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": false,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": false,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": false,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 400,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 404,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": false,
+          "ms": 92,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 410,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 388,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 408,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 396,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 400,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 404,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 392,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 11,
+        "direct": 1,
+        "failures": 1,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "direct-unreliable",
+      "replicate": 4,
+      "choice": "proxy",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "proxy",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 402
+        },
+        "direct": {
+          "success": 4,
+          "total": 8,
+          "medianMs": 109
+        },
+        "reason": "success"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 0,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 410
+          },
+          {
+            "success": true,
+            "ms": 388
+          },
+          {
+            "success": true,
+            "ms": 408
+          },
+          {
+            "success": true,
+            "ms": 396
+          },
+          {
+            "success": true,
+            "ms": 412
+          },
+          {
+            "success": true,
+            "ms": 400
+          },
+          {
+            "success": true,
+            "ms": 404
+          },
+          {
+            "success": true,
+            "ms": 392
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": false,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": false,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": false,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": false,
+            "ms": 92
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 400,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 404,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 392,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 110,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 388,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 108,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 396,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": false,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 404,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 392,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 410,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 8,
+        "direct": 4,
+        "failures": 1,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "both-unreliable",
+      "replicate": 0,
+      "choice": "proxy",
+      "grade": "unresolved",
+      "oracle": {
+        "preference": "unresolved",
+        "proxy": {
+          "success": 4,
+          "total": 8,
+          "medianMs": 309
+        },
+        "direct": {
+          "success": 4,
+          "total": 8,
+          "medianMs": 309
+        },
+        "reason": "insufficient reliability difference"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 0,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 312
+          },
+          {
+            "success": false,
+            "ms": 300
+          },
+          {
+            "success": true,
+            "ms": 304
+          },
+          {
+            "success": false,
+            "ms": 292
+          },
+          {
+            "success": true,
+            "ms": 310
+          },
+          {
+            "success": false,
+            "ms": 288
+          },
+          {
+            "success": true,
+            "ms": 308
+          },
+          {
+            "success": false,
+            "ms": 296
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 312
+          },
+          {
+            "success": false,
+            "ms": 300
+          },
+          {
+            "success": true,
+            "ms": 304
+          },
+          {
+            "success": false,
+            "ms": 292
+          },
+          {
+            "success": true,
+            "ms": 310
+          },
+          {
+            "success": false,
+            "ms": 288
+          },
+          {
+            "success": true,
+            "ms": 308
+          },
+          {
+            "success": false,
+            "ms": 296
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 288,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 308,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 296,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 312,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 300,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 304,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": false,
+          "ms": 292,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 310,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 288,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 308,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 296,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 312,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 11,
+        "direct": 1,
+        "failures": 6,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "both-unreliable",
+      "replicate": 1,
+      "choice": "proxy",
+      "grade": "unresolved",
+      "oracle": {
+        "preference": "unresolved",
+        "proxy": {
+          "success": 4,
+          "total": 8,
+          "medianMs": 309
+        },
+        "direct": {
+          "success": 4,
+          "total": 8,
+          "medianMs": 309
+        },
+        "reason": "insufficient reliability difference"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 0,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": false,
+            "ms": 300
+          },
+          {
+            "success": true,
+            "ms": 304
+          },
+          {
+            "success": false,
+            "ms": 292
+          },
+          {
+            "success": true,
+            "ms": 310
+          },
+          {
+            "success": false,
+            "ms": 288
+          },
+          {
+            "success": true,
+            "ms": 308
+          },
+          {
+            "success": false,
+            "ms": 296
+          },
+          {
+            "success": true,
+            "ms": 312
+          }
+        ],
+        "direct": [
+          {
+            "success": false,
+            "ms": 300
+          },
+          {
+            "success": true,
+            "ms": 304
+          },
+          {
+            "success": false,
+            "ms": 292
+          },
+          {
+            "success": true,
+            "ms": 310
+          },
+          {
+            "success": false,
+            "ms": 288
+          },
+          {
+            "success": true,
+            "ms": 308
+          },
+          {
+            "success": false,
+            "ms": 296
+          },
+          {
+            "success": true,
+            "ms": 312
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 308,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 296,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 312,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 300,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 304,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": false,
+          "ms": 292,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 310,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 288,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 308,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 296,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 312,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 300,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 11,
+        "direct": 1,
+        "failures": 6,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "both-unreliable",
+      "replicate": 2,
+      "choice": "proxy",
+      "grade": "unresolved",
+      "oracle": {
+        "preference": "unresolved",
+        "proxy": {
+          "success": 4,
+          "total": 8,
+          "medianMs": 309
+        },
+        "direct": {
+          "success": 4,
+          "total": 8,
+          "medianMs": 309
+        },
+        "reason": "insufficient reliability difference"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 0,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 304
+          },
+          {
+            "success": false,
+            "ms": 292
+          },
+          {
+            "success": true,
+            "ms": 310
+          },
+          {
+            "success": false,
+            "ms": 288
+          },
+          {
+            "success": true,
+            "ms": 308
+          },
+          {
+            "success": false,
+            "ms": 296
+          },
+          {
+            "success": true,
+            "ms": 312
+          },
+          {
+            "success": false,
+            "ms": 300
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 304
+          },
+          {
+            "success": false,
+            "ms": 292
+          },
+          {
+            "success": true,
+            "ms": 310
+          },
+          {
+            "success": false,
+            "ms": 288
+          },
+          {
+            "success": true,
+            "ms": 308
+          },
+          {
+            "success": false,
+            "ms": 296
+          },
+          {
+            "success": true,
+            "ms": 312
+          },
+          {
+            "success": false,
+            "ms": 300
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 296,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 312,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 300,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 304,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 292,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 310,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": false,
+          "ms": 288,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 308,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 296,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 312,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 300,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 304,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 11,
+        "direct": 1,
+        "failures": 6,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "both-unreliable",
+      "replicate": 3,
+      "choice": "proxy",
+      "grade": "unresolved",
+      "oracle": {
+        "preference": "unresolved",
+        "proxy": {
+          "success": 4,
+          "total": 8,
+          "medianMs": 309
+        },
+        "direct": {
+          "success": 4,
+          "total": 8,
+          "medianMs": 309
+        },
+        "reason": "insufficient reliability difference"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 0,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": false,
+            "ms": 292
+          },
+          {
+            "success": true,
+            "ms": 310
+          },
+          {
+            "success": false,
+            "ms": 288
+          },
+          {
+            "success": true,
+            "ms": 308
+          },
+          {
+            "success": false,
+            "ms": 296
+          },
+          {
+            "success": true,
+            "ms": 312
+          },
+          {
+            "success": false,
+            "ms": 300
+          },
+          {
+            "success": true,
+            "ms": 304
+          }
+        ],
+        "direct": [
+          {
+            "success": false,
+            "ms": 292
+          },
+          {
+            "success": true,
+            "ms": 310
+          },
+          {
+            "success": false,
+            "ms": 288
+          },
+          {
+            "success": true,
+            "ms": 308
+          },
+          {
+            "success": false,
+            "ms": 296
+          },
+          {
+            "success": true,
+            "ms": 312
+          },
+          {
+            "success": false,
+            "ms": 300
+          },
+          {
+            "success": true,
+            "ms": 304
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 312,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 300,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 304,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 292,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 310,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": false,
+          "ms": 288,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 308,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 296,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 312,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 300,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 304,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 292,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 11,
+        "direct": 1,
+        "failures": 6,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "both-unreliable",
+      "replicate": 4,
+      "choice": "proxy",
+      "grade": "unresolved",
+      "oracle": {
+        "preference": "unresolved",
+        "proxy": {
+          "success": 4,
+          "total": 8,
+          "medianMs": 309
+        },
+        "direct": {
+          "success": 4,
+          "total": 8,
+          "medianMs": 309
+        },
+        "reason": "insufficient reliability difference"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 0,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 310
+          },
+          {
+            "success": false,
+            "ms": 288
+          },
+          {
+            "success": true,
+            "ms": 308
+          },
+          {
+            "success": false,
+            "ms": 296
+          },
+          {
+            "success": true,
+            "ms": 312
+          },
+          {
+            "success": false,
+            "ms": 300
+          },
+          {
+            "success": true,
+            "ms": 304
+          },
+          {
+            "success": false,
+            "ms": 292
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 310
+          },
+          {
+            "success": false,
+            "ms": 288
+          },
+          {
+            "success": true,
+            "ms": 308
+          },
+          {
+            "success": false,
+            "ms": 296
+          },
+          {
+            "success": true,
+            "ms": 312
+          },
+          {
+            "success": false,
+            "ms": 300
+          },
+          {
+            "success": true,
+            "ms": 304
+          },
+          {
+            "success": false,
+            "ms": 292
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 300,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 304,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 292,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 310,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 288,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 308,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": false,
+          "ms": 296,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 312,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 300,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 304,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 292,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 310,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 11,
+        "direct": 1,
+        "failures": 6,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "proxy-unreliable",
+      "replicate": 0,
+      "choice": "direct",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "direct",
+        "proxy": {
+          "success": 4,
+          "total": 8,
+          "medianMs": 409
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "reason": "success"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 1,
+        "cooldowns": 0,
+        "timing": {
+          "proxyCount": 5,
+          "directCount": 4,
+          "proxyMedianMs": 408,
+          "directMedianMs": 94
+        }
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 412
+          },
+          {
+            "success": false,
+            "ms": 400
+          },
+          {
+            "success": true,
+            "ms": 404
+          },
+          {
+            "success": false,
+            "ms": 392
+          },
+          {
+            "success": true,
+            "ms": 410
+          },
+          {
+            "success": false,
+            "ms": 388
+          },
+          {
+            "success": true,
+            "ms": 408
+          },
+          {
+            "success": false,
+            "ms": 396
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": true,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": true,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 388,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 408,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 396,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 400,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 404,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 410,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 88,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 408,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 8,
+        "direct": 4,
+        "failures": 3,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "proxy-unreliable",
+      "replicate": 1,
+      "choice": "direct",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "direct",
+        "proxy": {
+          "success": 4,
+          "total": 8,
+          "medianMs": 409
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "reason": "success"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 1,
+        "cooldowns": 0,
+        "timing": {
+          "proxyCount": 5,
+          "directCount": 5,
+          "proxyMedianMs": 408,
+          "directMedianMs": 96
+        }
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": false,
+            "ms": 400
+          },
+          {
+            "success": true,
+            "ms": 404
+          },
+          {
+            "success": false,
+            "ms": 392
+          },
+          {
+            "success": true,
+            "ms": 410
+          },
+          {
+            "success": false,
+            "ms": 388
+          },
+          {
+            "success": true,
+            "ms": 408
+          },
+          {
+            "success": false,
+            "ms": 396
+          },
+          {
+            "success": true,
+            "ms": 412
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": true,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 408,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 396,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 400,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 404,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 410,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 88,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 408,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 7,
+        "direct": 5,
+        "failures": 2,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "proxy-unreliable",
+      "replicate": 2,
+      "choice": "direct",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "direct",
+        "proxy": {
+          "success": 4,
+          "total": 8,
+          "medianMs": 409
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "reason": "success"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 1,
+        "cooldowns": 0,
+        "timing": {
+          "proxyCount": 5,
+          "directCount": 4,
+          "proxyMedianMs": 410,
+          "directMedianMs": 98
+        }
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 404
+          },
+          {
+            "success": false,
+            "ms": 392
+          },
+          {
+            "success": true,
+            "ms": 410
+          },
+          {
+            "success": false,
+            "ms": 388
+          },
+          {
+            "success": true,
+            "ms": 408
+          },
+          {
+            "success": false,
+            "ms": 396
+          },
+          {
+            "success": true,
+            "ms": 412
+          },
+          {
+            "success": false,
+            "ms": 400
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": true,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": true,
+            "ms": 100
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 396,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 400,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 404,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 392,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 410,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 88,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 408,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 8,
+        "direct": 4,
+        "failures": 3,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "proxy-unreliable",
+      "replicate": 3,
+      "choice": "direct",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "direct",
+        "proxy": {
+          "success": 4,
+          "total": 8,
+          "medianMs": 409
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "reason": "success"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 1,
+        "cooldowns": 0,
+        "timing": {
+          "proxyCount": 5,
+          "directCount": 5,
+          "proxyMedianMs": 410,
+          "directMedianMs": 96
+        }
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": false,
+            "ms": 392
+          },
+          {
+            "success": true,
+            "ms": 410
+          },
+          {
+            "success": false,
+            "ms": 388
+          },
+          {
+            "success": true,
+            "ms": 408
+          },
+          {
+            "success": false,
+            "ms": 396
+          },
+          {
+            "success": true,
+            "ms": 412
+          },
+          {
+            "success": false,
+            "ms": 400
+          },
+          {
+            "success": true,
+            "ms": 404
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": true,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 400,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 404,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 392,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 410,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 88,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 408,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 7,
+        "direct": 5,
+        "failures": 2,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "proxy-unreliable",
+      "replicate": 4,
+      "choice": "direct",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "direct",
+        "proxy": {
+          "success": 4,
+          "total": 8,
+          "medianMs": 409
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "reason": "success"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 1,
+        "cooldowns": 0,
+        "timing": {
+          "proxyCount": 5,
+          "directCount": 4,
+          "proxyMedianMs": 408,
+          "directMedianMs": 98
+        }
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 410
+          },
+          {
+            "success": false,
+            "ms": 388
+          },
+          {
+            "success": true,
+            "ms": 408
+          },
+          {
+            "success": false,
+            "ms": 396
+          },
+          {
+            "success": true,
+            "ms": 412
+          },
+          {
+            "success": false,
+            "ms": 400
+          },
+          {
+            "success": true,
+            "ms": 404
+          },
+          {
+            "success": false,
+            "ms": 392
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": true,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": true,
+            "ms": 92
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 400,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 404,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 392,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 410,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 388,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 408,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 404,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 110,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 8,
+        "direct": 4,
+        "failures": 3,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "proxy-unavailable",
+      "replicate": 0,
+      "choice": "proxy",
+      "grade": "inconsistent",
+      "oracle": {
+        "preference": "direct",
+        "proxy": {
+          "success": 0,
+          "total": 8,
+          "medianMs": null
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "reason": "success"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 0,
+        "directSamples": 0,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 0
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": false,
+            "ms": 412
+          },
+          {
+            "success": false,
+            "ms": 400
+          },
+          {
+            "success": false,
+            "ms": 404
+          },
+          {
+            "success": false,
+            "ms": 392
+          },
+          {
+            "success": false,
+            "ms": 410
+          },
+          {
+            "success": false,
+            "ms": 388
+          },
+          {
+            "success": false,
+            "ms": 408
+          },
+          {
+            "success": false,
+            "ms": 396
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": true,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": true,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 388,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 408,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 396,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 400,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 404,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 392,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 410,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 388,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 408,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 396,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 412,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 12,
+        "direct": 0,
+        "failures": 12,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "proxy-unavailable",
+      "replicate": 1,
+      "choice": "proxy",
+      "grade": "inconsistent",
+      "oracle": {
+        "preference": "direct",
+        "proxy": {
+          "success": 0,
+          "total": 8,
+          "medianMs": null
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "reason": "success"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 0,
+        "directSamples": 0,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 0
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": false,
+            "ms": 400
+          },
+          {
+            "success": false,
+            "ms": 404
+          },
+          {
+            "success": false,
+            "ms": 392
+          },
+          {
+            "success": false,
+            "ms": 410
+          },
+          {
+            "success": false,
+            "ms": 388
+          },
+          {
+            "success": false,
+            "ms": 408
+          },
+          {
+            "success": false,
+            "ms": 396
+          },
+          {
+            "success": false,
+            "ms": 412
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": true,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 408,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 396,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 400,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 404,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 392,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 410,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 388,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 408,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 396,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 400,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 12,
+        "direct": 0,
+        "failures": 12,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "proxy-unavailable",
+      "replicate": 2,
+      "choice": "proxy",
+      "grade": "inconsistent",
+      "oracle": {
+        "preference": "direct",
+        "proxy": {
+          "success": 0,
+          "total": 8,
+          "medianMs": null
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "reason": "success"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 0,
+        "directSamples": 0,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 0
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": false,
+            "ms": 404
+          },
+          {
+            "success": false,
+            "ms": 392
+          },
+          {
+            "success": false,
+            "ms": 410
+          },
+          {
+            "success": false,
+            "ms": 388
+          },
+          {
+            "success": false,
+            "ms": 408
+          },
+          {
+            "success": false,
+            "ms": 396
+          },
+          {
+            "success": false,
+            "ms": 412
+          },
+          {
+            "success": false,
+            "ms": 400
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": true,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": true,
+            "ms": 100
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 396,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 400,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 404,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 392,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 410,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 388,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 408,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 396,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 400,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 404,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 12,
+        "direct": 0,
+        "failures": 12,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "proxy-unavailable",
+      "replicate": 3,
+      "choice": "proxy",
+      "grade": "inconsistent",
+      "oracle": {
+        "preference": "direct",
+        "proxy": {
+          "success": 0,
+          "total": 8,
+          "medianMs": null
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "reason": "success"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 0,
+        "directSamples": 0,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 0
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": false,
+            "ms": 392
+          },
+          {
+            "success": false,
+            "ms": 410
+          },
+          {
+            "success": false,
+            "ms": 388
+          },
+          {
+            "success": false,
+            "ms": 408
+          },
+          {
+            "success": false,
+            "ms": 396
+          },
+          {
+            "success": false,
+            "ms": 412
+          },
+          {
+            "success": false,
+            "ms": 400
+          },
+          {
+            "success": false,
+            "ms": 404
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": true,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 400,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 404,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 392,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 410,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 388,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 408,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 396,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 400,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 404,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 392,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 12,
+        "direct": 0,
+        "failures": 12,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "proxy-unavailable",
+      "replicate": 4,
+      "choice": "proxy",
+      "grade": "inconsistent",
+      "oracle": {
+        "preference": "direct",
+        "proxy": {
+          "success": 0,
+          "total": 8,
+          "medianMs": null
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "reason": "success"
+      },
+      "beforeChange": null,
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 0,
+        "directSamples": 0,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 0
+      },
+      "afterPhase": null,
+      "changeTraffic": null,
+      "holdout": {
+        "proxy": [
+          {
+            "success": false,
+            "ms": 410
+          },
+          {
+            "success": false,
+            "ms": 388
+          },
+          {
+            "success": false,
+            "ms": 408
+          },
+          {
+            "success": false,
+            "ms": 396
+          },
+          {
+            "success": false,
+            "ms": 412
+          },
+          {
+            "success": false,
+            "ms": 400
+          },
+          {
+            "success": false,
+            "ms": 404
+          },
+          {
+            "success": false,
+            "ms": 392
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": true,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": true,
+            "ms": 92
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 400,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 404,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 392,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 410,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 388,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 408,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 396,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 412,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 400,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 404,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 392,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": false,
+          "ms": 410,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 12,
+        "direct": 0,
+        "failures": 12,
+        "accepted": 12
+      }
+    },
+    {
+      "scenario": "network-change",
+      "replicate": 0,
+      "choice": "proxy",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "proxy",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 502
+        },
+        "reason": "latency"
+      },
+      "beforeChange": "direct",
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 1,
+        "cooldowns": 0,
+        "timing": {
+          "proxyCount": 5,
+          "directCount": 7,
+          "proxyMedianMs": 496,
+          "directMedianMs": 108
+        }
+      },
+      "afterPhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 8,
+          "proxyMedianMs": 106,
+          "directMedianMs": 490
+        }
+      },
+      "changeTraffic": {
+        "direct": 5,
+        "proxy": 7,
+        "firstProxyAt": 6
+      },
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": true,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": true,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 512
+          },
+          {
+            "success": true,
+            "ms": 500
+          },
+          {
+            "success": true,
+            "ms": 504
+          },
+          {
+            "success": true,
+            "ms": 492
+          },
+          {
+            "success": true,
+            "ms": 510
+          },
+          {
+            "success": true,
+            "ms": 488
+          },
+          {
+            "success": true,
+            "ms": 508
+          },
+          {
+            "success": true,
+            "ms": 496
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 488,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 508,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 496,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 500,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 492,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 110,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 88,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 108,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 500,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 504,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 492,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 510,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 488,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 108,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 110,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 12,
+        "direct": 12,
+        "failures": 0,
+        "accepted": 24
+      }
+    },
+    {
+      "scenario": "network-change",
+      "replicate": 1,
+      "choice": "proxy",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "proxy",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 502
+        },
+        "reason": "latency"
+      },
+      "beforeChange": "direct",
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 1,
+        "cooldowns": 0,
+        "timing": {
+          "proxyCount": 5,
+          "directCount": 7,
+          "proxyMedianMs": 508,
+          "directMedianMs": 100
+        }
+      },
+      "afterPhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 8,
+          "proxyMedianMs": 102,
+          "directMedianMs": 490
+        }
+      },
+      "changeTraffic": {
+        "direct": 5,
+        "proxy": 7,
+        "firstProxyAt": 6
+      },
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": true,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 500
+          },
+          {
+            "success": true,
+            "ms": 504
+          },
+          {
+            "success": true,
+            "ms": 492
+          },
+          {
+            "success": true,
+            "ms": 510
+          },
+          {
+            "success": true,
+            "ms": 488
+          },
+          {
+            "success": true,
+            "ms": 508
+          },
+          {
+            "success": true,
+            "ms": 496
+          },
+          {
+            "success": true,
+            "ms": 512
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 508,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 496,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 512,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 504,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 510,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 88,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 108,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 504,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 492,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 510,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 488,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 508,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 110,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 88,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 12,
+        "direct": 12,
+        "failures": 0,
+        "accepted": 24
+      }
+    },
+    {
+      "scenario": "network-change",
+      "replicate": 2,
+      "choice": "proxy",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "proxy",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 502
+        },
+        "reason": "latency"
+      },
+      "beforeChange": "direct",
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 1,
+        "cooldowns": 0,
+        "timing": {
+          "proxyCount": 5,
+          "directCount": 7,
+          "proxyMedianMs": 496,
+          "directMedianMs": 104
+        }
+      },
+      "afterPhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 8,
+          "proxyMedianMs": 106,
+          "directMedianMs": 490
+        }
+      },
+      "changeTraffic": {
+        "direct": 5,
+        "proxy": 7,
+        "firstProxyAt": 6
+      },
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": true,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": true,
+            "ms": 100
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 504
+          },
+          {
+            "success": true,
+            "ms": 492
+          },
+          {
+            "success": true,
+            "ms": 510
+          },
+          {
+            "success": true,
+            "ms": 488
+          },
+          {
+            "success": true,
+            "ms": 508
+          },
+          {
+            "success": true,
+            "ms": 496
+          },
+          {
+            "success": true,
+            "ms": 512
+          },
+          {
+            "success": true,
+            "ms": 500
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 496,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 512,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 500,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 492,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 110,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 488,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 108,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 492,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 510,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 488,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 508,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 496,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 110,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 88,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 108,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 12,
+        "direct": 12,
+        "failures": 0,
+        "accepted": 24
+      }
+    },
+    {
+      "scenario": "network-change",
+      "replicate": 3,
+      "choice": "proxy",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "proxy",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 502
+        },
+        "reason": "latency"
+      },
+      "beforeChange": "direct",
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 1,
+        "cooldowns": 0,
+        "timing": {
+          "proxyCount": 5,
+          "directCount": 7,
+          "proxyMedianMs": 508,
+          "directMedianMs": 96
+        }
+      },
+      "afterPhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 8,
+          "proxyMedianMs": 102,
+          "directMedianMs": 492
+        }
+      },
+      "changeTraffic": {
+        "direct": 5,
+        "proxy": 7,
+        "firstProxyAt": 6
+      },
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 92
+          },
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": true,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 492
+          },
+          {
+            "success": true,
+            "ms": 510
+          },
+          {
+            "success": true,
+            "ms": 488
+          },
+          {
+            "success": true,
+            "ms": 508
+          },
+          {
+            "success": true,
+            "ms": 496
+          },
+          {
+            "success": true,
+            "ms": 512
+          },
+          {
+            "success": true,
+            "ms": 500
+          },
+          {
+            "success": true,
+            "ms": 504
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 512,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 500,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 504,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 510,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 88,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 508,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 510,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 488,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 508,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 496,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 512,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 110,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 88,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 108,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 12,
+        "direct": 12,
+        "failures": 0,
+        "accepted": 24
+      }
+    },
+    {
+      "scenario": "network-change",
+      "replicate": 4,
+      "choice": "proxy",
+      "grade": "consistent",
+      "oracle": {
+        "preference": "proxy",
+        "proxy": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 102
+        },
+        "direct": {
+          "success": 8,
+          "total": 8,
+          "medianMs": 502
+        },
+        "reason": "latency"
+      },
+      "beforeChange": "direct",
+      "beforePhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 1,
+        "cooldowns": 0,
+        "timing": {
+          "proxyCount": 5,
+          "directCount": 7,
+          "proxyMedianMs": 496,
+          "directMedianMs": 108
+        }
+      },
+      "afterPhase": {
+        "domains": 1,
+        "proxySamples": 3,
+        "directSamples": 3,
+        "trials": 0,
+        "decisions": 0,
+        "cooldowns": 1,
+        "timing": {
+          "proxyCount": 8,
+          "directCount": 8,
+          "proxyMedianMs": 106,
+          "directMedianMs": 492
+        }
+      },
+      "changeTraffic": {
+        "direct": 5,
+        "proxy": 7,
+        "firstProxyAt": 6
+      },
+      "holdout": {
+        "proxy": [
+          {
+            "success": true,
+            "ms": 110
+          },
+          {
+            "success": true,
+            "ms": 88
+          },
+          {
+            "success": true,
+            "ms": 108
+          },
+          {
+            "success": true,
+            "ms": 96
+          },
+          {
+            "success": true,
+            "ms": 112
+          },
+          {
+            "success": true,
+            "ms": 100
+          },
+          {
+            "success": true,
+            "ms": 104
+          },
+          {
+            "success": true,
+            "ms": 92
+          }
+        ],
+        "direct": [
+          {
+            "success": true,
+            "ms": 510
+          },
+          {
+            "success": true,
+            "ms": 488
+          },
+          {
+            "success": true,
+            "ms": 508
+          },
+          {
+            "success": true,
+            "ms": 496
+          },
+          {
+            "success": true,
+            "ms": 512
+          },
+          {
+            "success": true,
+            "ms": 500
+          },
+          {
+            "success": true,
+            "ms": 504
+          },
+          {
+            "success": true,
+            "ms": 492
+          }
+        ]
+      },
+      "trainingEvents": [
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 500,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 504,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 492,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 110,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 488,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 108,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 496,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 100,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 110,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 488,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 508,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 496,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 512,
+          "accepted": true
+        },
+        {
+          "route": "direct",
+          "success": true,
+          "ms": 500,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 104,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 92,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 110,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 88,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 108,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 96,
+          "accepted": true
+        },
+        {
+          "route": "proxy",
+          "success": true,
+          "ms": 112,
+          "accepted": true
+        }
+      ],
+      "training": {
+        "proxy": 12,
+        "direct": 12,
+        "failures": 0,
+        "accepted": 24
+      }
+    }
+  ]
+}
