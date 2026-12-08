@@ -74,7 +74,7 @@ try {
   async function enable(panel,needsPrompt,saveLearning=false){await cdp.send('Target.activateTarget',{targetId:panel.target});const clicked=await evaluate(panel.session,`(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;const memory=p.querySelector('.smart-beta-setup input');if(memory.checked!==${saveLearning})memory.click();p.querySelector('.smart-beta-setup button').click();return true})()`,true);if(clicked!==true)throw new Error('试用面板点击失败');
     if(needsPrompt){await wait(1000);for(const key of ['Tab','Return']){const action=spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),key],{encoding:'utf8',timeout:5000,env:{...process.env,ALAXEE_LAB_HOST_UI:'1'}});if(action.status!==0)throw new Error('隔离权限提示失败');await wait(150);}}
     await until(()=>evaluate(panel.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.status==='active')"),'试用版开启');
-    await until(()=>evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');return p.querySelector('.smart-beta-setup')?.hidden===true && p.querySelector('.smart-beta-compare')?.hidden===false && p.querySelector('.smart-beta-progress')?.open===false})()"),'精简面板状态');}
+    await until(()=>evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');return p.querySelector('.smart-beta-setup')?.hidden===true && p.querySelector('.smart-beta-compare')?.hidden===false && p.querySelector('.smart-beta-progress')?.hidden===false})()"),'精简面板状态');}
 
   async function rejectPermission(panel,fixture){
     const visible=await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;const i=p.querySelector('.smart-beta-setup input'),c=i.nextElementSibling;if(!c?.classList.contains('custom-check')||c.getBoundingClientRect().width<10)return false;i.focus();if(document.activeElement!==i)return false;i.click();const checked=i.checked && getComputedStyle(c,'::after').content.includes('✓');i.click();return checked&&!i.checked})()");
@@ -284,7 +284,7 @@ try {
   const diskSaved=await evaluate(fixture.session,"chrome.storage.local.get('smartBetaLocalLearning').then(r=>!!r.smartBetaLocalLearning?.learning?.domains?.length)");
   if(diskSaved!==true)throw new Error('临时浏览器重启后的本机学习数据未保留');
   panel=await openPanel();
-  await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;p.querySelector('.smart-beta-management').open=true;p.querySelectorAll('.smart-beta-management button')[1].click();return true})()",true);
+  await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;p.querySelectorAll('.smart-beta-management button')[1].click();return true})()",true);
   await until(()=>evaluate(fixture.session,"chrome.storage.local.get('smartBetaLocalLearning').then(r=>!Object.hasOwn(r,'smartBetaLocalLearning'))"),'清除已保存学习数据');
   console.log(`隔离 Edge 产品试用版可选权限对照：通过面板先拒绝再接受组合授权，拒绝时保持关闭，首次样本=${JSON.stringify(before)}；重启临时浏览器并重载解压扩展后重新开启，样本=${JSON.stringify(after)}；面板显示匿名进度；另一虚构域名直连收到 HTTP 503 后回代理；两个虚构 HTTPS 地址各 6 次对照，服务端确认直连 6 次、代理 6 次；第三个域名经真实间隔学习（期间测试页显式保持后台运行）后，面板交错对照并由服务端确认各 3 次代理与直连，耗时报告=${learnedReport}；慢请求中途取消后智能配置已恢复；强制停止对照中途的产品后台并唤醒后，试用自动恢复并延续会话学习进度、应用智能配置，面板显示后台重启与自动恢复提示；仅测试副本的合成会话快照在后台停止后可回放、临时浏览器重启后消失；模拟声明下的保守回放丢弃直连样本并拒绝未确认覆盖；模拟版本与中断标记拒绝过期快照。另通过产品面板自愿启用本机保存，后台唤醒自动恢复时载入会话快照数据；临时浏览器重启后会话快照消失、本机数据仍存在并可清除。合成检查点回放与模拟控制声明仅存在于测试副本，未接入产品。只访问虚构域名和本机服务，不证明商店版、隐私安全或真实路线归因。`);
 } catch(error){console.error(`隔离 Edge 产品试用版可选权限对照未完成：${error.message}`);process.exitCode=1;}

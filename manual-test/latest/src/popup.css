@@ -986,6 +986,9 @@ html.full-page .mode-panel { padding: 22px; }
 .smart-beta-compare { margin-top: 0; }
 .smart-beta-progress { margin-top: 0; }
 .smart-beta-management .backup-actions { margin-top: 6px; }
+.smart-beta-management { margin-top: 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); color: var(--muted); font-size: var(--text-xs); }
+.smart-beta-management p { margin: 4px 0; line-height: 1.5; }
+.smart-beta-progress strong, .smart-beta-management strong { display: block; color: var(--accent-strong); font-weight: 700; padding: 3px 0; }
 .smart-beta-setup[hidden], .smart-beta-risk[hidden], .smart-beta-compare[hidden], .smart-beta-panel button[hidden] { display: none !important; }
 html.full-page #overviewView #smartBetaMount { grid-column: 1 / -1; min-width: 0; }
 html.full-page .smart-beta-panel { margin: 0; }
