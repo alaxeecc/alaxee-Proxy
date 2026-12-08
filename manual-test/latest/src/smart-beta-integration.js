@@ -67,6 +67,17 @@ export function setupSmartBeta(api) {
           proxyFailureTrialConsent:message.proxyFailureTrialConsent===true});
       case 'SMART_BETA_FAILURE_TRIAL_CONSENT': return runtime.setProxyFailureTrialConsent(message.enabled);
       case 'SMART_BETA_STOP': return runtime.stop();
+      case 'SMART_BETA_REAPPLY_NORMAL': {
+        // An explicit action only: never silently take over a foreign proxy.
+        if(message.consent!==true || runtime.getStatus().status!=='recovery-required') return {status:'not-ready'};
+        const raw=(await api.storage.local.get('settings'))?.settings;
+        if(!raw || typeof raw!=='object' || Array.isArray(raw) || raw.mode!=='proxy') return {status:'invalid-settings'};
+        try {
+          const settings=migrateStoredSettings(raw).settings;
+          if(runtime.getStatus().status!=='recovery-required') return {status:'not-ready'};
+          return await runtime.manual(buildChromeProxyConfig(settings));
+        } catch {return {status:'failed'};}
+      }
       case 'SMART_BETA_CLEAR_LEARNING': return runtime.clearSavedLearning();
       case 'SMART_BETA_COMPARE': return runtime.compare({targets:message.targets,consent:message.consent});
       case 'SMART_BETA_APPLY_COMPARISON': return runtime.applyRecommendation({target:message.target,comparisonId:message.comparisonId,consent:message.consent===true});

@@ -223,3 +223,35 @@ test('failure-trial risk option is opt-in at start and switchable while running'
     assert.match(JSON.stringify(management.children),/若代理整体故障，大量网站都可能被尝试直连/);
   }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });
+
+
+test('recovery offers explicit saved proxy reapplication and warns of takeover',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  try {
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
+    let tick,status={status:'recovery-required'}, messages=[];
+    globalThis.setInterval=fn=>{tick=fn;return 1;};globalThis.clearInterval=()=>{};
+    const api={runtime:{lastError:null,sendMessage:(message,done)=>{messages.push(message);if(message.type==='SMART_BETA_REAPPLY_NORMAL'){status={status:'off'};done({status:'applied'});}else done(status);}},permissions:{}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);
+    const button=byText(mount,'重新应用已保存的普通代理');
+    assert.equal(button.hidden,false);assert.equal(button.disabled,false);
+    assert.ok(find(mount,x=>x.textContent.includes('可能覆盖其他扩展或系统')));
+    button.click();assert.ok(messages.some(m=>m.type==='SMART_BETA_REAPPLY_NORMAL' && m.consent===true));
+    assert.equal(button.hidden,true);tick();assert.equal(button.hidden,true);
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+
+
+test('a failed explicit recovery remains visible during status refresh',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  try {
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
+    let tick;globalThis.setInterval=fn=>{tick=fn;return 1;};globalThis.clearInterval=()=>{};
+    const api={runtime:{lastError:null,sendMessage:(m,done)=>done(m.type==='SMART_BETA_REAPPLY_NORMAL'?{status:'failed'}:{status:'recovery-required'})},permissions:{}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);
+    const state=find(mount,x=>x.attributes.role==='status' && x.className==='microcopy');
+    byText(mount,'重新应用已保存的普通代理').click();
+    assert.match(state.textContent,/状态不确定/);assert.match(state.textContent,/未能重新应用普通代理/);
+    tick();assert.match(state.textContent,/未能重新应用普通代理/);
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});

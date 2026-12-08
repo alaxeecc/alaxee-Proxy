@@ -5,19 +5,19 @@ import {buildChromeProxyConfig} from '../src/core.js';
 
 function setup({granted=false,mode='proxy',saveFails=false}={}) {
   let settings={mode,scheme:'http',host:'127.0.0.1',port:'7890',whitelist:[],blacklist:[]};
-  let proxy=buildChromeProxyConfig(settings), session={},permission=granted, integration;
+  let proxy=buildChromeProxyConfig(settings), session={},permission=granted, integration, control='controlled_by_this_extension', writeFails=false;
   const events={};
   for(const name of ['onBeforeRequest','onHeadersReceived','onBeforeRedirect','onCompleted','onErrorOccurred']) {
     const listeners=new Set();events[name]={addListener(fn){listeners.add(fn);},removeListener(fn){listeners.delete(fn);},emit(d){for(const fn of listeners)fn(d);},get size(){return listeners.size;}};
   }
-  const api={webRequest:events,proxy:{settings:{async get(){return {levelOfControl:'controlled_by_this_extension',value:structuredClone(proxy)};},
-    async set({value}){proxy=structuredClone(value);integration?.proxyChanged();}}},
+  const api={webRequest:events,proxy:{settings:{async get(){return {levelOfControl:control,value:structuredClone(proxy)};},
+    async set({value}){if(writeFails)throw Error('proxy write blocked');proxy=structuredClone(value);integration?.proxyChanged();}}},
     storage:{local:{async get(){return {settings};},async set(value){if(saveFails)throw Error('storage failed');settings=structuredClone(value.settings);}},session:{async get(key){return {[key]:structuredClone(session[key])};},async set(value){session={...session,...structuredClone(value)};},async remove(key){delete session[key];}}},
     permissions:{async contains(){return permission;}},tabs:{async get(id){return {id,incognito:id!==1};}}};
   integration=setupSmartBeta(api);
   // A reboot builds a fresh adapter over the same fake storage and proxy: the
   // runtime memory of an MV3 worker restart is lost, the stores survive.
-  return {api,events,get integration(){return integration;},reboot(){integration=setupSmartBeta(api);return integration;},get settings(){return settings;},get proxy(){return proxy;},set proxy(v){proxy=v;},grant(){permission=true;},deny(){permission=false;},get session(){return session;}};
+  return {api,events,get integration(){return integration;},reboot(){integration=setupSmartBeta(api);return integration;},get settings(){return settings;},set control(v){control=v;},set writeFails(v){writeFails=v;},get proxy(){return proxy;},set proxy(v){proxy=v;},grant(){permission=true;},deny(){permission=false;},get session(){return session;}};
 }
 const event={url:'https://route.example/a?secret=1',method:'GET',tabId:1,type:'image',requestId:'1',timeStamp:100};
 function delay(){return new Promise(resolve=>setImmediate(resolve));}
@@ -208,4 +208,49 @@ test('permission removal ends the session so a restart cannot resume',async()=>{
   f.reboot();
   assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).status,'off');
   assert.equal(Object.hasOwn(f.session,'smartBetaSession'),false);
+});
+
+
+test('a conflicted restart requires explicit reapplication before the saved proxy is restored',async()=>{
+  const f=setup({granted:true});
+  assert.equal((await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true})).status,'started');
+  const foreign={mode:'pac_script',pacScript:{data:'foreign',mandatory:true}};
+  f.proxy=foreign;f.reboot();
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).status,'recovery-required');
+  assert.deepEqual(f.proxy,foreign,'recovery never overwrites a foreign configuration');
+  assert.equal((await f.integration.handle({type:'SMART_BETA_REAPPLY_NORMAL'})).status,'not-ready');
+  assert.deepEqual(f.proxy,foreign,'no explicit consent means no write');
+  assert.equal((await f.integration.handle({type:'SMART_BETA_REAPPLY_NORMAL',consent:true})).status,'applied');
+  assert.deepEqual(f.proxy,buildChromeProxyConfig(f.settings));
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).status,'off');
+  assert.equal((await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true})).status,'started');
+});
+
+test('reapply is unavailable outside recovery and cannot turn direct mode into proxy',async()=>{
+  const f=setup({granted:true,mode:'direct'});
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).status,'off');
+  assert.equal((await f.integration.handle({type:'SMART_BETA_REAPPLY_NORMAL',consent:true})).status,'not-ready');
+  assert.deepEqual(f.proxy,{mode:'direct'});
+});
+
+
+test('no-journal mismatch requires explicit reapply and never changes proxy on start',async()=>{
+  const f=setup({granted:true});await f.integration.handle({type:'SMART_BETA_STATUS'});
+  const foreign={mode:'direct'};f.proxy=foreign;
+  assert.equal((await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true})).status,'conflict');
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).status,'recovery-required');
+  assert.deepEqual(f.proxy,foreign);assert.deepEqual(f.session,{});
+  assert.equal((await f.integration.handle({type:'SMART_BETA_REAPPLY_NORMAL',consent:true})).status,'applied');
+  assert.equal((await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true})).status,'started');
+});
+
+test('reapplication with blocked proxy control remains in recovery without claiming success',async()=>{
+  const f=setup({granted:true});await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true});
+  const foreign={mode:'direct'};f.proxy=foreign;f.control='not_controllable';f.reboot();
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).status,'recovery-required');
+  f.writeFails=true;
+  assert.equal((await f.integration.handle({type:'SMART_BETA_REAPPLY_NORMAL',consent:true})).status,'failed');
+  assert.deepEqual(f.proxy,foreign);
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).status,'recovery-required');
+  assert.equal(f.session.smartBetaSessionJournal.manualPending,true);
 });
