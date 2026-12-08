@@ -405,6 +405,12 @@ test("the overview side cell has no fixed-height row to clip it", () => {
   assert.match(css, /html\.full-page #overviewView \.overview-side \{[^}]*grid-area: side/s);
 });
 
+test("full-page layouts place smart routing directly below the mode panel", () => {
+  assert.match(css, /grid-template-areas: "mode mode" "smart smart" "side site"/);
+  assert.match(css, /grid-template-areas: "mode" "smart" "site" "side"/);
+  assert.match(css, /html\.full-page #overviewView #smartBetaMount \{[^}]*grid-area: smart/s);
+});
+
 test("the trial panel is a first-class card, not an orphan box", () => {
   // It is the last row of the same stack as the server and bypass cards, so it has
   // to carry the same surface, radius and shadow - a bare bordered box reads as an
