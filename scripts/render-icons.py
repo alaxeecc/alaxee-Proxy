@@ -3,7 +3,7 @@
 
 Why this exists
 ---------------
-Three of the eight toolbar PNGs shipped in 0.1.3 were corrupt: one had a bad
+Three of the toolbar PNGs shipped in 0.1.3 were corrupt: one had a bad
 palette CRC and two were truncated mid-file. Nothing checked them, so the only
 symptom was a blank toolbar icon at high DPI - and the 32px icon is exactly what
 manifest action.default_icon points at. That is the failure this script exists to
@@ -34,6 +34,8 @@ is a product decision rather than something the artwork dictates:
     direct    icon-night-sleep  the only dark icon, so it cannot be confused
     forced    icon-noon     the brightest, for "a rule is holding this page"
     unknown   icon-morning  the palest
+    smart     (none)        the kit's four-point morning star drawn as a flat
+                            shape; the smart-routing trial is deciding the route
 
 Day and night are the two that stay distinct at 16px; see tests/icons.test.js.
 
@@ -51,7 +53,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT_DIR = ROOT / "icons" / "status"
 
 SIZES = (16, 32)
-ROUTES = ("proxy", "direct", "forced", "unknown")
+ROUTES = ("proxy", "direct", "forced", "smart", "unknown")
 
 # The shape each shipped file draws. These are no longer copied from the kit -
 # scripts/toolbar-icons.py draws them - so this records the design rather than a
@@ -60,6 +62,7 @@ SHAPE_OF = {
     "proxy": "filled disc",
     "direct": "hollow ring",
     "forced": "filled triangle",
+    "smart": "four-point star",
     "unknown": "dashed ring",
 }
 
@@ -126,8 +129,8 @@ def check() -> int:
         for problem in problems:
             print(f"  {problem}", file=sys.stderr)
         print(
-            "\nThese are the brand kit's files, copied from alaxee-kit/brand/icons/png/."
-            "\nRestore them from the kit rather than generating replacements.",
+            "\nThese files are drawn by scripts/toolbar-icons.py."
+            "\nRegenerate them with: python3 scripts/toolbar-icons.py",
             file=sys.stderr,
         )
         return 1

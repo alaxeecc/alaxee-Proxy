@@ -202,6 +202,10 @@ input, select { transition: border-color var(--ui-duration) var(--ease-ui), box-
 .state-good { color: var(--accent-strong); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 .state-warn { color: var(--warn-ink); background: var(--warn-surface); border-color: color-mix(in srgb, var(--warn-ink) 45%, transparent); }
 .state-bad { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+/* Smart trial running: the accent family (the toolbar shows the kit's morning
+   star in the same colour), so "the adaptive layer is deciding" reads as part of
+   the proxy family rather than as an error the way "状态未知" did. */
+.state-smart { color: var(--accent-strong); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 /* Only the leading dot is a dot. ".local-tag span" also matched the label span and
    forced it to 6px wide, which is why "直接连接" rendered one character per line. */
 .state-dot, .local-tag > span:empty {

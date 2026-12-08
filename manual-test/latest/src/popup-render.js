@@ -716,6 +716,7 @@ const FOREIGN_LABELS = new Set(["其他代理配置", "自动检测代理", "其
 
 /** Maps a describeProxyMode() label plus levelOfControl onto pill styling. */
 export function proxyStateClass(label, level) {
+  if (label === "智能分流中") return "state-pill state-smart";
   if (FOREIGN_LABELS.has(label)) return "state-pill state-warn";
   return `state-pill ${LEVEL_CLASSES[level] ?? "state-neutral"}`;
 }
