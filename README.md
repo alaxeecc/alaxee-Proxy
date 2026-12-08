@@ -10,6 +10,7 @@
 - 目标浏览器：Microsoft Edge（Chromium，Manifest V3）
 - 发布方式：Microsoft Edge Add-ons（计划上架）；开发期间也可本地加载解压缩版本
 - 运行依赖：无第三方 JavaScript 运行时依赖
+- 智能分流开发目标、当前进度与未完成事项：[项目进展](docs/智能分流项目进展.md)
 
 ## 功能
 
