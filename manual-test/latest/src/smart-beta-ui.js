@@ -19,17 +19,21 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     '同域名的所有请求都可能受影响，包括登录、支付和 POST；InPrivate 窗口也可能直连。不能保证故障或撤权后立即回退，也不能保证实际路线归因。',
     '需要可选的网站访问和请求观察权限。被动学习仅在本地处理有限的域名和请求统计，不读取页面内容、不保存完整网址，也不重发用户请求。下方对照测试仅在单独确认后主动访问指定地址。',
     '首次授权后 Edge 可能没有观察事件。如长期没有样本，请关闭 Edge 的所有窗口并重新打开，再次开启试用。扩展后台短暂重启会自动恢复试用并延续会话内学习进度；浏览器完全退出后会话数据清空，不会自动恢复。恢复不沿用旧直连决定，首个请求不保证等待恢复。',
-    '如果某些网站经代理无法打开，试用不会自动改走直连（那有隐私风险），这些网站可能持续超时。请先确认代理可以访问它们；确需直连时，可在下方对照测试中验证后手动应用直连建议。'
+    '如果某些网站经代理无法打开，试用默认不会自动改走直连（那有隐私风险），这些网站可能持续超时。请先确认代理可以访问它们。如你明确接受风险，可在「权限与数据管理」中开启『代理失败时允许直连试验』：代理连不通的网站会被允许直连试验，若代理整体故障，大量网站都可能被尝试直连并暴露真实地址。不开启时可在下方对照测试中验证后手动应用直连建议。'
   ]) warning.append(make('p',text));
   const memoryWarning=make('p','可选保存域名和请求统计到本机，可能暴露浏览习惯；不会同步，可随时清除。','microcopy');
   const memoryDetails=make('details',null,'smart-beta-details');memoryDetails.append(make('summary','保存哪些数据？'),make('p','保存域名、资源类型、粗略大小、耗时、成功或失败及时间，不保存完整网址、页面内容或账号字段。试用进行中的学习进度会暂存在浏览器会话存储，扩展后台重启后自动延续，浏览器完全退出后清空；勾选本机保存后记录写入本机存储，保留至手动清除，超过 24 小时不用于学习。未完成写入的数据可能丢失；旧直连决定不会直接恢复，历史数据也可能不适合当前网络。'));
   const memoryRow=make('label',null,'check-row');const memoryConsent=make('input');memoryConsent.type='checkbox';
   const memoryCheck=make('span',null,'custom-check');memoryCheck.setAttribute('aria-hidden','true');
   memoryRow.append(memoryConsent,memoryCheck,make('span','可选：同意在本机保存并恢复学习数据'));
+  const failureRow=make('label',null,'check-row');const failureConsent=make('input');failureConsent.type='checkbox';
+  const failureCheck=make('span',null,'custom-check');failureCheck.setAttribute('aria-hidden','true');
+  failureRow.append(failureConsent,failureCheck,make('span','可选：代理失败时允许直连试验（风险）'));
+  const failureWarning=make('p','开启后，代理连不通的网站会被允许直连试验，可能绕过代理暴露真实地址；若代理整体故障，大量网站都可能被尝试直连。默认关闭。','microcopy');
   const setup=make('div',null,'smart-beta-setup');
   const startActions=make('div',null,'backup-actions');
   const start=make('button','同意风险并开启试用','primary-button');start.type='button';start.setAttribute('aria-describedby','smart-beta-risk');
-  startActions.append(start);setup.append(memoryRow,memoryWarning,startActions,memoryDetails);
+  startActions.append(start);setup.append(memoryRow,memoryWarning,failureRow,failureWarning,startActions,memoryDetails);
   const actions=make('div',null,'backup-actions');
   const stop=make('button','停止试用并恢复普通设置','secondary-button');stop.type='button';
   const revoke=make('button','撤销观察权限','secondary-button');revoke.type='button';
@@ -37,6 +41,11 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   actions.append(stop);
   const management=make('details',null,'smart-beta-details smart-beta-management');management.append(make('summary','权限与数据管理'),make('p','观察权限可在停止试用后撤销；本机学习数据可清除。扩展后台重启会自动恢复试用并延续会话内进度；停止试用、手动切换设置或撤销权限后不会恢复。浏览器完全退出后会话数据清空。旧直连决定不会直接恢复。'));
   const managementActions=make('div',null,'backup-actions');managementActions.append(revoke,clearLearning);management.append(managementActions);
+  const failureToggleRow=make('label',null,'check-row');const failureToggle=make('input');failureToggle.type='checkbox';failureToggle.hidden=true;
+  const failureToggleCheck=make('span',null,'custom-check');failureToggleCheck.setAttribute('aria-hidden','true');
+  failureToggleRow.append(failureToggle,failureToggleCheck,make('span','代理失败时允许直连试验（风险）'));
+  const failureToggleNote=make('p','开启后，代理连不通的网站会被允许直连试验，可能绕过代理暴露真实地址；若代理整体故障，大量网站都可能被尝试直连。默认关闭，可随时切换；切换本身不改变任何域名的路线。','microcopy');
+  management.append(failureToggleRow,failureToggleNote);
   const state=make('p','读取试用状态中','microcopy');state.setAttribute('role','status');state.setAttribute('aria-live','polite');
   const progress=make('details',null,'smart-beta-progress');progress.hidden=true;
   const progressBody=make('div');progress.append(make('summary','查看学习进度'),progressBody);
@@ -74,13 +83,14 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     if(result?.memoryFailed)state.textContent+=' 最近一次本机保存失败，请检查存储。';
     if(result?.sessionFailed)state.textContent+=' 最近一次会话快照保存失败，后台重启后可能丢失最新进度。';
     const active=status==='active';setup.hidden=active;riskBrief.hidden=active;stop.hidden=!['active','starting','recovery-required'].includes(status);comparePanel.hidden=!active;
+    failureToggle.hidden=!active;failureToggle.checked=result?.proxyFailureTrialConsent===true;failureToggle.disabled=busy;
     progress.hidden=!(active && p);
     if(!progress.hidden) {
       const count=n=>Number.isSafeInteger(n)&&n>=0?n:0;
       progressBody.replaceChildren(
         make('p',`策略记录：${count(p.domains)} 个域名；单组可比较样本：代理 ${count(p.proxySamples)}/3，直连 ${count(p.directSamples)}/3。`),
         make('p',`策略阶段：${count(p.trials)} 个域名直连试验中，${count(p.decisions)} 个域名暂定直连，${count(p.cooldowns)} 个域名冷却中。${result.updating?' 配置更新中。':''}`),
-        ...(p.stuckDomains>0?[make('p',`有 ${count(p.stuckDomains)} 个域名经代理没有任何成功样本，无法开启直连试验，页面可能持续超时；可在下方对照测试确认后手动应用直连建议。`)]:[]),
+        ...(p.stuckDomains>0?[make('p',`有 ${count(p.stuckDomains)} 个域名经代理没有任何成功样本，无法开启直连试验，页面可能持续超时；可在下方对照测试确认后手动应用直连建议，或在「权限与数据管理」中开启『代理失败时允许直连试验』风险选项。`)]:[]),
         make('p', p.timing && [p.timing.proxyCount,p.timing.directCount,p.timing.proxyMedianMs,p.timing.directMedianMs].every(Number.isSafeInteger)
           ? `同组成功请求耗时中位数：代理 ${p.timing.proxyMedianMs} 毫秒（${p.timing.proxyCount} 条），直连 ${p.timing.directMedianMs} 毫秒（${p.timing.directCount} 条）。`
           : '耗时对比：同组两条路线各需至少 3 个成功样本，目前数据不足。'),
@@ -99,16 +109,16 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   start.addEventListener('click',()=>{
     if(busy)return;
     notice='';
-    const saveLearning=memoryConsent.checked;
-    busy=true;start.disabled=true;memoryConsent.disabled=true;
+    const saveLearning=memoryConsent.checked, proxyFailureTrialConsent=failureConsent.checked;
+    busy=true;start.disabled=true;memoryConsent.disabled=true;failureConsent.disabled=true;
     state.textContent=notice='正在请求权限…';
     // Request synchronously from the explicit click; awaiting first can lose
     // the browser's required user gesture.
     try {api.permissions.request({permissions:['webRequest'],origins:['<all_urls>']},granted=>{
-      if(api.runtime.lastError || granted!==true){busy=false;memoryConsent.disabled=false;state.textContent=notice='未获得权限，试用未开启。';start.disabled=false;return;}
+      if(api.runtime.lastError || granted!==true){busy=false;memoryConsent.disabled=false;failureConsent.disabled=false;state.textContent=notice='未获得权限，试用未开启。';start.disabled=false;return;}
       state.textContent=notice='正在开启试用…';
-      send({type:'SMART_BETA_START',consent:true,directTrialConsent:true,saveLearning},result=>{
-        busy=false;memoryConsent.disabled=false;
+      send({type:'SMART_BETA_START',consent:true,directTrialConsent:true,saveLearning,proxyFailureTrialConsent},result=>{
+        busy=false;memoryConsent.disabled=false;failureConsent.disabled=false;
         if(result?.status==='started'){notice='';refresh();return;}
         if(result?.status==='memory-unavailable')state.textContent=notice='无法读取本机学习数据，试用未开启；请检查浏览器存储。';
         else if(result?.status==='proxy-mode-required')state.textContent=notice='请先切换到普通代理模式，并确认代理可正常访问测试网站；试用未开启。';
@@ -116,7 +126,17 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
         else state.textContent=notice='开启失败，代理设置可能未恢复；请停止试用并检查代理设置。';
         start.disabled=false;refresh();
       });
-    });}catch{busy=false;memoryConsent.disabled=false;state.textContent=notice='无法请求权限，试用未开启。';start.disabled=false;}
+    });}catch{busy=false;memoryConsent.disabled=false;failureConsent.disabled=false;state.textContent=notice='无法请求权限，试用未开启。';start.disabled=false;}
+  });
+  failureToggle.addEventListener('change',()=>{
+    if(busy)return;
+    const enabled=failureToggle.checked;
+    busy=true;failureToggle.disabled=true;
+    send({type:'SMART_BETA_FAILURE_TRIAL_CONSENT',enabled},result=>{
+      busy=false;
+      if(result?.status!=='set')state.textContent=notice='风险选项切换失败，请重试。';
+      refresh();
+    });
   });
   compareButton.addEventListener('click',()=>{
     if(!compareConsent.checked){compareResult.textContent='请先确认对照测试的请求与代理切换风险。';return;}

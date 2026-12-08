@@ -15,6 +15,9 @@ export const DECISION_MS = 60 * 60 * 1000;
 export const SAMPLE_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_SAMPLES = 8;
 const MIN_SAMPLES = 3;
+// Recorded proxy failures required before the explicitly enabled risk option
+// ('proxyFailureTrialConsent') lets a host start a direct trial.
+export const FAILURE_TRIAL_FAILURES = 2;
 const MAX_SAMPLE_BYTES = 32 * 1024 * 1024;
 // Only a small number of type/size groups may be retained per domain.
 const MAX_GROUPS = 12;
@@ -88,6 +91,21 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
         (5 * difference >= outcomes.proxy.length * outcomes.direct.length && d <= p * 3));
     });
   }
+  // With the risk option on, a host whose proxy attempts never succeeded while
+  // direct trials kept succeeding carries unambiguous evidence - the proxy
+  // path is dead for this host. Without any proxy success the comparability
+  // rule above can never fire for it. Failures alone still never change a
+  // route: the direct samples must come from completed trials first.
+  function failureDominates(record, context) {
+    if (context?.proxyFailureTrialConsent !== true) return false;
+    let proxyFailures = 0, proxySuccesses = 0, directSuccesses = 0;
+    for (const outcomes of record.outcomes.values()) {
+      for (const s of outcomes.proxy) s.success ? proxySuccesses++ : proxyFailures++;
+      for (const s of outcomes.direct) if (s.success) directSuccesses++;
+    }
+    return proxyFailures >= FAILURE_TRIAL_FAILURES && proxySuccesses === 0 && directSuccesses >= MIN_SAMPLES;
+  }
+  function keepDirect(record, context) { return directIsBetter(record) || failureDominates(record, context); }
   function recordOutcome(record, sample, now) {
     let outcomes = record.outcomes.get(sample.type);
     if (!outcomes) { outcomes = {proxy:[],direct:[]}; record.outcomes.set(sample.type,outcomes); }
@@ -155,7 +173,7 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
       // Each trial consumes at most one observation, then returns to proxy so
       // neither route is stuck on a brief experiment indefinitely.
       record.route = 'proxy'; record.trial = false; record.createdAt = 0; record.expiresAt = 0;
-      if (directIsBetter(record)) {
+      if (keepDirect(record, context)) {
         record.route = 'direct'; record.createdAt = now; record.expiresAt = now + DECISION_MS;
         record.trialCount = 0;
       } else if (record.trialCount >= MIN_SAMPLES) {
@@ -164,7 +182,7 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
         record.cooldownUntil = now + COOLDOWN_MS;
         record.trialCount = 0;
       }
-    } else if (sample.route === 'direct' && !record.measured && !directIsBetter(record)) {
+    } else if (sample.route === 'direct' && !record.measured && !keepDirect(record, context)) {
       // The trial winner may stop being faster as more samples arrive.
       record.route = 'proxy'; record.createdAt = 0; record.expiresAt = 0;
       record.cooldownUntil = now + COOLDOWN_MS;
@@ -178,10 +196,25 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
     clean(record, now);
     if (record.route !== 'proxy' || record.cooldownUntil > now ||
         (record.lastTrialAt !== null && now - record.lastTrialAt < trialIntervalMs) ||
-        ![...record.groups.values()].some(g => g.proxy.length >= MIN_SAMPLES)) return false;
+        !trialEvidence(record, context)) return false;
     record.route = 'direct'; record.trial = true; record.createdAt = now; record.lastTrialAt = now; record.expiresAt = now + trialDurationMs;
     record.trialCount++;
     return true;
+  }
+  // A trial normally needs three successful proxy samples first. A host whose
+  // proxy path keeps failing can never gather them, so it stays on the proxy
+  // forever with timing-out pages. When - and only when - the user separately
+  // confirms the 'proxyFailureTrialConsent' risk option, recorded proxy
+  // failures are enough evidence to start a trial; the trial samples then feed
+  // the unchanged decision flow. A failure alone never changes a route.
+  function trialEvidence(record, context) {
+    if ([...record.groups.values()].some(g => g.proxy.length >= MIN_SAMPLES)) return true;
+    if (context?.proxyFailureTrialConsent !== true) return false;
+    let failures = 0;
+    for (const outcomes of record.outcomes.values()) {
+      for (const sample of outcomes.proxy) if (!sample.success && ++failures >= FAILURE_TRIAL_FAILURES) return true;
+    }
+    return false;
   }
   // A completed but unusable trial (cache, no size, etc.) is not
   // evidence about either route. End it conservatively rather than leave the

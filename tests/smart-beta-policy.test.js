@@ -338,6 +338,44 @@ test('summary counts hosts stuck on a proxy that never succeeded, without naming
   assert.equal(lab.summary(context,base+5).stuckDomains,0);
 });
 
+test('the risk option lets proxy failures start trials and reach a measured direct decision', () => {
+  const optIn={...context,proxyFailureTrialConsent:true};
+  const fail=()=>({host,route:'proxy',type:'image',result:'failure',durationMs:500,bytes:1024,stable:true,redirected:false,fromCache:false});
+  // Default behaviour: failures alone never start a trial.
+  const a=createSmartBetaPolicy();
+  assert.equal(a.observe(fail(),context,base),true);
+  assert.equal(a.observe(fail(),context,base+1),true);
+  assert.equal(a.startTrial(host,context,base+2),false);
+  assert.equal(a.route(host,context,base+2),'proxy');
+  // Opt-in: two recorded proxy failures are the evidence for a trial.
+  const b=createSmartBetaPolicy();
+  assert.equal(b.observe(fail(),optIn,base),true);
+  assert.equal(b.startTrial(host,optIn,base+1),false,'one failure is not evidence enough');
+  assert.equal(b.observe(fail(),optIn,base+2),true);
+  assert.equal(b.startTrial(host,optIn,base+3),true);
+  assert.equal(b.route(host,optIn,base+3),'direct');
+  assert.equal(b.observe(sample('direct'),optIn,base+4),true);
+  assert.equal(b.route(host,optIn,base+4),'proxy','each trial consumes one sample');
+  for(let n=1;n<=2;n++) {
+    assert.equal(b.startTrial(host,optIn,base+3+n*INTERVAL_MS),true);
+    assert.equal(b.observe(sample('direct'),optIn,base+4+n*INTERVAL_MS),true);
+  }
+  // Three completed trials with only direct successes decide direct: the proxy
+  // path for this host has never once worked.
+  assert.equal(b.summary(optIn,base+4+2*INTERVAL_MS).decisions,1);
+  assert.equal(b.route(host,optIn,base+4+2*INTERVAL_MS),'direct');
+  // Withdrawing the consent leaves the current decision to expire, but blocks
+  // any new failure-driven trial.
+  assert.equal(b.startTrial(host,context,base+5+2*INTERVAL_MS),false);
+  // A host with proxy successes is judged by the normal comparability rule.
+  const c=createSmartBetaPolicy();
+  for(let n=0;n<3;n++) assert.equal(c.observe(sample('proxy'),optIn,base+n),true);
+  assert.equal(c.observe(fail(),optIn,base+3),true);
+  assert.equal(c.startTrial(host,optIn,base+4),true,'three successful samples allow a normal trial');
+  assert.equal(c.observe(sample('direct'),optIn,base+5),true);
+  assert.equal(c.summary(optIn,base+5).decisions,0,'one direct sample never decides');
+});
+
 
 test('timing only compares one eligible group and never combines domains or size buckets',()=>{
   const lab=createSmartBetaPolicy(); baseline(lab);

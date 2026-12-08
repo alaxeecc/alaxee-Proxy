@@ -22,7 +22,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
   let generation=0, policy=null, observer=null, context=null, settings=null, expected=null, applying=false;
   let status='off', observations=0, comparison=null, recoveryNotice=null, recommendations=null;
   let memoryEnabled=false,memoryLoaded=0,memoryFailed=false,sessionFailed=false,saveTimer=null,saveQueue=Promise.resolve();
-  const getStatus=()=>({status,active:status==='active',observations,memoryEnabled,memoryLoaded,memoryFailed,sessionEnabled:sessionStore!==null,sessionFailed,...(recoveryNotice?{recoveryNotice}:{}),
+  const getStatus=()=>({status,active:status==='active',observations,memoryEnabled,memoryLoaded,memoryFailed,sessionEnabled:sessionStore!==null,sessionFailed,proxyFailureTrialConsent:context?.proxyFailureTrialConsent===true,...(recoveryNotice?{recoveryNotice}:{}),
     ...(status==='active' && policy ? {progress:policy.summary(context,now()),updating:applying,comparing:comparison!==null} : {})});
   async function baselineDigest(config) {
     const bytes=new TextEncoder().encode(JSON.stringify(config));
@@ -50,6 +50,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     return enqueueSave(async()=>{
       try {
         await sessionStore.write({version:1,state:'active',savedAt:now(),consent:true,directTrialConsent:true,
+          proxyFailureTrialConsent:context?.proxyFailureTrialConsent===true,
           saveLearning:value.local===true,baselineHash:await baselineDigest(value.baseline),learning:value.learning});
         sessionFailed=false;
       } catch {sessionFailed=true;}
@@ -104,7 +105,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     if(value.state==='stopping') return true;
     return typeof value.baselineHash==='string' && value.baselineHash.length>0 && value.baselineHash.length<=128 &&
       (value.learning===null || (value.learning && typeof value.learning==='object' && !Array.isArray(value.learning))) &&
-      value.consent===true && value.directTrialConsent===true && typeof value.saveLearning==='boolean';
+      value.consent===true && value.directTrialConsent===true && typeof value.proxyFailureTrialConsent==='boolean' && typeof value.saveLearning==='boolean';
   }
   /**
    * Conservative resume state machine. The only path that restarts the trial is
@@ -127,7 +128,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       const normal=buildChromeProxyConfig(value);
       if(snapshot.baselineHash!==await baselineDigest(normal)) {await endSession();return false;}
       const freshPolicy=createSmartBetaPolicy();
-      const freshContext={enabled:true,consent:true,directTrialConsent:true,observationAuthorized:true,hostsAuthorized:true,epoch:String(token)};
+      const freshContext={enabled:true,consent:true,directTrialConsent:true,proxyFailureTrialConsent:snapshot.proxyFailureTrialConsent===true,observationAuthorized:true,hostsAuthorized:true,epoch:String(token)};
       let imported=0;
       if(snapshot.learning) {
         // Historical evidence only: importLearning never revives a direct
@@ -204,7 +205,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       if (token===generation) {invalidate();status='recovery-required';}
     } finally {if(token===generation) applying=false;}
   }
-  async function start({consent=false,directTrialConsent=false,saveLearning=false}={}) {
+  async function start({consent=false,directTrialConsent=false,saveLearning=false,proxyFailureTrialConsent=false}={}) {
     if (status!=='off') return {status:'not-ready'};
     if (consent!==true || directTrialConsent!==true) return {status:'consent-required'};
     invalidate();const token=generation;status='starting';recoveryNotice=null;memoryFailed=false;sessionFailed=false;
@@ -220,7 +221,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       const normal=buildChromeProxyConfig(value);
       // Validate the proxy endpoint and smart PAC before writing a journal.
       const freshPolicy=createSmartBetaPolicy();
-      const freshContext={enabled:true,consent:true,directTrialConsent:true,observationAuthorized:true,hostsAuthorized:true,epoch:String(token)};
+      const freshContext={enabled:true,consent:true,directTrialConsent:true,proxyFailureTrialConsent:proxyFailureTrialConsent===true,observationAuthorized:true,hostsAuthorized:true,epoch:String(token)};
       let imported=0;
       if(saveLearning===true){
         try {
@@ -301,6 +302,14 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     finally {if(token===generation)applying=false;}
   }
   function cancelComparison(){if(!comparison)return {status:'not-running'};comparison.abort();return {status:'cancelling'};}
+  // Mid-session risk toggle for direct trials on proxy failure. Flipping it
+  // never changes a route by itself; it only widens what may start a trial.
+  async function setProxyFailureTrialConsent(enabled) {
+    if (status!=='active' || !context) return {status:'not-ready'};
+    context.proxyFailureTrialConsent=enabled===true;
+    try {await saveSession(captureLearning());}catch{}
+    return {status:'set',proxyFailureTrialConsent:context.proxyFailureTrialConsent};
+  }
   async function checkControl() {
     if(status!=='active') return getStatus();
     const token=generation;
@@ -322,6 +331,6 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     return observer[kind](details).catch(()=>{invalidate();status='recovery-required';return false;});
   }
   function routeForHost(host) {return status==='active' && policy ? policy.route(host,context,now()) : null;}
-  return {init,start,stop,manual,clearSavedLearning,compare,applyRecommendation,cancelComparison,checkControl,getStatus,routeForHost,before,headers,redirect,
+  return {init,start,stop,manual,clearSavedLearning,compare,applyRecommendation,cancelComparison,checkControl,setProxyFailureTrialConsent,getStatus,routeForHost,before,headers,redirect,
     complete:details=>finish(details,'complete'),error:details=>finish(details,'error')};
 }

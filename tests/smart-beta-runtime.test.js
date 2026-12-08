@@ -307,6 +307,30 @@ test('background worker restart resumes the trial and keeps session learning',as
   assert.equal(session.get(),null);
 });
 
+test('the proxy-failure risk option is opt-in, persisted and switchable while running',async()=>{
+  const session=makeSession();
+  const f=setup(null,null,settings,session.store);
+  await f.runtime.init();
+  assert.deepEqual(await f.runtime.setProxyFailureTrialConsent(true),{status:'not-ready'});
+  assert.equal((await f.runtime.start({consent:true,directTrialConsent:true})).status,'started');
+  assert.equal(f.runtime.getStatus().proxyFailureTrialConsent,false);
+  assert.equal(session.get().proxyFailureTrialConsent,false);
+  // Mid-session toggle flips the flag and re-saves the session snapshot.
+  assert.deepEqual(await f.runtime.setProxyFailureTrialConsent(true),{status:'set',proxyFailureTrialConsent:true});
+  assert.equal(f.runtime.getStatus().proxyFailureTrialConsent,true);
+  assert.equal(session.get().proxyFailureTrialConsent,true);
+  // Started with the option, a worker restart resumes with it.
+  const restarted=f.restart();
+  const result=await restarted.init();
+  assert.equal(result.status,'active');
+  assert.equal(restarted.getStatus().proxyFailureTrialConsent,true);
+  // Turning it back off persists too; the toggle never rewrites routes.
+  assert.deepEqual(await restarted.setProxyFailureTrialConsent(false),{status:'set',proxyFailureTrialConsent:false});
+  assert.equal(session.get().proxyFailureTrialConsent,false);
+  assert.equal(route(f.config,'media.example',f.clock),'PROXY 127.0.0.1:7890');
+  assert.equal((await restarted.stop()).status,'off');
+});
+
 test('a user stop is never resumed by a stale session snapshot',async()=>{
   const session=makeSession();
   const f=setup(null,null,settings,session.store);

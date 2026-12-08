@@ -166,3 +166,37 @@ test('the apply button submits the displayed comparison identifier',()=>{
     assert.deepEqual(applied,{type:'SMART_BETA_APPLY_COMPARISON',target:1,comparisonId:'report-123',consent:true});
   }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });
+
+test('failure-trial risk option is opt-in at start and switchable while running',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  let tick,status={status:'off'};const messages=[];
+  try {
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
+    globalThis.setInterval=fn=>{tick=fn;return 1;};globalThis.clearInterval=()=>{};
+    const api={runtime:{lastError:null,sendMessage:(message,done)=>{
+      messages.push(message);
+      if(message.type==='SMART_BETA_START')done({status:'started'});
+      else if(message.type==='SMART_BETA_FAILURE_TRIAL_CONSENT')done({status:'set',proxyFailureTrialConsent:message.enabled===true});
+      else done(status);
+    }},permissions:{request:(perms,granted)=>granted(true)}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);const panel=byClass(mount,'smart-beta-panel');
+    const setup=byClass(panel,'smart-beta-setup'),management=byClass(panel,'smart-beta-management');
+    // The start-time checkbox and its warning are present and default unchecked.
+    assert.match(JSON.stringify(setup.children),/代理失败时允许直连试验（风险）/);
+    assert.match(JSON.stringify(setup.children),/可能绕过代理暴露真实地址/);
+    const setupRow=find(setup,x=>x.tagName==='label' && x.children.some(c=>c.textContent==='可选：代理失败时允许直连试验（风险）'));
+    const setupConsent=setupRow.children[0];assert.equal(setupConsent.checked,false);
+    // The mid-session toggle stays hidden until the beta runs.
+    const toggleRow=find(management,x=>x.tagName==='label' && x.children.some(c=>c.textContent==='代理失败时允许直连试验（风险）'));
+    const failureToggle=toggleRow.children[0];assert.equal(failureToggle.hidden,true);
+    // Starting with the checkbox on passes the consent along.
+    setupConsent.checked=true;byText(panel,'同意风险并开启试用').click();
+    assert.ok(messages.some(m=>m.type==='SMART_BETA_START' && m.proxyFailureTrialConsent===true));
+    // Running: the toggle shows the current flag and switching it is a message.
+    status={status:'active',observations:1,progress:{},proxyFailureTrialConsent:false};tick();
+    assert.equal(failureToggle.hidden,false);assert.equal(failureToggle.checked,false);
+    failureToggle.checked=true;failureToggle.dispatch('change');
+    assert.ok(messages.some(m=>m.type==='SMART_BETA_FAILURE_TRIAL_CONSENT' && m.enabled===true));
+    assert.match(JSON.stringify(management.children),/若代理整体故障，大量网站都可能被尝试直连/);
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});

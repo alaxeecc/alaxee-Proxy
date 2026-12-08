@@ -63,7 +63,9 @@ export function setupSmartBeta(api) {
       case 'SMART_BETA_STATUS': return runtime.getStatus();
       case 'SMART_BETA_START':
         attach();
-        return runtime.start({consent:message.consent===true,directTrialConsent:message.directTrialConsent===true,saveLearning:message.saveLearning===true});
+        return runtime.start({consent:message.consent===true,directTrialConsent:message.directTrialConsent===true,saveLearning:message.saveLearning===true,
+          proxyFailureTrialConsent:message.proxyFailureTrialConsent===true});
+      case 'SMART_BETA_FAILURE_TRIAL_CONSENT': return runtime.setProxyFailureTrialConsent(message.enabled);
       case 'SMART_BETA_STOP': return runtime.stop();
       case 'SMART_BETA_CLEAR_LEARNING': return runtime.clearSavedLearning();
       case 'SMART_BETA_COMPARE': return runtime.compare({targets:message.targets,consent:message.consent});

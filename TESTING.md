@@ -113,6 +113,7 @@ Not covered, and therefore still requires manual checks below: the real Chromium
 - [ ] Test permission removal and background suspension without sensitive traffic; recovery is best-effort and read/write is not atomic. Never use payment, authentication or other non-idempotent real traffic for a trial.
 - [ ] The beta ignores normal whitelist/blacklist and can affect InPrivate even if the extension cannot observe it. Browser DIRECT does not prove bypass of VPN/TUN. Do not treat it as a privacy or leak-prevention feature.
 - [ ] Open a host that only loads directly (e.g. an intranet name the proxy cannot reach) while the beta runs: its pages time out as documented and the progress panel reports a non-zero stuck-domain count with the manual-comparison hint. The manual comparison must suggest direct for that URL, and applying the suggestion must restore loading. Never expect the trial to switch such a host to direct on its own.
+- [ ] Enable the explicit risk option "代理失败时允许直连试验" (in 权限与数据管理) while that stuck host is open: after its proxy failures accumulate and direct trials run, the page loads during trial windows and the trial settles into a measured direct decision. Turn the option off again and confirm no route changes by itself; with it off, a fresh stuck host must never start a direct trial. Check the disclosure wording covers the global-proxy-failure case.
 
 ### Session snapshot and worker-restart resume
 

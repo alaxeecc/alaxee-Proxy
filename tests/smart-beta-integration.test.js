@@ -41,6 +41,18 @@ test('browser permission removal stops and restores beta config',async()=>{
   assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).status,'off');assert.deepEqual(f.proxy,baseline);assert.deepEqual(f.session,{});
 });
 
+test('the failure-trial risk toggle round-trips through integration messages',async()=>{
+  const f=setup({granted:true});
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).proxyFailureTrialConsent,false);
+  assert.equal((await f.integration.handle({type:'SMART_BETA_FAILURE_TRIAL_CONSENT',enabled:true})).status,'not-ready');
+  assert.equal((await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true,proxyFailureTrialConsent:true})).status,'started');
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).proxyFailureTrialConsent,true);
+  const off=await f.integration.handle({type:'SMART_BETA_FAILURE_TRIAL_CONSENT',enabled:false});
+  assert.equal(off.status,'set');assert.equal(off.proxyFailureTrialConsent,false);
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).proxyFailureTrialConsent,false);
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STOP'})).status,'off');
+});
+
 test('browser adapter detects foreign control and preserves it',async()=>{
   const f=setup({granted:true});await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true});
   const foreign={mode:'pac_script',pacScript:{data:'foreign',mandatory:true}};f.proxy=foreign;f.integration.proxyChanged();
