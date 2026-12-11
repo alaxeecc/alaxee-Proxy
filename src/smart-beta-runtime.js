@@ -11,7 +11,7 @@
  * stop, a manual takeover or an unconfirmed state never resumes. The session
  * store dies with the browser; this is not a cross-restart restore.
  */
-import {buildChromeProxyConfig, proxyConfigEquals} from './core.js';
+import {buildChromeProxyConfig, proxyConfigEquals, resolveDomainRoute, normalizeHostname} from './core.js';
 import {createSmartBetaPolicy, buildSmartBetaPac, SAMPLE_AGE_MS} from './smart-beta-policy.js';
 import {createSmartBetaObserver} from './smart-beta-observer.js';
 import {compareTargets,probeComparisonTarget,validateComparisonTargets} from './smart-beta-measure.js';
@@ -331,7 +331,20 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     if(status!=='active' || applying || !observer) return Promise.resolve(false);
     return observer[kind](details).catch(()=>{invalidate();status='recovery-required';return false;});
   }
+  // Describe only the verified browser configuration, never a physical exit.
+  async function currentRoute(host) {
+    try {
+      if(typeof host!=='string' || normalizeHostname(host)!==host || status!=='active' || !policy || !settings || !expected || applying || comparison)return {route:'unknown'};
+      const token=generation;
+      if((await writer.verify()).status!=='owned' || token!==generation || status!=='active' || applying || comparison)return {route:'unknown'};
+      const at=now(), snapshot=policy.directSnapshot(context,at);
+      const generated={mode:'pac_script',pacScript:{data:buildSmartBetaPac(settings,policy,context,at),mandatory:true}};
+      if(!proxyConfigEquals(expected,generated))return {route:'unknown'};
+      return {route:resolveDomainRoute(host,{...settings,mode:'proxy',whitelist:[],blacklist:[],failoverDirect:false,
+        smartRoutingEnabled:true,smartRoutingConsent:true,smartDirectRoutes:snapshot},at)};
+    } catch{return {route:'unknown'};}
+  }
   function routeForHost(host) {return status==='active' && policy ? policy.route(host,context,now()) : null;}
-  return {init,start,stop,manual,clearSavedLearning,compare,applyRecommendation,cancelComparison,checkControl,setProxyFailureTrialConsent,getStatus,routeForHost,before,headers,redirect,
+  return {init,start,stop,manual,clearSavedLearning,compare,applyRecommendation,cancelComparison,checkControl,setProxyFailureTrialConsent,getStatus,currentRoute,routeForHost,before,headers,redirect,
     complete:details=>finish(details,'complete'),error:details=>finish(details,'error')};
 }

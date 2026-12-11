@@ -506,3 +506,16 @@ test('evaluation window restores smart configuration and never creates a route r
   assert.equal(result.comparisonId,undefined);assert.doesNotMatch(JSON.stringify(result),/evaluation\.example|path/);
   assert.equal((await f.runtime.applyRecommendation({target:1,consent:true,comparisonId:'anything'})).status,'not-ready');
 });
+
+test('current smart route is a verified configuration snapshot, not an asserted physical exit',async()=>{
+  const f=setup();await f.runtime.init();
+  assert.equal((await f.runtime.currentRoute('media.example')).route,'unknown');
+  await f.runtime.start({consent:true,directTrialConsent:true});
+  assert.equal((await f.runtime.currentRoute('media.example')).route,'proxy');
+  assert.equal((await f.runtime.currentRoute('localhost')).route,'direct');
+  assert.equal((await f.runtime.currentRoute('https://media.example/private')).route,'unknown');
+  await sample(f,1);await sample(f,2);await sample(f,3);
+  assert.equal((await f.runtime.currentRoute('media.example')).route,'direct');
+  f.config={mode:'pac_script',pacScript:{data:'foreign',mandatory:true}};
+  assert.equal((await f.runtime.currentRoute('media.example')).route,'unknown');
+});

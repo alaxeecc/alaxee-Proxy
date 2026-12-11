@@ -172,8 +172,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     smartBeta.requestStart(message).then(result => { scheduleRefresh(); try { sendResponse(result); } catch {} }, () => { try { sendResponse({status:'failed'}); } catch {} });
     return true;
   }
-  if (sender.id === chrome.runtime.id && ['SMART_BETA_STATUS','SMART_BETA_START','SMART_BETA_STOP','SMART_BETA_REAPPLY_NORMAL','SMART_BETA_CLEAR_LEARNING','SMART_BETA_FAILURE_TRIAL_CONSENT','SMART_BETA_COMPARE','SMART_BETA_EVALUATE_WINDOW','SMART_BETA_APPLY_COMPARISON','SMART_BETA_COMPARE_CANCEL','MANUAL_PROXY_WRITE'].includes(message?.type)) {
-    smartBeta.handle(message).then(result => { if (message.type !== 'SMART_BETA_STATUS') scheduleRefresh(); sendResponse(result); }, () => sendResponse({status:'failed'}));
+  if (sender.id === chrome.runtime.id && ['SMART_BETA_STATUS','SMART_BETA_CURRENT_ROUTE','SMART_BETA_START','SMART_BETA_STOP','SMART_BETA_REAPPLY_NORMAL','SMART_BETA_CLEAR_LEARNING','SMART_BETA_FAILURE_TRIAL_CONSENT','SMART_BETA_COMPARE','SMART_BETA_EVALUATE_WINDOW','SMART_BETA_APPLY_COMPARISON','SMART_BETA_COMPARE_CANCEL','MANUAL_PROXY_WRITE'].includes(message?.type)) {
+    smartBeta.handle(message).then(result => { if (!['SMART_BETA_STATUS','SMART_BETA_CURRENT_ROUTE'].includes(message.type)) scheduleRefresh(); sendResponse(result); }, () => sendResponse({status:'failed'}));
     return true;
   }
   if (sender.id !== chrome.runtime.id || message?.type !== "SYNC_ALL_TABS") return;

@@ -114,6 +114,20 @@ try {
     await until(()=>evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.status==='active')"),'弹窗关闭后的自动开启',30000);
     console.log('真实扩展弹窗关闭后，允许权限自动开启智能分流');
   }
+  // Use the real full settings surface tied to the synthetic site's tab. This
+  // verifies the controller, background API and displayed card together.
+  async function verifySmartSiteCard(fixture,expected){
+    const tabId=await until(()=>evaluate(fixture.session,"chrome.tabs.query({}).then(t=>t.find(x=>x.url?.startsWith('http://route.alaxee.test:'))?.id ?? null)"),'合成网站标签');
+    const inspected=await page(`chrome-extension://${id}/src/popup.html?full=1&sourceTabId=${tabId}`);
+    try{
+      const desired=expected==='direct'?'智能 · 配置直连':'智能 · 配置代理';
+      const card=await until(()=>evaluate(inspected.session,`(()=>{const host=document.querySelector('#currentHost')?.textContent,pill=document.querySelector('#siteRoutePill')?.textContent;if(host!=='route.alaxee.test' || pill!==${JSON.stringify(desired)})return null;const parent=document.querySelector('#overviewView');return {pill,route:document.querySelector('#currentRoute').textContent,hint:document.querySelector('#siteHint').textContent,disabled:document.querySelector('#addCurrentDirectButton').disabled && document.querySelector('#addCurrentProxyButton').disabled,order:[...parent.children].map(x=>x.id||x.className)};})()`),'智能模式当前网站状态');
+      if(!card.route.includes('实际出口可能不同') || !card.hint.includes('普通域名规则不生效') || !card.disabled || card.order.slice(0,4).join(',')!=='site-panel,smartBetaMount,mode-panel,overview-side')throw new Error('当前网站卡片状态不符 '+JSON.stringify(card));
+      const background=await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_CURRENT_ROUTE',host:'route.alaxee.test'})");
+      if(background?.route!==expected)throw new Error('智能路线与配置不符 '+JSON.stringify(background));
+      console.log('隔离网站卡片：'+desired+'，已说明实际出口并禁用普通规则。');
+    }finally{await cdp.send('Target.closeTarget',{targetId:inspected.target}).catch(()=>{});}
+  }
   async function samplePhase(fixture,panel,expectTrial){const target=await page(`http://route.alaxee.test:${origin.address().port}/sample`);try{await until(()=>evaluate(target.session,"document.readyState==='complete' && location.hostname==='route.alaxee.test'"),'合成页面');const outputs=[];
     for(let i=0;i<3;i++){outputs.push(await evaluate(target.session,`fetch('/sample?n=${i}',{cache:'no-store'}).then(r=>r.text())`));await wait(350);}
     await wait(1200);
@@ -122,6 +136,7 @@ try {
       const display=await until(()=>evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-progress');return p && !p.hidden && p.textContent.includes('代理 3/3') && p.textContent.includes('1 个域名直连试验中') && p.textContent.includes('目前数据不足') ? p.textContent : ''})()"),'试验进度显示');
       if(display.includes('route.alaxee.test'))throw new Error('进度显示泄露测试域名');
     }
+    await verifySmartSiteCard(fixture,expectTrial?'direct':'proxy');
     const fourth=await evaluate(target.session,"fetch('/sample?n=4',{cache:'no-store'}).then(r=>r.text())");
     if(outputs.some(x=>x!=='PROXY_FIXTURE') || !['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(fourth))throw new Error('本机样本路线未确认');
     return {outputs,fourth,direct};}finally{await cdp.send('Target.closeTarget',{targetId:target.target}).catch(()=>{});}}

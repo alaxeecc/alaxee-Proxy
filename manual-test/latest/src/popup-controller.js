@@ -98,6 +98,7 @@ let currentTabUrl = "";
 let currentTab = null;
 let regularProxyState = null;
 let currentPageProxyState = null;
+let smartPageState = null, proxyReadSequence = 0;
 // null means the browser's proxy value is not one this extension wrote - another
 // extension, a policy, or a leftover config. The UI reports that as "unknown".
 let activeMode = null;
@@ -120,7 +121,7 @@ function renderCurrentPage() {
     currentTabUrl,
     currentHostname,
     settings,
-    proxyState: currentPageProxyState
+    proxyState: currentPageProxyState, smartPageState
   });
 }
 
@@ -266,10 +267,12 @@ async function getCurrentTab() {
 }
 
 async function inspectCurrentPage() {
+  proxyReadSequence++;
   try {
     currentTab = await getCurrentTab();
     currentTabUrl = currentTab?.url ?? "";
     currentHostname = getPageHostname(currentTabUrl);
+    smartPageState=null;
     // Until the matching profile is read, do not reuse the old page's route.
     currentPageProxyState = proxyStateForTab(currentTab, regularProxyState, null);
   } catch {
@@ -294,6 +297,7 @@ function switchRuleType(type) {
 }
 
 async function readProxyState() {
+  const sequence=++proxyReadSequence;
   try {
     const result = await chromeCall(chrome.proxy.settings, "get", { incognito: false });
     const beta = await chromeCall(chrome.runtime, "sendMessage", {type:"SMART_BETA_STATUS"}).catch(() => null);
@@ -302,9 +306,17 @@ async function readProxyState() {
     // trial is running.
     const betaIcon = smartIconState(beta?.status);
     const betaUncertain = betaIcon !== null;
-    regularProxyState = result;
+    let smartRoute=null;
+    const host=currentHostname, tabId=currentTab?.id;
+    if(beta?.status==='active' && host && currentTab?.incognito===false) {
+      smartRoute=await chromeCall(chrome.runtime,'sendMessage',{type:'SMART_BETA_CURRENT_ROUTE',host}).catch(()=>null);
+    }
+    if(sequence!==proxyReadSequence)return null;
     const privateState = currentTab?.incognito === true
       ? await chromeCall(chrome.proxy.settings, "get", { incognito: true }).catch(() => null) : null;
+    if(sequence!==proxyReadSequence)return null;
+    smartPageState=beta?.status==='active'?{route:host===currentHostname && tabId===currentTab?.id && currentTab?.incognito===false ? smartRoute?.route : 'unknown',private:currentTab?.incognito===true}:null;
+    regularProxyState = result;
     currentPageProxyState = betaUncertain ? null : proxyStateForTab(currentTab, regularProxyState, privateState);
     const level = result?.levelOfControl ?? "unknown";
     const current = result?.value ?? {};
@@ -319,6 +331,8 @@ async function readProxyState() {
     }
     return { level, current };
   } catch (error) {
+    if(sequence!==proxyReadSequence)return null;
+    smartPageState = null;
     regularProxyState = null;
     currentPageProxyState = null;
     activeMode = null;
@@ -1152,6 +1166,11 @@ function startWatchingOtherSurface() {
     renderCurrentPage();
   });
 }
+
+// PAC decisions can expire without a proxy-settings event. Refresh while the
+// surface is open; each result is guarded against out-of-order tab/status reads.
+const smartRouteRefresh=setInterval(()=>{if(smartPageState)void readProxyState();},5000);
+window.addEventListener('pagehide',()=>clearInterval(smartRouteRefresh),{once:true});
 
 // The service worker coalesces proxy and storage events into one refresh shortly
 // after they arrive. When the popup closes right after an edit, ask for an

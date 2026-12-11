@@ -93,6 +93,7 @@ export function setupSmartBeta(api) {
     await boot;
     switch(message?.type) {
       case 'SMART_BETA_STATUS': return status();
+      case 'SMART_BETA_CURRENT_ROUTE': return runtime.currentRoute(message.host);
       case 'SMART_BETA_START':
         attach();
         return runtime.start({consent:message.consent===true,directTrialConsent:message.directTrialConsent===true,saveLearning:message.saveLearning===true,

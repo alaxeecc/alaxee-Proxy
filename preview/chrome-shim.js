@@ -131,6 +131,7 @@
           diagnostics:{proxySuccess:870,proxyFailure:314,directSuccess:9,directFailure:18,
             excludedCache:3291,excludedHttp:27,excludedSize:1608,excludedOther:108}
         });
+        else if (message?.type === "SMART_BETA_CURRENT_ROUTE" && seedSmart) callback?.({route:"proxy"});
         else if (message?.type === "SMART_BETA_STATUS" || message?.type === "SMART_BETA_STOP") callback?.({status:"off"});
         else if (message?.type === "SMART_BETA_REQUEST_START" || message?.type === "SMART_BETA_START") callback?.({status:"permission-required"});
         else callback?.({ok:true});

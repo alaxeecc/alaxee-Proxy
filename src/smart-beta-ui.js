@@ -73,7 +73,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const compareResult=make('div','先开启智能试用并确保普通代理可用，再手动开始测试。','smart-beta-compare-result');compareResult.setAttribute('role','status');
   comparePanel.append(targetLabel,targets,make('p','留空时仅测试公共地址 https://example.com/；它不代表所有网站。可填写最多三个自己的 HTTPS 测试地址。','microcopy'),compareRow,compareActions,compareResult,evaluationNotice,evaluationResult);
   body.append(state,riskBrief,setup,actions,compactProgress,progress,comparePanel,management,warning);panel.append(summary,body);mount.append(panel);
-  const labels={off:'试用未开启。',active:'试用已开启；图标状态可能显示未知，不代表实际网络出口。',starting:'正在开启试用。',stopping:'正在停止试用。',recovering:'正在检查上次的代理设置。',
+  const labels={off:'试用未开启。',active:'试用已开启；策略配置不代表实际网络出口。',starting:'正在开启试用。',stopping:'正在停止试用。',recovering:'正在检查上次的代理设置。',
     'recovery-required':'试用已停止或状态不确定。请检查代理设置；可点击停止重试恢复。如仍有冲突，请检查控制权，再手动切换普通模式。'};
   let busy=false, alive=true, lastStatus=null, notice='', reapplyFailure='', failureTogglePending=false;
   let comparePending=false, cancelPending=false, resultShown=false, compareSequence=0;
@@ -92,7 +92,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
       compareResult.textContent='先开启智能试用并确保普通代理可用，再手动开始测试。';
     }
     if(status!=='recovery-required')reapplyFailure='';
-    if(status!==lastStatus){lastStatus=status;onStatusChange(status);}state.textContent=status==='recovery-required' ? labels[status]+(reapplyFailure?' '+reapplyFailure:'') : notice || (status==='off' && result?.recoveryNotice==='worker-restored' ? '扩展后台重新启动，会话状态不满足自动恢复条件，试用已停止并恢复普通配置；会话内样本已清空。如曾勾选本机保存，可重新开启并勾选以载入已保存数据。' : status==='active' && result?.recoveryNotice==='worker-resumed' ? `扩展后台重新启动，试用已自动恢复并延续会话内学习进度；浏览器完全退出后不会自动恢复。${Number.isSafeInteger(result?.observations)?`已观察 ${result.observations} 个可用样本。`:''}` : status==='active' && Number.isSafeInteger(result?.observations) ? `试用已开启，已观察 ${result.observations} 个可用样本；图标状态可能显示未知。` : (labels[status]??'无法确认试用状态，请检查代理设置。'));const p=result?.progress;
+    if(status!==lastStatus){lastStatus=status;onStatusChange(status);}state.textContent=status==='recovery-required' ? labels[status]+(reapplyFailure?' '+reapplyFailure:'') : notice || (status==='off' && result?.recoveryNotice==='worker-restored' ? '扩展后台重新启动，会话状态不满足自动恢复条件，试用已停止并恢复普通配置；会话内样本已清空。如曾勾选本机保存，可重新开启并勾选以载入已保存数据。' : status==='active' && result?.recoveryNotice==='worker-resumed' ? `扩展后台重新启动，试用已自动恢复并延续会话内学习进度；浏览器完全退出后不会自动恢复。${Number.isSafeInteger(result?.observations)?`已观察 ${result.observations} 个可用样本。`:''}` : status==='active' && Number.isSafeInteger(result?.observations) ? `试用已开启，已观察 ${result.observations} 个可用样本；策略配置不代表实际出口。` : (labels[status]??'无法确认试用状态，请检查代理设置。'));const p=result?.progress;
     if(status==='off' && result?.startError)state.textContent=({ 'permission-denied':'未获得权限，试用未开启。', 'permission-request-failed':'权限请求未完成，请检查浏览器权限并重试。', 'permission-required':'权限或观察接口未就绪，请检查权限。', 'proxy-mode-required':'请先切换到普通代理模式，并确认代理可用。', 'memory-unavailable':'无法读取本机学习数据。' })[result.startError] ?? '开启失败，请检查代理设置后重试。';
     if(status==='active' && result?.memoryEnabled)state.textContent+=` 本机保存已开启，已载入 ${Number.isSafeInteger(result.memoryLoaded)?result.memoryLoaded:0} 个域名。`;
     if(result?.memoryFailed)state.textContent+=' 最近一次本机保存失败，请检查存储。';

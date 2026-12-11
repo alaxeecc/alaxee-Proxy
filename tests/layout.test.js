@@ -109,15 +109,11 @@ test("the view nav has three equal tabs and the modules stay separated", () => {
     assert.ok(!rulesView.includes(marker), `${marker} must not sit inside the rules view`);
     assert.ok(html.slice(html.indexOf('id="moreView"')).includes(marker), `${marker} must sit in the more view`);
   }
-  // The opt-in trial panel sits directly under the mode hero. Round 12 parked it
-  // at the bottom as "experimental"; the user's own workflow made it the headline
-  // feature, and reaching it there cost scrolling past every setup card. Ordering
-  // follows usage, not novelty.
+  // Current page is the most frequent task, followed by smart routing, then
+  // the default route and infrequently changed server settings.
   const overview = html.slice(html.indexOf('id="overviewView"'), html.indexOf('id="rulesView"'));
-  const beta = overview.indexOf('id="smartBetaMount"');
-  assert.ok(beta > overview.indexOf('class="mode-panel"'), "the trial panel belongs under the mode hero");
-  assert.ok(beta < overview.indexOf('class="site-panel"'), "and above the current-site actions - no scrolling to reach it");
-  assert.ok(beta < overview.indexOf('id="configPanel"'), "and above the proxy setup");
+  const site=overview.indexOf('class="site-panel"'),beta=overview.indexOf('id="smartBetaMount"'),mode=overview.indexOf('class="mode-panel"'),config=overview.indexOf('id="configPanel"');
+  assert.ok(site>=0 && site<beta && beta<mode && mode<config, 'overview must follow task frequency');
 });
 
 test("hidden elements are actually hidden", () => {
@@ -405,9 +401,9 @@ test("the overview side cell has no fixed-height row to clip it", () => {
   assert.match(css, /html\.full-page #overviewView \.overview-side \{[^}]*grid-area: side/s);
 });
 
-test("full-page layouts place smart routing directly below the mode panel", () => {
-  assert.match(css, /grid-template-areas: "mode mode" "smart smart" "side site"/);
-  assert.match(css, /grid-template-areas: "mode" "smart" "site" "side"/);
+test("full-page layouts prioritize the site and smart routing", () => {
+  assert.match(css, /grid-template-areas: "site site" "smart smart" "mode mode" "side side"/);
+  assert.match(css, /grid-template-areas: "site" "smart" "mode" "side"/);
   assert.match(css, /html\.full-page #overviewView #smartBetaMount \{[^}]*grid-area: smart/s);
 });
 
