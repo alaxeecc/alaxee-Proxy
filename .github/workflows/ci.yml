@@ -504,3 +504,19 @@ jobs:
             echo "::error title=Edge beta optional permission control::$details"
           fi
           exit "$status"
+
+  edge-permission-gesture-probe:
+    # Experimental capability gate. It uses a synthetic extension, not the
+    # product; failure means the proposed approach must not be shipped.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Probe worker permission request and popup lifetime in isolated Edge
+        env:
+          ALAXEE_PERMISSION_GESTURE_LAB: "1"
+          SMART_LAB_NO_SANDBOX: "1"
+        run: dbus-run-session -- xvfb-run -a node scripts/smart-beta-permission-gesture-lab.mjs /usr/bin/microsoft-edge

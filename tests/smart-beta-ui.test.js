@@ -27,8 +27,9 @@ test('smart panel keeps important controls visible while folding supporting deta
     const panel=byClass(mount,'smart-beta-panel'),setup=byClass(panel,'smart-beta-setup');
     const comparison=byClass(panel,'smart-beta-compare'),progress=byClass(panel,'smart-beta-progress'),management=byClass(panel,'smart-beta-management');
     const risk=byClass(panel,'smart-beta-risk'),riskDetail=byText(panel,'查看权限与风险详情');
+    const body=byClass(panel,'panel-body');assert.ok(body.children.indexOf(progress)<body.children.indexOf(comparison),'learning is shown before optional active tests');
     const summaryState=byClass(panel,'smart-beta-summary-state');
-    assert.equal(summaryState.textContent,'未开启');assert.equal(panel.open,false);
+    assert.equal(summaryState.textContent,'未开启');assert.equal(panel.tagName,'section','quick actions must not require expanding a disclosure');
     assert.equal(setup.hidden,false);assert.equal(comparison.hidden,true);assert.equal(risk.hidden,false);
     assert.match(risk.textContent,/InPrivate/);assert.match(risk.textContent,/请求观察权限/);assert.ok(riskDetail);
     assert.equal(progress.hidden,true);assert.equal(management.open,false);
@@ -36,8 +37,8 @@ test('smart panel keeps important controls visible while folding supporting deta
     assert.equal(setup.hidden,true);assert.equal(comparison.hidden,false);assert.equal(progress.hidden,false);assert.equal(progress.open,false);
     assert.equal(summaryState.textContent,'试用中');
     status={status:'active',observations:1,progress:{domains:2,proxySamples:1,directSamples:0,stuckDomains:2}};tick();
-    assert.match(JSON.stringify(progress.children),/无法开启直连试验/);
-    assert.match(JSON.stringify(progress.children),/手动应用直连建议/);
+    assert.match(JSON.stringify(progress.children),/默认不会仅因代理失败自动尝试直连/);
+    assert.match(JSON.stringify(progress.children),/当前没有可用的代理成功样本/);
     status={status:'active',memoryFailed:true};tick();assert.equal(summaryState.textContent,'试用中 · 保存失败');
     status={status:'active',sessionFailed:true};tick();assert.equal(summaryState.textContent,'试用中 · 保存失败');
     const state=find(panel,x=>x.attributes.role==='status' && x.className==='microcopy');
@@ -146,7 +147,7 @@ test('starting shows progress and keeps the saving choice fixed until the reques
     const start=byText(setup,'同意风险并开启试用'),saving=find(setup,x=>x.tagName==='input');
     const state=find(panel,x=>x.attributes.role==='status' && x.className==='microcopy');
     assert.equal(start.attributes['aria-describedby'],'smart-beta-risk');
-    assert.match(byClass(panel,'smart-beta-risk').textContent,/先开启并确认普通代理可用/);
+    assert.match(byClass(panel,'smart-beta-risk').textContent,/先确认普通代理可用/);
     saving.checked=true;start.click();assert.equal(state.textContent,'正在请求权限…');assert.equal(saving.disabled,true);
     saving.checked=false;permissionDone(true);assert.equal(state.textContent,'正在开启试用…');assert.equal(startMessage.saveLearning,true);
     tickStatus={status:'active',observations:0};startDone({status:'started'});
@@ -264,7 +265,7 @@ test('quality report shows aggregate partial observations without claiming overa
     const status={status:'active',progress:{domains:1},diagnostics:{proxySuccess:2,proxyFailure:1,directSuccess:1,directFailure:0,excludedCache:2,excludedHttp:1,excludedSize:3,excludedOther:0}};
     const mount=new Element('div');mountSmartBetaPanel(mount,{runtime:{lastError:null,sendMessage:(_m,done)=>done(status)},permissions:{}});
     const progress=byClass(mount,'smart-beta-progress');const text=JSON.stringify(progress.children);
-    assert.match(text,/代理成功 2、失败 1/);assert.match(text,/大小不可用 3/);assert.match(text,/不能据此判断整体收益/);
+    assert.match(text,/代理成功 2、失败 1/);assert.match(text,/大小不可用 3/);assert.match(text,/不能证明整体加速/);
   }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });
 
@@ -315,5 +316,55 @@ test('long evaluation is unavailable in the transient popup',()=>{
     const panel=byClass(mount,'smart-beta-compare');const button=byText(panel,'开始多时段评估（约两小时）');
     assert.equal(button.disabled,true);assert.ok(find(panel,x=>x.textContent.includes('请在完整设置页使用')));
     find(panel,x=>x.tagName==='input').checked=true;button.click();assert.ok(!sent.some(m=>m.type==='SMART_BETA_EVALUATE_WINDOW'));
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+
+test('automatic diagnosis uses learned groups and respects the failure-trial setting',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  try {
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
+    let tick;globalThis.setInterval=fn=>{tick=fn;return 1;};globalThis.clearInterval=()=>{};
+    let status={status:'active',proxyFailureTrialConsent:false,progress:{domains:14,cooldowns:6,stuckDomains:5,comparisonGroups:{total:0,directLower:0,proxyLower:0,similar:0}},diagnostics:{proxySuccess:870,proxyFailure:314,directSuccess:9,directFailure:18,excludedCache:3291,excludedHttp:27,excludedSize:1608,excludedOther:108}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,{runtime:{lastError:null,sendMessage:(_m,done)=>done(status)},permissions:{}});
+    const progress=byClass(mount,'smart-beta-progress');let text=JSON.stringify(progress.children);
+    assert.match(text,/暂时无法比较/);assert.match(text,/直连失败记录（18）多于成功记录（9）/);
+    assert.match(text,/默认不会仅因代理失败自动尝试直连/);assert.doesNotMatch(text,/失败率|已经加速/);
+    status={...status,proxyFailureTrialConsent:true,progress:{...status.progress,comparisonGroups:{total:3,directLower:1,proxyLower:1,similar:1}}};tick();
+    text=JSON.stringify(progress.children);assert.match(text,/已允许代理失败后尝试直连/);assert.doesNotMatch(text,/无法开启直连试验/);
+    assert.match(text,/已有 3 组可比较/);assert.match(text,/直连观测耗时较低 1 组/);
+    assert.match(text,/不能证明整体加速/);
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+
+test('optional manual test uses a disclosed public example only after explicit consent',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  try {
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
+    globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};const sent=[];
+    const mount=new Element('div');mountSmartBetaPanel(mount,{runtime:{lastError:null,sendMessage:(m,done)=>{sent.push(m);done({status:'active',progress:{}});}},permissions:{}});
+    const panel=byClass(mount,'smart-beta-compare'),input=find(panel,x=>x.tagName==='textarea');input.value='';
+    assert.ok(find(panel,x=>x.textContent.includes('留空时仅测试公共地址 https://example.com/')));
+    byText(panel,'开始对照测试').click();assert.ok(!sent.some(m=>m.type==='SMART_BETA_COMPARE'));
+    find(panel,x=>x.tagName==='input').checked=true;byText(panel,'开始对照测试').click();
+    assert.deepEqual(sent.find(m=>m.type==='SMART_BETA_COMPARE').targets,['https://example.com/']);
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+
+
+test('compact learning status reports group categories and cautions without requiring a disclosure',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  let tick,status={status:'active',progress:{comparisonGroups:{total:3,directLower:1,proxyLower:1,similar:1}},diagnostics:{directFailure:18,directSuccess:9}};
+  try{
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
+    globalThis.setInterval=fn=>{tick=fn;return 1;};globalThis.clearInterval=()=>{};
+    const api={runtime:{sendMessage:(_message,done)=>done(status)},permissions:{}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);
+    const panel=byClass(mount,'smart-beta-panel'),compact=byClass(panel,'smart-beta-compact-progress');
+    assert.equal(panel.tagName,'section');assert.equal(compact.hidden,false);
+    assert.match(compact.textContent,/直连较低 1 组，代理较低 1 组，差异不明显 1 组/);
+    assert.match(compact.textContent,/直连失败记录多于成功，原因未知/);
+    status={status:'active',progress:{comparisonGroups:{total:0}},diagnostics:{directFailure:1,directSuccess:0}};tick();
+    assert.match(compact.textContent,/样本不足/);assert.doesNotMatch(compact.textContent,/失败记录多于成功/);
+    status={status:'off'};tick();assert.equal(compact.hidden,true);
   }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });

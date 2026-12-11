@@ -3,15 +3,14 @@ import {createEvaluationRunner} from './smart-beta-evaluation.js';
 export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   if (!mount) return;
   const make=(tag,text,className)=>{const el=document.createElement(tag);if(text)el.textContent=text;if(className)el.className=className;return el;};
-  const panel=make('details',null,'smart-beta-panel');
-  const summary=make('summary',null,'section-heading compact-heading panel-summary');
+  const panel=make('section',null,'smart-beta-panel');
+  const summary=make('div',null,'section-heading compact-heading panel-summary');
   const summaryTitle=make('span','智能分流（试用）');
   const summaryState=make('span','状态读取中','smart-beta-summary-state');
   const summaryMeta=make('span',null,'summary-meta');
-  const chevron=make('span',null,'chevron');chevron.setAttribute('aria-hidden','true');
-  summaryMeta.append(summaryState,chevron);summary.append(summaryTitle,summaryMeta);
+  summaryMeta.append(summaryState);summary.append(summaryTitle,summaryMeta);
   const body=make('div',null,'panel-body');
-  const riskBrief=make('p','请先开启并确认普通代理可用。试用需要可选的网站访问和请求观察权限，会观察网站请求并可能直连；原有域名规则不生效。直连可能暴露真实地址，影响同域 POST 和 InPrivate，也不能保证立即回退。','smart-beta-risk');
+  const riskBrief=make('p','请先确认普通代理可用。开启需要网站访问和请求观察权限；可能直连并暴露真实地址，影响同域登录、支付及 InPrivate，原有域名规则不生效。','smart-beta-risk');
   riskBrief.id='smart-beta-risk';
   const warning=make('details',null,'smart-beta-details');
   warning.append(make('summary','查看权限与风险详情'));
@@ -35,7 +34,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const setup=make('div',null,'smart-beta-setup');
   const startActions=make('div',null,'backup-actions');
   const start=make('button','同意风险并开启试用','primary-button');start.type='button';start.setAttribute('aria-describedby','smart-beta-risk');
-  startActions.append(start);setup.append(memoryRow,memoryWarning,failureRow,failureWarning,startActions);
+  startActions.append(start);setup.append(startActions,memoryRow,memoryWarning,failureRow,failureWarning);
   const actions=make('div',null,'backup-actions');
   const stop=make('button','停止试用并恢复普通设置','secondary-button');stop.type='button';
   const revoke=make('button','撤销观察权限','secondary-button');revoke.type='button';
@@ -51,13 +50,14 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const failureToggleNote=make('p','开启后，代理连不通的网站会被允许直连试验，可能绕过代理暴露真实地址；若代理整体故障，大量网站都可能被尝试直连。默认关闭，可随时切换；切换本身不改变任何域名的路线。','microcopy');
   management.append(failureToggleRow,failureToggleNote);
   const state=make('p','读取试用状态中','microcopy');state.id='smart-beta-statusline';state.setAttribute('role','status');state.setAttribute('aria-live','polite');
+  const compactProgress=make('p','', 'smart-beta-compact-progress');
   const progress=make('div',null,'smart-beta-progress');progress.hidden=true;
   const progressBody=make('div');progress.append(make('strong','学习进度'),progressBody);
   const comparePanel=make('div',null,'smart-beta-compare');
   comparePanel.append(make('strong','直连与代理对比（手动）'));
   comparePanel.append(make('p','同一地址直连、代理各测 3 次。测试会切换整个浏览器代理，可能影响其他页面及 InPrivate；直连可能暴露真实地址。请关闭其他页面。跳转、超时或响应超限会记为失败。'));
-  const targetLabel=make('label','测试地址（每行一个，最多三个）');targetLabel.htmlFor='smart-beta-targets';
-  const targets=make('textarea');targets.id='smart-beta-targets';targets.rows=2;targets.placeholder='https://example.com/';targets.spellcheck=false;
+  const targetLabel=make('label','测试地址（可留空；默认 example.com）');targetLabel.htmlFor='smart-beta-targets';
+  const targets=make('textarea');targets.id='smart-beta-targets';targets.rows=2;targets.placeholder='留空使用 https://example.com/，或每行填写一个地址（最多三个）';targets.spellcheck=false;
   const compareRow=make('label',null,'check-row');
   const compareConsent=make('input');compareConsent.type='checkbox';
   const compareCheck=make('span',null,'custom-check');compareCheck.setAttribute('aria-hidden','true');
@@ -71,8 +71,8 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const evaluationResult=make('p','尚未开始多时段评估。','microcopy');evaluationResult.setAttribute('role','status');
   compareActions.append(compareButton,cancelButton,evaluateButton,cancelEvaluation);
   const compareResult=make('div','先开启智能试用并确保普通代理可用，再手动开始测试。','smart-beta-compare-result');compareResult.setAttribute('role','status');
-  comparePanel.append(targetLabel,targets,compareRow,compareActions,compareResult,evaluationNotice,evaluationResult);
-  body.append(state,riskBrief,setup,actions,comparePanel,progress,management,warning);panel.append(summary,body);mount.append(panel);
+  comparePanel.append(targetLabel,targets,make('p','留空时仅测试公共地址 https://example.com/；它不代表所有网站。可填写最多三个自己的 HTTPS 测试地址。','microcopy'),compareRow,compareActions,compareResult,evaluationNotice,evaluationResult);
+  body.append(state,riskBrief,setup,actions,compactProgress,progress,comparePanel,management,warning);panel.append(summary,body);mount.append(panel);
   const labels={off:'试用未开启。',active:'试用已开启；图标状态可能显示未知，不代表实际网络出口。',starting:'正在开启试用。',stopping:'正在停止试用。',recovering:'正在检查上次的代理设置。',
     'recovery-required':'试用已停止或状态不确定。请检查代理设置；可点击停止重试恢复。如仍有冲突，请检查控制权，再手动切换普通模式。'};
   let busy=false, alive=true, lastStatus=null, notice='', reapplyFailure='', failureTogglePending=false;
@@ -82,9 +82,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   function display(result){const status=result?.status;
     const summaryLabels={off:'未开启',active:'试用中',starting:'开启中',stopping:'停止中',recovering:'恢复检查中','recovery-required':'需检查设置'};
     summaryState.textContent=status==='active' && (result?.memoryFailed || result?.sessionFailed) ? '试用中 · 保存失败' : (summaryLabels[status]??'状态未知');
-    // State legibility: a coloured dot and text in the summary, and an accent
-    // border on the panel, so "is it on?" is answerable at a glance - collapsed,
-    // expanded, or from the corner of the eye while doing something else.
+    // State remains visible without opening another panel.
     summaryState.className='smart-beta-summary-state'+(status==='active'?' is-active':status==='off'?' is-off':['starting','stopping','recovering','recovery-required'].includes(status)?' is-warn':'');
     panel.className='smart-beta-panel'+(status==='active'?' is-active':'');
     currentEvaluationEpoch=status==='active' && typeof result?.evaluationEpoch==='string'?result.evaluationEpoch:null;
@@ -104,25 +102,36 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     // user's change round-trip finished - that flash-and-revert looked broken.
     if(!failureTogglePending) failureToggle.checked=result?.proxyFailureTrialConsent===true;
     failureToggle.disabled=busy || failureTogglePending;
+    compactProgress.hidden=!(active && p);
+    const safeCount=n=>Number.isSafeInteger(n)&&n>=0?n:0;
+    const groups=p?.comparisonGroups, diagnostics=result?.diagnostics;
+    compactProgress.textContent=safeCount(groups?.total)>0
+      ? `学习样本：直连较低 ${safeCount(groups.directLower)} 组，代理较低 ${safeCount(groups.proxyLower)} 组，差异不明显 ${safeCount(groups.similar)} 组；仅供参考。`
+      : '学习中：同组样本不足，暂无法比较。';
+    if(safeCount(diagnostics?.directFailure)>=3 && safeCount(diagnostics?.directFailure)>safeCount(diagnostics?.directSuccess))
+      compactProgress.textContent+=' 直连失败记录多于成功，原因未知。';
     progress.hidden=!(active && p);
     if(!progress.hidden) {
       const count=n=>Number.isSafeInteger(n)&&n>=0?n:0;
       progressBody.replaceChildren(
         make('p',`策略记录：${count(p.domains)} 个域名；单组可比较样本：代理 ${count(p.proxySamples)}/3，直连 ${count(p.directSamples)}/3。`),
         make('p',`策略阶段：${count(p.trials)} 个域名直连试验中，${count(p.decisions)} 个域名暂定直连，${count(p.cooldowns)} 个域名冷却中。${result.updating?' 配置更新中。':''}`),
-        ...(p.stuckDomains>0?[make('p',`有 ${count(p.stuckDomains)} 个域名经代理没有任何成功样本，无法开启直连试验，页面可能持续超时；可在下方对照测试确认后手动应用直连建议，或在「权限与数据管理」中开启『代理失败时允许直连试验』风险选项。`)]:[]),
+        ...(p.stuckDomains>0?[make('p',`有 ${count(p.stuckDomains)} 个域名当前没有可用的代理成功样本，可能无法正常访问。${result.proxyFailureTrialConsent===true?'已允许代理失败后尝试直连，是否试验仍取决于失败次数和冷却状态。':'默认不会仅因代理失败自动尝试直连。'}`)]:[]),
+        make('p',p.comparisonGroups?.total>0
+          ? `已有 ${count(p.comparisonGroups.total)} 组可比较的学习样本：直连观测耗时较低 ${count(p.comparisonGroups.directLower)} 组，代理较低 ${count(p.comparisonGroups.proxyLower)} 组，差异不明显 ${count(p.comparisonGroups.similar)} 组。`
+          : '学习中的两条路线尚没有足够的同组样本，暂时无法比较。'),
         make('p', p.timing && [p.timing.proxyCount,p.timing.directCount,p.timing.proxyMedianMs,p.timing.directMedianMs].every(Number.isSafeInteger)
           ? `同组成功请求耗时中位数：代理 ${p.timing.proxyMedianMs} 毫秒（${p.timing.proxyCount} 条），直连 ${p.timing.directMedianMs} 毫秒（${p.timing.directCount} 条）。`
           : '耗时对比：同组两条路线各需至少 3 个成功样本，目前数据不足。'),
-        make('p','这是请求事件耗时，不是页面加载时间；不含失败、缓存或重定向，路线是推测的。不同请求、时间和服务器负载会影响对比，不能判断整体体验是否改善。'),
-        make('p','仅显示本地内存中的策略估计，不含网址；不同域名及资源不能直接累计。不是实际出口、加速效果或隐私安全的证明。')
+        make('p','仅比较同域名、类型和大小范围内的成功请求；组数不是域名数。请求和时间可能不同、路线是推测的，结果只能反映样本，不能证明整体加速或实际出口。')
       );
     }
-    const diagnostics=result?.diagnostics;
     if(!progress.hidden && diagnostics) {
       const n=key=>Number.isSafeInteger(diagnostics[key]) && diagnostics[key]>=0?diagnostics[key]:0;
+      if(n('directFailure')>=3 && n('directFailure')>n('directSuccess'))
+        progressBody.append(make('p',`本次观察中直连失败记录（${n('directFailure')}）多于成功记录（${n('directSuccess')}）；可留意网站是否异常，暂时无法确定原因或实际路线。`));
       progressBody.append(make('p',`本次观察（后台重启后清零）：代理成功 ${n('proxySuccess')}、失败 ${n('proxyFailure')}；直连成功 ${n('directSuccess')}、失败 ${n('directFailure')}。未用于学习：缓存 ${n('excludedCache')}、HTTP 非成功 ${n('excludedHttp')}、大小不可用 ${n('excludedSize')}、其他 ${n('excludedOther')}。`),
-        make('p','仅统计通过隐私和关联检查的部分事件；重定向和未匹配请求未计入，路线是推测的，不能据此判断整体收益。'));
+        make('p','仅统计通过检查的部分事件，不包含所有浏览请求；重定向和未匹配请求未计入。'));
     }
     const evaluating=evaluationRunner?.running===true;
     const comparing=comparePending || result?.comparing===true || evaluating;
@@ -169,10 +178,11 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
       refresh();
     });
   });
+  function selectedTargets(){const items=targets.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);return items.length?items:['https://example.com/'];}
   evaluateButton.addEventListener('click',()=>{
     if(evaluationRunner?.running || comparePending || lastStatus!=='active' || !currentEvaluationEpoch || !document.documentElement?.classList?.contains('full-page'))return;
     if(!compareConsent.checked){evaluationResult.textContent='请先确认测试地址安全，并接受代理切换与直连风险。';return;}
-    const fixedTargets=targets.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+    const fixedTargets=selectedTargets();
     evaluationEpoch=currentEvaluationEpoch;const token=evaluationEpoch;
     evaluationRunner=createEvaluationRunner({
       runWindow:()=>new Promise((resolve,reject)=>send({type:'SMART_BETA_EVALUATE_WINDOW',targets:fixedTargets,consent:true,epoch:token},result=>{
@@ -197,7 +207,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   cancelEvaluation.addEventListener('click',()=>evaluationRunner?.cancel());
   compareButton.addEventListener('click',()=>{
     if(!compareConsent.checked){compareResult.textContent='请先确认对照测试的请求与代理切换风险。';return;}
-    const lines=targets.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+    const lines=selectedTargets();
     const request=++compareSequence;comparePending=true;cancelPending=false;resultShown=false;targets.disabled=true;compareConsent.disabled=true;
     compareButton.disabled=true;compareButton.hidden=true;cancelButton.disabled=false;cancelButton.hidden=false;compareResult.textContent='对照测试进行中，请勿关闭此面板或更改代理；可点击取消。';
     send({type:'SMART_BETA_COMPARE',targets:lines,consent:true},result=>{

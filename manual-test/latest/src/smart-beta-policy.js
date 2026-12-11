@@ -258,12 +258,12 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
   }
   // Aggregate only: no hostnames, resource types, sizes or individual timings
   // leave the policy. The best group is not representative of all browsing.
-  // stuckDomains counts hosts that have only ever failed through the proxy:
-  // without a successful proxy sample a direct trial can never start, so such
-  // hosts stay on the proxy and their pages keep timing out. A count only - no
-  // host is named and no route is changed because of it.
+  // stuckDomains counts hosts with proxy failures but no *currently retained*
+  // comparable proxy successes. Old groups may have been cleared on failure;
+  // opt-in failure trials can still be attempted after thresholds/cooldown.
+  // This is not proof that a page failed or that a host never succeeded.
   function summary(context, now) {
-    const result={domains:0,proxySamples:0,directSamples:0,trials:0,decisions:0,cooldowns:0,stuckDomains:0};
+    const result={domains:0,proxySamples:0,directSamples:0,trials:0,decisions:0,cooldowns:0,stuckDomains:0,comparisonGroups:{total:0,directLower:0,proxyLower:0,similar:0}};
     if (!activate(context,now)) return result;
     let best=null;
     for (const record of records.values()) {
@@ -274,6 +274,16 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
       if (record.route==='proxy' && ![...record.groups.values()].some(g=>g.proxy.length>0) &&
           [...record.outcomes.values()].some(o=>o.proxy.some(s=>!s.success))) result.stuckDomains++;
       for (const group of record.groups.values()) {
+        // Descriptive counts of groups with enough success-only samples. These
+        // are not independent same-resource pairs, route proof, reliability,
+        // or a causal score. A host may contribute more than one group.
+        if(group.proxy.length>=MIN_SAMPLES && group.direct.length>=MIN_SAMPLES){
+          const p=median(group.proxy.map(s=>s.ms)),d=median(group.direct.map(s=>s.ms));
+          result.comparisonGroups.total++;
+          if(p-d>=100 && d<=p*0.8) result.comparisonGroups.directLower++;
+          else if(d-p>=100 && p<=d*0.8) result.comparisonGroups.proxyLower++;
+          else result.comparisonGroups.similar++;
+        }
         const proxySamples=Math.min(MIN_SAMPLES,group.proxy.length);
         const directSamples=Math.min(MIN_SAMPLES,group.direct.length);
         if (proxySamples>result.proxySamples || (proxySamples===result.proxySamples && directSamples>result.directSamples)) {

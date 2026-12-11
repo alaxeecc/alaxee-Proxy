@@ -300,10 +300,10 @@ test('PAC wall-clock expiry is not monotonic if the system clock rolls back', ()
 
 test('privacy-preserving summary reports one comparable group and timed phases', () => {
   const lab=createSmartBetaPolicy();
-  assert.deepEqual(lab.summary(context,base),{domains:0,proxySamples:0,directSamples:0,trials:0,decisions:0,cooldowns:0,stuckDomains:0});
+  assert.deepEqual(lab.summary(context,base),{domains:0,proxySamples:0,directSamples:0,trials:0,decisions:0,cooldowns:0,stuckDomains:0,comparisonGroups:{total:0,directLower:0,proxyLower:0,similar:0}});
   baseline(lab);
   let report=lab.summary(context,base+3);
-  assert.deepEqual(report,{domains:1,proxySamples:3,directSamples:0,trials:0,decisions:0,cooldowns:0,stuckDomains:0});
+  assert.deepEqual(report,{domains:1,proxySamples:3,directSamples:0,trials:0,decisions:0,cooldowns:0,stuckDomains:0,comparisonGroups:{total:0,directLower:0,proxyLower:0,similar:0}});
   assert.equal(JSON.stringify(report).includes(host),false);
   assert.equal(lab.startTrial(host,context,base+100),true);
   assert.equal(lab.summary(context,base+100).trials,1);
@@ -439,4 +439,32 @@ test('measured direct choice is not revived by saved learning',()=>{
   const data=p.exportLearning(context,base+1),restored=createSmartBetaPolicy();
   assert.equal(restored.importLearning(data,context,base+2),true);
   assert.equal(restored.route(host,context,base+2),'proxy');
+});
+
+test('group comparison summarizes existing samples without changing routes or revealing hosts',()=>{
+  const lab=createSmartBetaPolicy();let time=base;
+  const train=(target,proxyMs,directMs)=>{
+    for(let i=0;i<3;i++)assert.equal(lab.observe(sample('proxy',{host:target,durationMs:proxyMs}),context,time++),true);
+    for(let i=0;i<3;i++){
+      time+=INTERVAL_MS;assert.equal(lab.startTrial(target,context,time),true);
+      assert.equal(lab.observe(sample('direct',{host:target,durationMs:directMs}),context,++time),true);
+    }
+  };
+  train('faster-direct.example.com',500,100);
+  train('faster-proxy.example.com',100,500);
+  train('close.example.com',500,450);
+  const hosts=['faster-direct.example.com','faster-proxy.example.com','close.example.com'];
+  const routes=hosts.map(h=>lab.route(h,context,time));
+  const summary=lab.summary(context,time);
+  assert.deepEqual(summary.comparisonGroups,{total:3,directLower:1,proxyLower:1,similar:1});
+  assert.deepEqual(hosts.map(h=>lab.route(h,context,time)),routes,'summary is observational');
+  assert.doesNotMatch(JSON.stringify(summary),/faster-direct|faster-proxy|close\.example/);
+});
+
+test('group comparison is empty for incomplete samples and after data expiry',()=>{
+  const lab=createSmartBetaPolicy();baseline(lab);
+  assert.deepEqual(lab.summary(context,base+3).comparisonGroups,{total:0,directLower:0,proxyLower:0,similar:0});
+  trial(lab,base+100);trial(lab,base+100+INTERVAL_MS);trial(lab,base+100+2*INTERVAL_MS);
+  assert.equal(lab.summary(context,base+101+2*INTERVAL_MS).comparisonGroups.total,1);
+  assert.equal(lab.summary(context,base+25*60*60*1000).comparisonGroups.total,0);
 });

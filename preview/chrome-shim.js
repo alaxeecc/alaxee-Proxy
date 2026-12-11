@@ -21,6 +21,7 @@
   // ?sync=1 seeds an enabled sync record so the sync panel can be reviewed without
   // clicking through the privacy block every time; ?rules=N fills the rule list so
   // long-list behaviour (scrolling, grouping, search) can be seen.
+  const seedSmart = params.get("smartPreview") === "1"; // Simulated status; never runs a test.
   const seedSync = params.get("sync") === "1";
   const seedRules = Number(params.get("rules") ?? 0);
   const initialSettings = params.get("settings")
@@ -123,8 +124,15 @@
       sendMessage: (message, callback) => {
         if (message?.type === "MANUAL_PROXY_WRITE") {
           proxyModes.set({value:message.value}, () => callback?.({status:"applied"}));
-        } else if (message?.type === "SMART_BETA_STATUS" || message?.type === "SMART_BETA_STOP") callback?.({status:"off"});
-        else if (message?.type === "SMART_BETA_START") callback?.({status:"permission-required"});
+        } else if (message?.type === "SMART_BETA_STATUS" && seedSmart) callback?.({
+          status:"active", proxyFailureTrialConsent:false,
+          progress:{domains:14,proxySamples:3,directSamples:0,trials:0,decisions:0,cooldowns:6,stuckDomains:5,
+            comparisonGroups:{total:0,directLower:0,proxyLower:0,similar:0}},
+          diagnostics:{proxySuccess:870,proxyFailure:314,directSuccess:9,directFailure:18,
+            excludedCache:3291,excludedHttp:27,excludedSize:1608,excludedOther:108}
+        });
+        else if (message?.type === "SMART_BETA_STATUS" || message?.type === "SMART_BETA_STOP") callback?.({status:"off"});
+        else if (message?.type === "SMART_BETA_START_AFTER_PERMISSION" || message?.type === "SMART_BETA_START") callback?.({status:"permission-required"});
         else callback?.({ok:true});
       },
       onMessage: { addListener() {} },

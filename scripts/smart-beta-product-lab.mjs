@@ -365,7 +365,7 @@ try {
   // evaluate; race each probe and treat a stall as the expected failure.
   const attempt=n=>evaluate(probe.session,`Promise.race([fetch(${JSON.stringify(`${stuckUrl}?n=${n}`)},{mode:'no-cors',cache:'no-store'}).then(()=>'LOADED',()=> 'FAILED'),new Promise(r=>setTimeout(()=>r('FAILED'),8000))])`);
   for(let i=1;i<=3;i++)if(await attempt(i)!=='FAILED')throw new Error('代理下线后请求未失败');
-  await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-progress')?.textContent.includes('经代理没有任何成功样本')"),'卡死域名提示',30000);
+  await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-progress')?.textContent.includes('当前没有可用的代理成功样本')"),'卡死域名提示',30000);
   const routeInPac=()=>evaluate(fixture.session,`chrome.proxy.settings.get({incognito:false}).then(s=>s.value?.pacScript?.data?.includes(${JSON.stringify('"route.alaxee.test":')})===true)`);
   await evaluate(panel.session,"(()=>{document.querySelector('.smart-beta-management input').click();return true})()",true);
   await until(()=>evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.proxyFailureTrialConsent===true)"),'风险选项生效');

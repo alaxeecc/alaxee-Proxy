@@ -120,7 +120,7 @@ test('status reports aggregate phase without leaking host or URL and clears on s
     for(let i=0;i<10;i++)await delay();
   }
   const state=await f.integration.handle({type:'SMART_BETA_STATUS'});
-  assert.deepEqual(state.progress,{domains:1,proxySamples:3,directSamples:0,trials:1,decisions:0,cooldowns:0,stuckDomains:0});
+  assert.deepEqual(state.progress,{domains:1,proxySamples:3,directSamples:0,trials:1,decisions:0,cooldowns:0,stuckDomains:0,comparisonGroups:{total:0,directLower:0,proxyLower:0,similar:0}});
   assert.equal(JSON.stringify(state).includes('route.example'),false);
   assert.equal(JSON.stringify(state).includes('secret'),false);
   await f.integration.handle({type:'SMART_BETA_STOP'});
