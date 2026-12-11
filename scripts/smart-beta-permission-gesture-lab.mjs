@@ -28,7 +28,7 @@ try {
   await writeFile(join(dir,'page.js'),`document.querySelector('#probe').addEventListener('click',()=>chrome.runtime.sendMessage({type:'probe'},()=>void chrome.runtime.lastError));`);
   const args=['--disable-gpu','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--disable-sync','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',`--user-data-dir=${join(dir,'profile')}`,`--disable-extensions-except=${dir}`,`--load-extension=${dir}`,'--remote-debugging-port=0','--remote-allow-origins=*','about:blank'];
   if(process.env.SMART_LAB_NO_SANDBOX==='1')args.push('--no-sandbox');
-  child=spawn(binary,args,{stdio:['ignore','ignore','pipe'],env:{PATH:process.env.PATH??'/usr/bin:/bin',HOME:dir,LANG:'C',DISPLAY:process.env.DISPLAY,...(process.env.XAUTHORITY?{XAUTHORITY:process.env.XAUTHORITY}:{})}});
+  child=spawn(binary,args,{detached:true,stdio:['ignore','ignore','pipe'],env:{PATH:process.env.PATH??'/usr/bin:/bin',HOME:dir,LANG:'C',DISPLAY:process.env.DISPLAY,...(process.env.XAUTHORITY?{XAUTHORITY:process.env.XAUTHORITY}:{})}});
   const url=await timeout(new Promise((resolve,reject)=>{let logs='';child.stderr.on('data',d=>{logs+=d;const m=/DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[^\s]+)/.exec(logs);if(m)resolve(m[1]);});child.once('error',reject);child.once('exit',()=>reject(new Error('临时浏览器退出 '+logs.slice(-500))));}),60000,'浏览器启动超时');
   ws=new WebSocket(url);await timeout(new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true});}),10000,'CDP 连接超时');
   let seq=0;const pending=new Map();ws.addEventListener('message',event=>{const m=JSON.parse(String(event.data)),p=pending.get(m.id);if(!p)return;pending.delete(m.id);m.error?p.reject(new Error(m.error.message)):p.resolve(m.result);});
@@ -78,6 +78,14 @@ try {
   if(popupResult.ok!==true || popupResult.error)throw new Error('真实扩展弹窗未可靠授权：'+JSON.stringify(popupResult));
   if(!await evalIn(observer,"chrome.permissions.contains({permissions:['webRequest'],origins:['https://probe.example/*']})"))throw new Error('弹窗授权后浏览器未授予权限');
   console.log('隔离能力验证通过：拒绝不授权；请求页关闭后后台仍能收到授权；真实扩展弹窗可完成后台授权。');
+} catch(error) {
+  console.error('探测失败：'+(error?.stack??String(error)));process.exitCode=1;
 } finally {
-  try{ws?.close();}catch{}if(child){child.kill('SIGTERM');await Promise.race([new Promise(r=>child.once('exit',r)),wait(5000)]);}if(dir)await rm(dir,{recursive:true,force:true});
+  try{ws?.close();}catch{}
+  if(child){
+    try{process.kill(-child.pid,'SIGTERM');}catch{}
+    if(child.exitCode===null)await Promise.race([new Promise(r=>child.once('exit',r)),wait(5000)]);
+    try{process.kill(-child.pid,'SIGKILL');}catch{}
+  }
+  if(dir)try{await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200});}catch(error){console.error('临时目录清理失败：'+error.message);process.exitCode=1;}
 }
