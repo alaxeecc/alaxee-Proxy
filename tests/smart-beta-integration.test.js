@@ -5,7 +5,7 @@ import {buildChromeProxyConfig} from '../src/core.js';
 
 function setup({granted=false,mode='proxy',saveFails=false}={}) {
   let settings={mode,scheme:'http',host:'127.0.0.1',port:'7890',whitelist:[],blacklist:[]};
-  let proxy=buildChromeProxyConfig(settings), session={},permission=granted, integration, control='controlled_by_this_extension', writeFails=false;
+  let proxy=buildChromeProxyConfig(settings), session={},permission=granted, integration, control='controlled_by_this_extension', writeFails=false, permissionCallback=null, permissionRequests=0;
   const events={};
   for(const name of ['onBeforeRequest','onHeadersReceived','onBeforeRedirect','onCompleted','onErrorOccurred']) {
     const listeners=new Set();events[name]={addListener(fn){listeners.add(fn);},removeListener(fn){listeners.delete(fn);},emit(d){for(const fn of listeners)fn(d);},get size(){return listeners.size;}};
@@ -13,11 +13,11 @@ function setup({granted=false,mode='proxy',saveFails=false}={}) {
   const api={webRequest:events,proxy:{settings:{async get(){return {levelOfControl:control,value:structuredClone(proxy)};},
     async set({value}){if(writeFails)throw Error('proxy write blocked');proxy=structuredClone(value);integration?.proxyChanged();}}},
     storage:{local:{async get(){return {settings};},async set(value){if(saveFails)throw Error('storage failed');settings=structuredClone(value.settings);}},session:{async get(key){return {[key]:structuredClone(session[key])};},async set(value){session={...session,...structuredClone(value)};},async remove(key){delete session[key];}}},
-    permissions:{async contains(){return permission;}},tabs:{async get(id){return {id,incognito:id!==1};}}};
+    permissions:{async contains(){return permission;},request(_spec,callback){permissionRequests++;permissionCallback=callback;}},tabs:{async get(id){return {id,incognito:id!==1};}}};
   integration=setupSmartBeta(api);
   // A reboot builds a fresh adapter over the same fake storage and proxy: the
   // runtime memory of an MV3 worker restart is lost, the stores survive.
-  return {api,events,get integration(){return integration;},reboot(){integration=setupSmartBeta(api);return integration;},get settings(){return settings;},set control(v){control=v;},set writeFails(v){writeFails=v;},get proxy(){return proxy;},set proxy(v){proxy=v;},grant(){permission=true;},deny(){permission=false;},get session(){return session;}};
+  return {api,events,get integration(){return integration;},reboot(){integration=setupSmartBeta(api);return integration;},get settings(){return settings;},set control(v){control=v;},set writeFails(v){writeFails=v;},get proxy(){return proxy;},set proxy(v){proxy=v;},grant(){permission=true;},deny(){permission=false;},decidePermission(granted){permission=granted;const callback=permissionCallback;permissionCallback=null;callback(granted);},get permissionRequests(){return permissionRequests;},get session(){return session;}};
 }
 const event={url:'https://route.example/a?secret=1',method:'GET',tabId:1,type:'image',requestId:'1',timeStamp:100};
 function delay(){return new Promise(resolve=>setImmediate(resolve));}
@@ -273,4 +273,72 @@ test('evaluation session token changes after restart and old windows cannot be s
   assert.equal(after.status,'active');assert.notEqual(after.evaluationEpoch,before.evaluationEpoch);
   const result=await f.integration.handle({type:'SMART_BETA_EVALUATE_WINDOW',targets:['https://example.com/'],consent:true,epoch:before.evaluationEpoch});
   assert.equal(result.status,'not-ready');
+});
+
+
+test('a click requests permission synchronously and continues without the popup',async()=>{
+  const f=setup();await f.integration.handle({type:'SMART_BETA_STATUS'});
+  const request=f.integration.requestStart({consent:true,directTrialConsent:true});
+  assert.equal(f.permissionRequests,1,'must request during the message listener gesture');
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).status,'starting');
+  assert.equal((await f.integration.requestStart({consent:true,directTrialConsent:true})).status,'not-ready');
+  f.decidePermission(true);
+  assert.equal((await request).status,'started');
+  const state=await f.integration.handle({type:'SMART_BETA_STATUS'});
+  assert.equal(state.status,'active');assert.equal(state.proxyFailureTrialConsent,false);
+  await f.integration.handle({type:'SMART_BETA_STOP'});
+});
+
+test('denial does not start and remains visible when the popup reopens',async()=>{
+  const f=setup();await f.integration.handle({type:'SMART_BETA_STATUS'});const before=structuredClone(f.proxy);
+  const request=f.integration.requestStart({consent:true,directTrialConsent:true});f.decidePermission(false);
+  assert.equal((await request).status,'permission-denied');
+  const state=await f.integration.handle({type:'SMART_BETA_STATUS'});
+  assert.equal(state.status,'off');assert.equal(state.startError,'permission-denied');assert.deepEqual(f.proxy,before);
+});
+
+test('stop or changed settings cancel an open permission request even if granted later',async()=>{
+  for(const action of ['stop','settings','remove','manual','proxy']){
+    const f=setup();await f.integration.handle({type:'SMART_BETA_STATUS'});const before=structuredClone(f.proxy);
+    const request=f.integration.requestStart({consent:true,directTrialConsent:true});
+    if(action==='stop')await f.integration.handle({type:'SMART_BETA_STOP'});
+    if(action==='settings')f.integration.settingsChanged();
+    if(action==='remove')f.integration.permissionsRemoved();
+    if(action==='proxy')f.integration.proxyChanged();
+    if(action==='manual')await f.integration.handle({type:'MANUAL_PROXY_WRITE'});
+    f.decidePermission(true);assert.equal((await request).status,'cancelled',action);
+    assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).status,'off',action);assert.deepEqual(f.proxy,before,action);
+  }
+});
+
+test('permission request rejects missing consent and fails safely when browser API throws',async()=>{
+  const f=setup();await f.integration.handle({type:'SMART_BETA_STATUS'});
+  assert.equal((await f.integration.requestStart({consent:true})).status,'consent-required');assert.equal(f.permissionRequests,0);
+  f.api.permissions.request=()=>{throw Error('no gesture');};
+  assert.equal((await f.integration.requestStart({consent:true,directTrialConsent:true})).status,'permission-request-failed');
+  const state=await f.integration.handle({type:'SMART_BETA_STATUS'});assert.equal(state.status,'off');assert.equal(state.startError,'permission-request-failed');
+});
+
+test('successful permission cannot bypass proxy mode or persist a pending intent',async()=>{
+  const f=setup({mode:'direct'});await f.integration.handle({type:'SMART_BETA_STATUS'});const before=structuredClone(f.proxy);
+  const request=f.integration.requestStart({consent:true,directTrialConsent:true,proxyFailureTrialConsent:false});
+  assert.deepEqual(f.session,{});f.decidePermission(true);
+  assert.equal((await request).status,'proxy-mode-required');
+  const state=await f.integration.handle({type:'SMART_BETA_STATUS'});assert.equal(state.status,'off');assert.equal(state.startError,'proxy-mode-required');assert.deepEqual(f.proxy,before);
+});
+
+test('worker restart does not retain a pending permission intent',async()=>{
+  const f=setup();await f.integration.handle({type:'SMART_BETA_STATUS'});
+  void f.integration.requestStart({consent:true,directTrialConsent:true});
+  assert.deepEqual(f.session,{});
+  f.reboot();f.grant();f.integration.permissionsAdded();
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).status,'off');
+});
+
+test('callback API errors fail closed without starting the proxy',async()=>{
+  const f=setup();await f.integration.handle({type:'SMART_BETA_STATUS'});const before=structuredClone(f.proxy);
+  f.api.runtime={lastError:{message:'gesture unavailable'}};
+  const request=f.integration.requestStart({consent:true,directTrialConsent:true});f.decidePermission(true);
+  assert.equal((await request).status,'permission-denied');
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).status,'off');assert.deepEqual(f.proxy,before);
 });

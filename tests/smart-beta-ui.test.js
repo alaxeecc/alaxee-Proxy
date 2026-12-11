@@ -112,47 +112,36 @@ test('comparison locks inputs and clears stale results on edits or stop',()=>{
   }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });
 
-test('one explicit start click requests permission and keeps learning storage opt-in',()=>{
+test('one explicit click delegates permission and start with opt-in defaults',()=>{
   const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
   try {
     globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
     globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};
-    let granted=false, status={status:'off'}, requests=0;const starts=[];
-    const api={runtime:{lastError:null,sendMessage:(message,done)=>{
-      if(message.type==='SMART_BETA_START'){starts.push(message);status={status:'active'};done({status:'started'});}
-      else if(message.type==='SMART_BETA_STOP'){status={status:'off'};done(status);}
-      else done(status);
-    }},permissions:{request:(permission,done)=>{requests++;assert.deepEqual(permission,{permissions:['webRequest'],origins:['<all_urls>']});done(granted);}}};
-    const mount=new Element('div');mountSmartBetaPanel(mount,api);
-    const panel=byClass(mount,'smart-beta-panel'),setup=byClass(panel,'smart-beta-setup');
-    const start=byText(setup,'同意风险并开启试用');const saving=find(setup,x=>x.tagName==='input');
-    assert.equal(saving.checked,false);assert.equal(starts.length,0);
-    start.click();assert.equal(requests,1);assert.equal(starts.length,0,'denying permission must not start');
-    granted=true;start.click();assert.equal(requests,2);assert.equal(starts[0].consent,true);assert.equal(starts[0].directTrialConsent,true);assert.equal(starts[0].saveLearning,false);
-    byText(panel,'停止试用并恢复普通设置').click();saving.checked=true;start.click();assert.equal(starts[1].saveLearning,true);
-  } finally {for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+    const messages=[];let finish;
+    const api={runtime:{lastError:null,sendMessage:(message,done)=>{messages.push(message);if(message.type==='SMART_BETA_REQUEST_START')finish=done;else done({status:'off'});}},permissions:{request:()=>assert.fail('popup must not own permission callback')}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);const panel=byClass(mount,'smart-beta-panel'),setup=byClass(panel,'smart-beta-setup');
+    const start=byText(setup,'同意风险并开启试用'),saving=find(setup,x=>x.tagName==='input');
+    assert.equal(saving.checked,false);start.click();start.click();
+    const requests=messages.filter(m=>m.type==='SMART_BETA_REQUEST_START');assert.equal(requests.length,1);
+    assert.deepEqual(requests[0],{type:'SMART_BETA_REQUEST_START',consent:true,directTrialConsent:true,saveLearning:false,proxyFailureTrialConsent:false});
+    assert.equal(saving.disabled,true);finish({status:'permission-denied'});assert.equal(saving.disabled,false);
+    const state=find(panel,x=>x.id==='smart-beta-statusline');assert.match(state.textContent,/未获得权限/);
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });
 
-test('starting shows progress and keeps the saving choice fixed until the request completes',()=>{
+test('starting keeps chosen saving option fixed until the worker finishes',()=>{
   const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
-  try {
+  try{
     globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
     globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};
-    let permissionDone,startDone,startMessage,tickStatus={status:'off'};
-    const api={runtime:{lastError:null,sendMessage:(message,done)=>{
-      if(message.type==='SMART_BETA_START'){startMessage=message;startDone=done;} else done(tickStatus);
-    }},permissions:{request:(_permission,done)=>{permissionDone=done;}}};
-    const mount=new Element('div');mountSmartBetaPanel(mount,api);
-    const panel=byClass(mount,'smart-beta-panel'),setup=byClass(panel,'smart-beta-setup');
-    const start=byText(setup,'同意风险并开启试用'),saving=find(setup,x=>x.tagName==='input');
-    const state=find(panel,x=>x.attributes.role==='status' && x.className==='microcopy');
-    assert.equal(start.attributes['aria-describedby'],'smart-beta-risk');
-    assert.match(byClass(panel,'smart-beta-risk').textContent,/先确认普通代理可用/);
-    saving.checked=true;start.click();assert.equal(state.textContent,'正在请求权限…');assert.equal(saving.disabled,true);
-    saving.checked=false;permissionDone(true);assert.equal(state.textContent,'正在开启试用…');assert.equal(startMessage.saveLearning,true);
-    tickStatus={status:'active',observations:0};startDone({status:'started'});
-    assert.equal(saving.disabled,false);assert.match(state.textContent,/试用已开启/);
-  } finally {for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+    let startDone,startMessage,status={status:'off'};
+    const api={runtime:{lastError:null,sendMessage:(m,done)=>{if(m.type==='SMART_BETA_REQUEST_START'){startMessage=m;startDone=done;}else done(status);}},permissions:{}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);const panel=byClass(mount,'smart-beta-panel'),setup=byClass(panel,'smart-beta-setup');
+    const start=byText(setup,'同意风险并开启试用'),saving=find(setup,x=>x.tagName==='input'),state=find(panel,x=>x.id==='smart-beta-statusline');
+    assert.equal(start.attributes['aria-describedby'],'smart-beta-risk');saving.checked=true;start.click();
+    assert.match(state.textContent,/正在请求权限/);assert.equal(saving.disabled,true);assert.equal(startMessage.saveLearning,true);
+    status={status:'active',observations:0};startDone({status:'started'});assert.equal(saving.disabled,false);assert.match(state.textContent,/试用已开启/);
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });
 
 test('a failed start surfaces the recovery-required state despite an earlier notice',()=>{
@@ -162,7 +151,7 @@ test('a failed start surfaces the recovery-required state despite an earlier not
     globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};
     let status={status:'off'};
     const api={runtime:{lastError:null,sendMessage:(message,done)=>{
-      if(message.type==='SMART_BETA_START'){status={status:'recovery-required'};done({status:'failed'});} else done(status);
+      if(message.type==='SMART_BETA_REQUEST_START'){status={status:'recovery-required'};done({status:'failed'});} else done(status);
     }},permissions:{request:(_p,done)=>done(true)}};
     const mount=new Element('div');mountSmartBetaPanel(mount,api);
     const panel=byClass(mount,'smart-beta-panel');byText(panel,'同意风险并开启试用').click();
@@ -199,7 +188,7 @@ test('failure-trial risk option is opt-in at start and switchable while running'
     globalThis.setInterval=fn=>{tick=fn;return 1;};globalThis.clearInterval=()=>{};
     const api={runtime:{lastError:null,sendMessage:(message,done)=>{
       messages.push(message);
-      if(message.type==='SMART_BETA_START')done({status:'started'});
+      if(message.type==='SMART_BETA_REQUEST_START')done({status:'started'});
       else if(message.type==='SMART_BETA_FAILURE_TRIAL_CONSENT')done({status:'set',proxyFailureTrialConsent:message.enabled===true});
       else done(status);
     }},permissions:{request:(perms,granted)=>granted(true)}};
@@ -215,7 +204,7 @@ test('failure-trial risk option is opt-in at start and switchable while running'
     const failureToggle=toggleRow.children[0];assert.equal(failureToggle.hidden,true);
     // Starting with the checkbox on passes the consent along.
     setupConsent.checked=true;byText(panel,'同意风险并开启试用').click();
-    assert.ok(messages.some(m=>m.type==='SMART_BETA_START' && m.proxyFailureTrialConsent===true));
+    assert.ok(messages.some(m=>m.type==='SMART_BETA_REQUEST_START' && m.proxyFailureTrialConsent===true));
     // Running: the toggle shows the current flag and switching it is a message.
     status={status:'active',observations:1,progress:{},proxyFailureTrialConsent:false};tick();
     assert.equal(failureToggle.hidden,false);assert.equal(failureToggle.checked,false);

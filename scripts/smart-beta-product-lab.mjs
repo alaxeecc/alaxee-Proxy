@@ -98,6 +98,22 @@ try {
     const checked=await evaluate(fixture.session,`(async()=>{const granted=await chrome.permissions.contains({permissions:['webRequest'],origins:['<all_urls>']});const s=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});const p=await chrome.proxy.settings.get({incognito:false});return !granted && s.status==='off' && p.value?.pacScript?.data===${JSON.stringify(config.pacScript.data)};})()`);
     if(checked!==true)throw new Error('拒绝权限后试用未保持关闭或原配置改变');
   }
+  // Exercise the real action popup. The worker must finish starting even if
+  // the popup is closed before the permission dialog is accepted.
+  async function enableFromClosedPopup(fixture){
+    await cdp.send('Target.activateTarget',{targetId:fixture.target});
+    await evaluate(fixture.session,"chrome.action.openPopup().then(()=>true)",true);
+    const target=await until(async()=>{const all=await cdp.send('Target.getTargets');return all.targetInfos.find(t=>t.url===`chrome-extension://${id}/src/popup.html`);},'真实扩展弹窗');
+    const attached=await cdp.send('Target.attachToTarget',{targetId:target.targetId,flatten:true});const popup={target:target.targetId,session:attached.sessionId};
+    await until(()=>evaluate(popup.session,"document.querySelector('.smart-beta-setup button')?.disabled===false"),'弹窗开启按钮');
+    await evaluate(popup.session,"document.querySelector('.smart-beta-setup button').click();true",true);
+    await wait(1000);
+    const all=await cdp.send('Target.getTargets');
+    if(all.targetInfos.some(t=>t.targetId===popup.target))await cdp.send('Target.closeTarget',{targetId:popup.target});
+    for(const key of ['Tab','Return']){const action=spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),key],{encoding:'utf8',timeout:5000,env:{...process.env,ALAXEE_LAB_HOST_UI:'1'}});if(action.status!==0)throw new Error('隔离权限提示失败');await wait(150);}
+    await until(()=>evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.status==='active')"),'弹窗关闭后的自动开启',30000);
+    console.log('真实扩展弹窗关闭后，允许权限自动开启智能分流');
+  }
   async function samplePhase(fixture,panel,expectTrial){const target=await page(`http://route.alaxee.test:${origin.address().port}/sample`);try{await until(()=>evaluate(target.session,"document.readyState==='complete' && location.hostname==='route.alaxee.test'"),'合成页面');const outputs=[];
     for(let i=0;i<3;i++){outputs.push(await evaluate(target.session,`fetch('/sample?n=${i}',{cache:'no-store'}).then(r=>r.text())`));await wait(350);}
     await wait(1200);
@@ -128,7 +144,7 @@ try {
   }
   async function stopPanel(panel,fixture){await evaluate(panel.session,"(()=>{document.querySelector('.smart-beta-panel .panel-body > .backup-actions > button').click();return true})()",true);
     await until(()=>evaluate(fixture.session,`(async()=>{const s=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});const p=await chrome.proxy.settings.get({incognito:false});return s.status==='off' && p.levelOfControl==='controlled_by_this_extension' && p.value?.pacScript?.data===${JSON.stringify(config.pacScript.data)} && p.value.pacScript.mandatory===true;})()`),'停止恢复');}
-  await launch();let fixture=await openFixture();await prepare(fixture);let panel=await openPanel();await rejectPermission(panel,fixture);await enable(panel,true);
+  await launch();let fixture=await openFixture();await prepare(fixture);let panel=await openPanel();await rejectPermission(panel,fixture);await cdp.send('Target.closeTarget',{targetId:panel.target});await enableFromClosedPopup(fixture);panel=await openPanel(true);
   const granted=await evaluate(fixture.session,"chrome.permissions.contains({permissions:['webRequest'],origins:['<all_urls>']})");if(granted!==true)throw new Error('首次可选权限未授予');
   // A worker restart is not the same as disabling the extension. Keep the
   // product's own manifest unchanged and exercise a real browser-level toggle.

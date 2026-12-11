@@ -57,10 +57,42 @@ export function setupSmartBeta(api) {
   }
   attach();
   const boot=runtime.init();
+  // Called directly from the runtime message listener, without awaiting boot:
+  // the request must run synchronously while the forwarded user gesture exists.
+  let permissionAttempt=null, lastStartError=null;
+  function cancelPermissionAttempt(){if(permissionAttempt)permissionAttempt.cancelled=true;}
+  function status(){const state=runtime.getStatus();return {...state,
+    ...(permissionAttempt && !permissionAttempt.cancelled && state.status==='off'?{status:'starting'}:{}),
+    ...(state.status==='off' && lastStartError?{startError:lastStartError}:{})};}
+  function requestStart(message){
+    if(message.consent!==true || message.directTrialConsent!==true)return Promise.resolve({status:'consent-required'});
+    if(permissionAttempt || !['off','recovering'].includes(runtime.getStatus().status))return Promise.resolve({status:'not-ready'});
+    const attempt={cancelled:false};permissionAttempt=attempt;lastStartError=null;
+    return new Promise(resolve=>{
+      const finish=result=>{if(permissionAttempt===attempt)permissionAttempt=null;
+        if(!attempt.cancelled && !['started','cancelled'].includes(result.status))lastStartError=result.status;
+        resolve(result);};
+      try {
+        api.permissions.request(PERMISSIONS,granted=>{
+          const error=api.runtime?.lastError;
+          if(attempt.cancelled){finish({status:'cancelled'});return;}
+          if(error || granted!==true){finish({status:'permission-denied'});return;}
+          (async()=>{
+            await boot;
+            if(attempt.cancelled)return {status:'cancelled'};
+            attach();
+            return runtime.start({consent:true,directTrialConsent:true,saveLearning:message.saveLearning===true,
+              proxyFailureTrialConsent:message.proxyFailureTrialConsent===true});
+          })().then(finish,()=>finish({status:'failed'}));
+        });
+      } catch {finish({status:'permission-request-failed'});}
+    });
+  }
   async function handle(message) {
+    if(['SMART_BETA_STOP','MANUAL_PROXY_WRITE'].includes(message?.type)){cancelPermissionAttempt();lastStartError=null;}
     await boot;
     switch(message?.type) {
-      case 'SMART_BETA_STATUS': return runtime.getStatus();
+      case 'SMART_BETA_STATUS': return status();
       case 'SMART_BETA_START':
         attach();
         return runtime.start({consent:message.consent===true,directTrialConsent:message.directTrialConsent===true,saveLearning:message.saveLearning===true,
@@ -97,10 +129,10 @@ export function setupSmartBeta(api) {
     }
   }
   function permissionsAdded(){attach();}
-  function permissionsRemoved(){if(runtime.getStatus().status==='active' || runtime.getStatus().status==='starting')void runtime.stop();}
-  function settingsChanged(){if(runtime.getStatus().status==='active' || runtime.getStatus().status==='starting')void runtime.stop();}
-  function proxyChanged(){if(runtime.getStatus().status==='active')void runtime.checkControl();}
+  function permissionsRemoved(){cancelPermissionAttempt();if(runtime.getStatus().status==='active' || runtime.getStatus().status==='starting')void runtime.stop();}
+  function settingsChanged(){cancelPermissionAttempt();if(runtime.getStatus().status==='active' || runtime.getStatus().status==='starting')void runtime.stop();}
+  function proxyChanged(){const state=runtime.getStatus().status;if(state==='off' || state==='recovering')cancelPermissionAttempt();if(state==='active')void runtime.checkControl();}
   function uncertainRoute(){return ["active","starting","stopping","recovering","recovery-required"].includes(runtime.getStatus().status);}
   function iconOverride(){return smartIconState(runtime.getStatus().status);}
-  return {handle,permissionsAdded,permissionsRemoved,settingsChanged,proxyChanged,uncertainRoute,iconOverride};
+  return {handle,requestStart,permissionsAdded,permissionsRemoved,settingsChanged,proxyChanged,uncertainRoute,iconOverride};
 }

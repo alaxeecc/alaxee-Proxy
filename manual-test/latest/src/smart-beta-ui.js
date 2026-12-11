@@ -93,6 +93,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     }
     if(status!=='recovery-required')reapplyFailure='';
     if(status!==lastStatus){lastStatus=status;onStatusChange(status);}state.textContent=status==='recovery-required' ? labels[status]+(reapplyFailure?' '+reapplyFailure:'') : notice || (status==='off' && result?.recoveryNotice==='worker-restored' ? '扩展后台重新启动，会话状态不满足自动恢复条件，试用已停止并恢复普通配置；会话内样本已清空。如曾勾选本机保存，可重新开启并勾选以载入已保存数据。' : status==='active' && result?.recoveryNotice==='worker-resumed' ? `扩展后台重新启动，试用已自动恢复并延续会话内学习进度；浏览器完全退出后不会自动恢复。${Number.isSafeInteger(result?.observations)?`已观察 ${result.observations} 个可用样本。`:''}` : status==='active' && Number.isSafeInteger(result?.observations) ? `试用已开启，已观察 ${result.observations} 个可用样本；图标状态可能显示未知。` : (labels[status]??'无法确认试用状态，请检查代理设置。'));const p=result?.progress;
+    if(status==='off' && result?.startError)state.textContent=({ 'permission-denied':'未获得权限，试用未开启。', 'permission-request-failed':'权限请求未完成，请检查浏览器权限并重试。', 'permission-required':'权限或观察接口未就绪，请检查权限。', 'proxy-mode-required':'请先切换到普通代理模式，并确认代理可用。', 'memory-unavailable':'无法读取本机学习数据。' })[result.startError] ?? '开启失败，请检查代理设置后重试。';
     if(status==='active' && result?.memoryEnabled)state.textContent+=` 本机保存已开启，已载入 ${Number.isSafeInteger(result.memoryLoaded)?result.memoryLoaded:0} 个域名。`;
     if(result?.memoryFailed)state.textContent+=' 最近一次本机保存失败，请检查存储。';
     if(result?.sessionFailed)state.textContent+=' 最近一次会话快照保存失败，后台重启后可能丢失最新进度。';
@@ -152,21 +153,19 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     const saveLearning=memoryConsent.checked, proxyFailureTrialConsent=failureConsent.checked;
     busy=true;start.disabled=true;memoryConsent.disabled=true;failureConsent.disabled=true;
     state.textContent=notice='正在请求权限…';
-    // Request synchronously from the explicit click; awaiting first can lose
-    // the browser's required user gesture.
-    try {api.permissions.request({permissions:['webRequest'],origins:['<all_urls>']},granted=>{
-      if(api.runtime.lastError || granted!==true){busy=false;memoryConsent.disabled=false;failureConsent.disabled=false;state.textContent=notice='未获得权限，试用未开启。';start.disabled=false;return;}
-      state.textContent=notice='正在开启试用…';
-      send({type:'SMART_BETA_START',consent:true,directTrialConsent:true,saveLearning,proxyFailureTrialConsent},result=>{
-        busy=false;memoryConsent.disabled=false;failureConsent.disabled=false;
-        if(result?.status==='started'){notice='';refresh();return;}
-        if(result?.status==='memory-unavailable')state.textContent=notice='无法读取本机学习数据，试用未开启；请检查浏览器存储。';
-        else if(result?.status==='proxy-mode-required')state.textContent=notice='请先切换到普通代理模式，并确认代理可正常访问测试网站；试用未开启。';
-        else if(result?.status==='permission-required')state.textContent=notice='权限或观察接口未就绪。请关闭并重新打开 Edge，然后再次开启。';
-        else state.textContent=notice='开启失败，代理设置可能未恢复；请停止试用并检查代理设置。';
-        start.disabled=false;refresh();
-      });
-    });}catch{busy=false;memoryConsent.disabled=false;failureConsent.disabled=false;state.textContent=notice='无法请求权限，试用未开启。';start.disabled=false;}
+    // Send directly from the click: the worker requests permission while the
+    // forwarded gesture is live and finishes even if this popup disappears.
+    send({type:'SMART_BETA_REQUEST_START',consent:true,directTrialConsent:true,saveLearning,proxyFailureTrialConsent},result=>{
+      busy=false;memoryConsent.disabled=false;failureConsent.disabled=false;
+      if(result?.status==='started'){notice='';refresh();return;}
+      if(result?.status==='memory-unavailable')notice='无法读取本机学习数据，试用未开启；请检查浏览器存储。';
+      else if(result?.status==='proxy-mode-required')notice='请先切换到普通代理模式，并确认代理可用。';
+      else if(result?.status==='permission-denied')notice='未获得权限，试用未开启。';
+      else if(result?.status==='permission-request-failed' || result?.status==='permission-required')notice='权限请求未完成，请检查浏览器权限并重试。';
+      else if(result?.status==='cancelled')notice='开启已取消。';
+      else notice='开启失败，请检查代理设置后重试。';
+      state.textContent=notice;start.disabled=false;refresh();
+    });
   });
   failureToggle.addEventListener('change',()=>{
     if(busy || failureTogglePending)return;
