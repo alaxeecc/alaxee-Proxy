@@ -50,14 +50,19 @@ try {
     if(!closeCaller)await send('Target.closeTarget',{targetId:caller.target});
     return result;
   }
+  console.log('阶段：扩展页面发起后台权限请求，拒绝授权');
   const rejected=await run(false,['Escape']);
+  console.log('拒绝结果：'+JSON.stringify(rejected));
   if(rejected.ok!==false || rejected.error)throw new Error('拒绝权限未可靠返回：'+JSON.stringify(rejected));
+  console.log('阶段：关闭请求页后同意授权');
   const granted=await run(true,['Tab','Return']);
+  console.log('关闭请求页结果：'+JSON.stringify(granted));
   if(granted.ok!==true || granted.error)throw new Error('关闭请求页后未可靠授权：'+JSON.stringify(granted));
   const actual=await evalIn(observer,"chrome.permissions.contains({permissions:['webRequest'],origins:['https://probe.example/*']})");
   if(actual!==true)throw new Error('浏览器未授予预期权限');
   // Also exercise the actual extension action popup, not only a tab closed by
   // CDP. The browser decides whether its permission UI dismisses the popup.
+  console.log('阶段：真实扩展弹窗后台授权');
   const removed=await evalIn(observer,"chrome.permissions.remove({permissions:['webRequest'],origins:['https://probe.example/*']})");
   if(removed!==true)throw new Error('无法重置隔离权限');
   await evalIn(observer,"chrome.storage.session.remove('outcome')");
@@ -69,6 +74,7 @@ try {
   await evalIn(popup,"document.querySelector('#probe').click(); true",true);
   await wait(1000);keypress('Tab');await wait(150);keypress('Return');
   const popupResult=await until(()=>evalIn(observer,"chrome.storage.session.get('outcome').then(x=>x.outcome ?? null)"),'弹窗授权结果');
+  console.log('真实弹窗结果：'+JSON.stringify(popupResult));
   if(popupResult.ok!==true || popupResult.error)throw new Error('真实扩展弹窗未可靠授权：'+JSON.stringify(popupResult));
   if(!await evalIn(observer,"chrome.permissions.contains({permissions:['webRequest'],origins:['https://probe.example/*']})"))throw new Error('弹窗授权后浏览器未授予权限');
   console.log('隔离能力验证通过：拒绝不授权；请求页关闭后后台仍能收到授权；真实扩展弹窗可完成后台授权。');

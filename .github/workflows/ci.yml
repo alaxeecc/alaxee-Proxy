@@ -519,4 +519,18 @@ jobs:
         env:
           ALAXEE_PERMISSION_GESTURE_LAB: "1"
           SMART_LAB_NO_SANDBOX: "1"
-        run: dbus-run-session -- xvfb-run -a node scripts/smart-beta-permission-gesture-lab.mjs /usr/bin/microsoft-edge
+        run: |
+          set +e
+          dbus-run-session -- xvfb-run -a node scripts/smart-beta-permission-gesture-lab.mjs /usr/bin/microsoft-edge > "$RUNNER_TEMP/edge-gesture.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/edge-gesture.log"
+          details=$(tail -12 "$RUNNER_TEMP/edge-gesture.log")
+          details=${details//'%'/'%25'}
+          details=${details//$'\r'/'%0D'}
+          details=${details//$'\n'/'%0A'}
+          if [ "$status" -eq 0 ]; then
+            echo "::notice title=Edge permission gesture probe::$details"
+          else
+            echo "::error title=Edge permission gesture probe::$details"
+          fi
+          exit "$status"
