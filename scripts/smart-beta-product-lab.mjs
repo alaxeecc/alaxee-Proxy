@@ -390,6 +390,10 @@ try {
   if(survived!==false)throw new Error('临时浏览器重启后的合成会话状态仍存在');
   const diskSaved=await evaluate(fixture.session,"chrome.storage.local.get('smartBetaLocalLearning').then(r=>!!r.smartBetaLocalLearning?.learning?.domains?.length)");
   if(diskSaved!==true)throw new Error('临时浏览器重启后的本机学习数据未保留');
+  // This fixture sets its baseline directly, outside the product's ordinary
+  // mode UI. Edge resets that temporary proxy setting to system on relaunch;
+  // restore the identical fixture baseline before exercising a fresh start.
+  await prepare(fixture);
   panel=await openPanel();
   const preference=await evaluate(panel.session,"document.querySelector('.smart-beta-memory-row input')?.checked");
   if(preference!==true)throw new Error('浏览器重启后未记住本机保存选项');
