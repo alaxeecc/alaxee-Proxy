@@ -112,7 +112,7 @@ test('comparison locks inputs and clears stale results on edits or stop',()=>{
   }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });
 
-test('one explicit click delegates permission and start with opt-in defaults',()=>{
+test('one explicit click delegates permission with local saving disclosed and failure fallback off',()=>{
   const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
   try {
     globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
@@ -121,9 +121,9 @@ test('one explicit click delegates permission and start with opt-in defaults',()
     const api={runtime:{lastError:null,sendMessage:(message,done)=>{messages.push(message);if(message.type==='SMART_BETA_REQUEST_START')finish=done;else done({status:'off'});}},permissions:{request:()=>assert.fail('popup must not own permission callback')}};
     const mount=new Element('div');mountSmartBetaPanel(mount,api);const panel=byClass(mount,'smart-beta-panel'),setup=byClass(panel,'smart-beta-setup');
     const start=byText(setup,'同意风险并开启试用'),saving=find(setup,x=>x.tagName==='input');
-    assert.equal(saving.checked,false);start.click();start.click();
+    assert.equal(saving.checked,true);start.click();start.click();
     const requests=messages.filter(m=>m.type==='SMART_BETA_REQUEST_START');assert.equal(requests.length,1);
-    assert.deepEqual(requests[0],{type:'SMART_BETA_REQUEST_START',consent:true,directTrialConsent:true,saveLearning:false,proxyFailureTrialConsent:false});
+    assert.deepEqual(requests[0],{type:'SMART_BETA_REQUEST_START',consent:true,directTrialConsent:true,saveLearning:true,proxyFailureTrialConsent:false});
     assert.equal(saving.disabled,true);finish({status:'permission-denied'});assert.equal(saving.disabled,false);
     const state=find(panel,x=>x.id==='smart-beta-statusline');assert.match(state.textContent,/未获得权限/);
   }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
@@ -355,5 +355,36 @@ test('compact learning status reports group categories and cautions without requ
     status={status:'active',progress:{comparisonGroups:{total:0}},diagnostics:{directFailure:1,directSuccess:0}};tick();
     assert.match(compact.textContent,/样本不足/);assert.doesNotMatch(compact.textContent,/失败记录多于成功/);
     status={status:'off'};tick();assert.equal(compact.hidden,true);
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+
+
+test('saving choice is visible, remembered and never overrides a previous opt-out while loading',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  try{
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};
+    let record={},readDone,status={status:'off'};const sent=[];
+    const api={runtime:{lastError:null,sendMessage:(m,cb)=>{sent.push(m);cb(status);}},storage:{local:{get:(_key,cb)=>{readDone=cb;},set:(items,cb)=>{Object.assign(record,items);cb();}}}};
+    const first=new Element('div');mountSmartBetaPanel(first,api);
+    const setup=byClass(first,'smart-beta-setup'),row=byClass(setup,'smart-beta-memory-row'),checkbox=find(row,x=>x.tagName==='input'),button=byText(setup,'同意风险并开启试用');
+    assert.equal(button.disabled,true);button.click();assert.equal(sent.filter(m=>m.type==='SMART_BETA_REQUEST_START').length,0);
+    readDone({});assert.equal(checkbox.checked,true);assert.equal(button.disabled,false);
+    assert.match(byClass(setup,'smart-beta-memory-warning').textContent,/本机.*不.*同步/);
+    checkbox.checked=false;checkbox.dispatch('change');assert.equal(record.smartBetaSaveLearningPreference,false);
+    const second=new Element('div');mountSmartBetaPanel(second,api);const secondCheck=find(byClass(second,'smart-beta-memory-row'),x=>x.tagName==='input');
+    const secondButton=byText(second,'同意风险并开启试用');assert.equal(secondButton.disabled,true);
+    readDone(record);assert.equal(secondCheck.checked,false);assert.equal(secondButton.disabled,false);
+    secondButton.click();assert.equal(sent.filter(m=>m.type==='SMART_BETA_REQUEST_START').at(-1).saveLearning,false);
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+
+test('failed preference write restores prior choice and reports the error',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  try{
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};
+    const api={runtime:{lastError:null,sendMessage:(_m,cb)=>cb({status:'off'})},storage:{local:{get:(_k,cb)=>cb({}),set:(_v,cb)=>{api.runtime.lastError={message:'failed'};cb();api.runtime.lastError=null;}}}};
+    const root=new Element('div');mountSmartBetaPanel(root,api);const checkbox=find(byClass(root,'smart-beta-memory-row'),x=>x.tagName==='input');
+    checkbox.checked=false;checkbox.dispatch('change');assert.equal(checkbox.checked,true);
+    assert.match(find(root,x=>x.id==='smart-beta-statusline').textContent,/保存选项未能记住/);
   }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });

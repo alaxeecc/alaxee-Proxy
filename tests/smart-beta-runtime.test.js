@@ -189,8 +189,8 @@ test('saved learning from a different proxy config is not imported',async()=>{
   let saved=null;const store={read:async()=>saved,write:async x=>{saved=structuredClone(x)},clear:async()=>{saved=null}};
   const f=setup(null,store);await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true,saveLearning:true});
   await sample(f,1);await f.runtime.stop();saved.baselineHash='foreign';
-  await f.runtime.start({consent:true,directTrialConsent:true,saveLearning:true});assert.equal(f.runtime.getStatus().memoryLoaded,0);
-  await f.runtime.stop();
+  await f.runtime.start({consent:true,directTrialConsent:true,saveLearning:true});assert.equal(f.runtime.getStatus().memoryLoaded,0);assert.equal(f.runtime.getStatus().memoryRejected,true);
+  const old=structuredClone(saved);await f.runtime.stop();assert.deepEqual(saved,old,'empty session must not erase unmatched learning');
 });
 
 test('failed local read prevents opting into persistence and performs no proxy writes',async()=>{
@@ -518,4 +518,18 @@ test('current smart route is a verified configuration snapshot, not an asserted 
   assert.equal((await f.runtime.currentRoute('media.example')).route,'direct');
   f.config={mode:'pac_script',pacScript:{data:'foreign',mandatory:true}};
   assert.equal((await f.runtime.currentRoute('media.example')).route,'unknown');
+});
+
+test('saved samples survive stopping and restarting both the extension and browser session',async()=>{
+  let stored=null;const local={read:async()=>structuredClone(stored),write:async value=>{stored=structuredClone(value)},clear:async()=>{stored=null}};
+  const session=makeSession(),f=setup(null,local,settings,session.store);
+  await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true,saveLearning:true});
+  await sample(f,1);await sample(f,2);await f.runtime.stop();
+  assert.equal(stored.learning.domains.length,1);assert.equal(session.get(),null);
+  await f.runtime.start({consent:true,directTrialConsent:true,saveLearning:true});
+  assert.equal(f.runtime.getStatus().memoryLoaded,1);assert.equal(f.runtime.getStatus().progress.proxySamples,2);
+  await f.runtime.stop();f.restart();await f.runtime.init();
+  await f.runtime.start({consent:true,directTrialConsent:true,saveLearning:true});
+  assert.equal(f.runtime.getStatus().memoryLoaded,1);assert.equal(f.runtime.getStatus().progress.proxySamples,2);
+  await f.runtime.stop();
 });

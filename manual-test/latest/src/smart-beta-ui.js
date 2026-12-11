@@ -23,10 +23,10 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     '保存数据：保存域名、资源类型、粗略大小、耗时、成功或失败及时间，不保存完整网址、页面内容或账号字段。试用进行中的学习进度会暂存在浏览器会话存储，扩展后台重启后自动延续，浏览器完全退出后清空；勾选本机保存后记录写入本机存储，保留至手动清除，超过 24 小时不用于学习。未完成写入的数据可能丢失；旧直连决定不会直接恢复，历史数据也可能不适合当前网络。',
     '对照测试：仅对你有权测试的 HTTPS 地址发起不带登录凭据的 GET，最多 3 个地址；浏览器或代理可能重试。请求可能有副作用，地址可能通过 DNS 解析到内网。不要输入密码、查询或片段；不跟随跳转，超时 8 秒、错误或超过 2 MiB 记为失败。测试结束后尝试恢复智能配置，配置不证明实际出口。结果不会自动应用；单独应用将影响该域名其他请求。'
   ]) warning.append(make('p',text));
-  const memoryWarning=make('p','可选保存域名和请求统计到本机，可能暴露浏览习惯；不会同步，可随时清除。','microcopy');
-  const memoryRow=make('label',null,'check-row');const memoryConsent=make('input');memoryConsent.type='checkbox';
+  const memoryWarning=make('p','仅保存在本机，不同步；包括域名和请求统计，可能反映浏览习惯。可关闭或清除；超过 24 小时的数据不参与学习。','microcopy smart-beta-memory-warning');
+  const memoryRow=make('label',null,'check-row smart-beta-memory-row');const memoryConsent=make('input');memoryConsent.type='checkbox';memoryConsent.checked=true;
   const memoryCheck=make('span',null,'custom-check');memoryCheck.setAttribute('aria-hidden','true');
-  memoryRow.append(memoryConsent,memoryCheck,make('span','可选：同意在本机保存并恢复学习数据'));
+  memoryRow.append(memoryConsent,memoryCheck,make('span','本机保存并恢复学习进度（可关闭）'));
   const failureRow=make('label',null,'check-row');const failureConsent=make('input');failureConsent.type='checkbox';
   const failureCheck=make('span',null,'custom-check');failureCheck.setAttribute('aria-hidden','true');
   failureRow.append(failureConsent,failureCheck,make('span','可选：代理失败时允许直连试验（风险）'));
@@ -34,7 +34,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const setup=make('div',null,'smart-beta-setup');
   const startActions=make('div',null,'backup-actions');
   const start=make('button','同意风险并开启试用','primary-button');start.type='button';start.setAttribute('aria-describedby','smart-beta-risk');
-  startActions.append(start);setup.append(startActions,memoryRow,memoryWarning,failureRow,failureWarning);
+  startActions.append(start);setup.append(memoryRow,memoryWarning,startActions,failureRow,failureWarning);
   const actions=make('div',null,'backup-actions');
   const stop=make('button','停止试用并恢复普通设置','secondary-button');stop.type='button';
   const revoke=make('button','撤销观察权限','secondary-button');revoke.type='button';
@@ -76,6 +76,8 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const labels={off:'试用未开启。',active:'试用已开启；策略配置不代表实际网络出口。',starting:'正在开启试用。',stopping:'正在停止试用。',recovering:'正在检查上次的代理设置。',
     'recovery-required':'试用已停止或状态不确定。请检查代理设置；可点击停止重试恢复。如仍有冲突，请检查控制权，再手动切换普通模式。'};
   let busy=false, alive=true, lastStatus=null, notice='', reapplyFailure='', failureTogglePending=false;
+  let preferenceReady=!api.storage?.local, preferenceValue=true;
+  memoryConsent.disabled=!preferenceReady;
   let comparePending=false, cancelPending=false, resultShown=false, compareSequence=0;
   let evaluationRunner=null,evaluationEpoch=null,currentEvaluationEpoch=null;
   const send=(message,done)=>{try {api.runtime.sendMessage(message,result=>{const error=api.runtime.lastError;done(error ? null : result);});}catch{done(null);}};
@@ -95,6 +97,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     if(status!==lastStatus){lastStatus=status;onStatusChange(status);}state.textContent=status==='recovery-required' ? labels[status]+(reapplyFailure?' '+reapplyFailure:'') : notice || (status==='off' && result?.recoveryNotice==='worker-restored' ? '扩展后台重新启动，会话状态不满足自动恢复条件，试用已停止并恢复普通配置；会话内样本已清空。如曾勾选本机保存，可重新开启并勾选以载入已保存数据。' : status==='active' && result?.recoveryNotice==='worker-resumed' ? `扩展后台重新启动，试用已自动恢复并延续会话内学习进度；浏览器完全退出后不会自动恢复。${Number.isSafeInteger(result?.observations)?`已观察 ${result.observations} 个可用样本。`:''}` : status==='active' && Number.isSafeInteger(result?.observations) ? `试用已开启，已观察 ${result.observations} 个可用样本；策略配置不代表实际出口。` : (labels[status]??'无法确认试用状态，请检查代理设置。'));const p=result?.progress;
     if(status==='off' && result?.startError)state.textContent=({ 'permission-denied':'未获得权限，试用未开启。', 'permission-request-failed':'权限请求未完成，请检查浏览器权限并重试。', 'permission-required':'权限或观察接口未就绪，请检查权限。', 'proxy-mode-required':'请先切换到普通代理模式，并确认代理可用。', 'memory-unavailable':'无法读取本机学习数据。' })[result.startError] ?? '开启失败，请检查代理设置后重试。';
     if(status==='active' && result?.memoryEnabled)state.textContent+=` 本机保存已开启，已载入 ${Number.isSafeInteger(result.memoryLoaded)?result.memoryLoaded:0} 个域名。`;
+    if(result?.memoryRejected)state.textContent+=' 已保存记录已过期或与当前代理不匹配，暂不用于学习。';
     if(result?.memoryFailed)state.textContent+=' 最近一次本机保存失败，请检查存储。';
     if(result?.sessionFailed)state.textContent+=' 最近一次会话快照保存失败，后台重启后可能丢失最新进度。';
     const active=status==='active';setup.hidden=active;riskBrief.hidden=active;stop.hidden=!['active','starting','recovery-required'].includes(status);actions.hidden=stop.hidden;reapply.hidden=status!=='recovery-required';reapplyNote.hidden=reapply.hidden;comparePanel.hidden=!active;
@@ -141,14 +144,33 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     compareButton.hidden=comparing;cancelButton.hidden=!manualComparing;
     targets.disabled=comparing;compareConsent.disabled=comparing;
     evaluateButton.disabled=busy || status!=='active' || comparing || !currentEvaluationEpoch || !document.documentElement?.classList?.contains('full-page');cancelEvaluation.hidden=!evaluating;cancelEvaluation.disabled=!evaluating;
-    start.disabled=busy || status!=='off';reapply.disabled=busy || status!=='recovery-required';stop.disabled=busy || !['active','starting','recovery-required'].includes(status);revoke.disabled=busy || status==='active' || status==='starting';clearLearning.disabled=busy || !['off','recovery-required'].includes(status);}
+    start.disabled=busy || !preferenceReady || status!=='off';reapply.disabled=busy || status!=='recovery-required';stop.disabled=busy || !['active','starting','recovery-required'].includes(status);revoke.disabled=busy || status==='active' || status==='starting';clearLearning.disabled=busy || !['off','recovery-required'].includes(status);}
   function refresh(){if(!alive)return;send({type:'SMART_BETA_STATUS'},display);}
+  // Persist only this opt-out/opt-in choice, never browsing data here. Wait for
+  // it before starting so a previously disabled preference cannot flash on.
+  const preferenceKey='smartBetaSaveLearningPreference';
+  if(api.storage?.local) {
+    try {api.storage.local.get(preferenceKey,items=>{
+      if(api.runtime.lastError){memoryConsent.checked=false;preferenceValue=false;notice='无法读取本机保存选项，默认不保存；请检查存储。';}
+      else {preferenceValue=typeof items?.[preferenceKey]==='boolean'?items[preferenceKey]:true;memoryConsent.checked=preferenceValue;}
+      preferenceReady=true;memoryConsent.disabled=busy;refresh();
+    });} catch {memoryConsent.checked=false;preferenceValue=false;preferenceReady=true;memoryConsent.disabled=false;notice='无法读取本机保存选项，默认不保存；请检查存储。';}
+  }
+  memoryConsent.addEventListener('change',()=>{
+    if(!api.storage?.local || busy || !preferenceReady)return;
+    const desired=memoryConsent.checked;preferenceReady=false;memoryConsent.disabled=true;start.disabled=true;
+    try {api.storage.local.set({[preferenceKey]:desired},()=>{
+      if(api.runtime.lastError){memoryConsent.checked=preferenceValue;notice='保存选项未能记住，请检查存储后重试。';}
+      else {preferenceValue=desired;notice='';}
+      preferenceReady=true;memoryConsent.disabled=busy;refresh();
+    });} catch {memoryConsent.checked=preferenceValue;preferenceReady=true;memoryConsent.disabled=false;notice='保存选项未能记住，请检查存储后重试。';refresh();}
+  });
   const timer=setInterval(refresh,2000);
   window.addEventListener('offline',()=>evaluationRunner?.cancel());
   window.addEventListener('online',()=>evaluationRunner?.cancel());
   window.addEventListener('pagehide',()=>{evaluationRunner?.cancel();alive=false;clearInterval(timer);if(lastStatus==='active')send({type:'SMART_BETA_COMPARE_CANCEL'},()=>{});},{once:true});
   start.addEventListener('click',()=>{
-    if(busy)return;
+    if(busy || !preferenceReady)return;
     notice='';
     const saveLearning=memoryConsent.checked, proxyFailureTrialConsent=failureConsent.checked;
     busy=true;start.disabled=true;memoryConsent.disabled=true;failureConsent.disabled=true;

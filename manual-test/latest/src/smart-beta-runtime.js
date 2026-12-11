@@ -21,8 +21,8 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
   if (sessionStore && ['read','write','clear'].some(key=>typeof sessionStore[key]!=='function')) throw new TypeError('invalid session store');
   let generation=0, policy=null, observer=null, context=null, settings=null, expected=null, applying=false;
   let status='off', observations=0, comparison=null, recoveryNotice=null, recommendations=null, evaluationEpoch=null;
-  let memoryEnabled=false,memoryLoaded=0,memoryFailed=false,sessionFailed=false,saveTimer=null,saveQueue=Promise.resolve();
-  const getStatus=()=>({status,active:status==='active',observations,memoryEnabled,memoryLoaded,memoryFailed,sessionEnabled:sessionStore!==null,sessionFailed,proxyFailureTrialConsent:context?.proxyFailureTrialConsent===true,...(recoveryNotice?{recoveryNotice}:{}),
+  let memoryEnabled=false,memoryLoaded=0,memoryFailed=false,memoryRejected=false,sessionFailed=false,saveTimer=null,saveQueue=Promise.resolve();
+  const getStatus=()=>({status,active:status==='active',observations,memoryEnabled,memoryLoaded,memoryFailed,memoryRejected,sessionEnabled:sessionStore!==null,sessionFailed,proxyFailureTrialConsent:context?.proxyFailureTrialConsent===true,...(recoveryNotice?{recoveryNotice}:{}),
     ...(status==='active' && policy ? {progress:policy.summary(context,now()),diagnostics:observer?.diagnostics,evaluationEpoch,updating:applying,comparing:comparison!==null} : {})});
   async function baselineDigest(config) {
     const bytes=new TextEncoder().encode(JSON.stringify(config));
@@ -39,7 +39,8 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
   }
   function enqueueSave(task) {saveQueue=saveQueue.catch(()=>{}).then(task);return saveQueue;}
   function saveLocal(value) {
-    if(!value || value.local!==true || !learningStore)return saveQueue;
+    // Do not overwrite a previously saved snapshot with an empty session.
+    if(!value || value.local!==true || !learningStore || !value.learning?.domains?.length)return saveQueue;
     return enqueueSave(async()=>{
       try {await learningStore.write({version:1,baselineHash:await baselineDigest(value.baseline),learning:value.learning});memoryFailed=false;}
       catch {memoryFailed=true;}
@@ -93,7 +94,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
   function invalidate() {
     generation++;
     if(saveTimer!==null){clearTimeout(saveTimer);saveTimer=null;}
-    memoryEnabled=false;memoryLoaded=0;
+    memoryEnabled=false;memoryLoaded=0;memoryRejected=false;
     comparison?.abort();comparison=null;recommendations=null;
     observer?.invalidate();
     observer=null;policy=null;context=null;settings=null;expected=null;applying=false;observations=0;evaluationEpoch=null;
@@ -228,6 +229,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
           await saveQueue;const saved=await learningStore.read();
           if(token!==generation)return {status:'cancelled'};
           if(saved?.version===1 && saved.baselineHash===await baselineDigest(normal) && freshPolicy.importLearning(saved.learning,freshContext,now()))imported=freshPolicy.size;
+          else if(saved!=null)memoryRejected=true;
         } catch {if(token!==generation)return {status:'cancelled'};status='off';memoryFailed=true;return {status:'memory-unavailable'};}
       }
       buildSmartBetaPac(value,freshPolicy,freshContext,now());
