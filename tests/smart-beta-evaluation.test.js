@@ -54,3 +54,11 @@ test('early timer and failed probes never initiate further windows or return par
   const bad=[];const failed=createEvaluationRunner({now:()=>0,runWindow:async()=>{throw Error('bad');},cancelWindow:()=>{},onUpdate:x=>bad.push(x)});
   failed.start();await flush();assert.equal(bad.at(-1).status,'failed');assert.equal(bad.at(-1).result,undefined);
 });
+
+test('synchronous cancellation by status listeners cannot start a probe or leave a timer',async()=>{
+  let calls=0,scheduled=0;let runner;
+  runner=createEvaluationRunner({now:()=>0,runWindow:async()=>{calls++;return windows()[0].rows;},cancelWindow:()=>{},schedule:()=>{scheduled++;return 1;},onUpdate:update=>{if(update.status==='measuring')runner.cancel();}});
+  runner.start();await flush();assert.equal(calls,0);assert.equal(scheduled,0);assert.equal(runner.running,false);
+  let runner2;runner2=createEvaluationRunner({now:()=>0,runWindow:async()=>windows()[0].rows,cancelWindow:()=>{},schedule:()=>{scheduled++;return 1;},onUpdate:update=>{if(update.status==='waiting')runner2.cancel();}});
+  runner2.start();await flush();assert.equal(scheduled,0);assert.equal(runner2.running,false);
+});

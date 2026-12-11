@@ -271,7 +271,7 @@ test('quality report shows aggregate partial observations without claiming overa
 test('long evaluation is opt-in, session-bound and cancellable without applying a route',async()=>{
   const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval,setTimeout:globalThis.setTimeout,clearTimeout:globalThis.clearTimeout};
   try {
-    globalThis.document={createElement:tag=>new Element(tag)};let hide;
+    globalThis.document={createElement:tag=>new Element(tag),documentElement:{classList:{contains:name=>name==='full-page'}}};let hide;
     globalThis.window={addEventListener:(name,fn)=>{if(name==='pagehide')hide=fn;}};
     globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};globalThis.setTimeout=()=>123;globalThis.clearTimeout=()=>{};
     const messages=[];let finish;
@@ -286,5 +286,34 @@ test('long evaluation is opt-in, session-bound and cancellable without applying 
     assert.equal(target.disabled,true);assert.equal(cancel.hidden,false);cancel.click();
     assert.ok(messages.some(m=>m.type==='SMART_BETA_COMPARE_CANCEL'));assert.ok(!messages.some(m=>m.type==='SMART_BETA_APPLY_COMPARISON'));
     finish({status:'completed',results:[{target:1,proxy:[100,100,100],direct:[100,100,100]}]});hide();
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+
+test('network transition cancels evaluation and never displays the single-test cancel control',async()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval,setTimeout:globalThis.setTimeout,clearTimeout:globalThis.clearTimeout};
+  try {
+    globalThis.document={createElement:tag=>new Element(tag),documentElement:{classList:{contains:name=>name==='full-page'}}};const events={};globalThis.window={addEventListener:(name,fn)=>{events[name]=fn;}};
+    globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};globalThis.setTimeout=()=>1;globalThis.clearTimeout=()=>{};
+    const messages=[];const status={status:'active',evaluationEpoch:'epoch',progress:{}};
+    const api={runtime:{lastError:null,sendMessage:(m,done)=>{messages.push(m);if(m.type==='SMART_BETA_EVALUATE_WINDOW')return;done(status);}},permissions:{}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);const panel=byClass(mount,'smart-beta-compare');
+    find(panel,x=>x.tagName==='textarea').value='https://example.com/';find(panel,x=>x.tagName==='input').checked=true;
+    byText(panel,'开始多时段评估（约两小时）').click();
+    assert.equal(byText(panel,'取消对照测试').hidden,true);assert.equal(byText(panel,'停止多时段评估').hidden,false);
+    events.offline();assert.ok(messages.some(m=>m.type==='SMART_BETA_COMPARE_CANCEL'));
+    assert.equal(byText(panel,'停止多时段评估').hidden,true);
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+
+test('long evaluation is unavailable in the transient popup',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  try {
+    globalThis.document={createElement:tag=>new Element(tag),documentElement:{classList:{contains:()=>false}}};globalThis.window={addEventListener:()=>{}};
+    globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};const sent=[];
+    const status={status:'active',evaluationEpoch:'session',progress:{}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,{runtime:{lastError:null,sendMessage:(m,done)=>{sent.push(m);done(status);}},permissions:{}});
+    const panel=byClass(mount,'smart-beta-compare');const button=byText(panel,'开始多时段评估（约两小时）');
+    assert.equal(button.disabled,true);assert.ok(find(panel,x=>x.textContent.includes('请在完整设置页使用')));
+    find(panel,x=>x.tagName==='input').checked=true;button.click();assert.ok(!sent.some(m=>m.type==='SMART_BETA_EVALUATE_WINDOW'));
   }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });

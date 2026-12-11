@@ -67,7 +67,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const cancelButton=make('button','取消对照测试','secondary-button');cancelButton.type='button';cancelButton.disabled=true;
   const evaluateButton=make('button','开始多时段评估（约两小时）','secondary-button');evaluateButton.type='button';evaluateButton.disabled=true;
   const cancelEvaluation=make('button','停止多时段评估','secondary-button');cancelEvaluation.type='button';cancelEvaluation.hidden=true;
-  const evaluationNotice=make('p','多时段评估将对所填地址自动运行五轮，每轮间隔至少 30 分钟；每轮会多次切换整个浏览器代理，可能影响其他页面及 InPrivate，直连可能暴露真实地址。请仅在确认安全时开启，保持本设置页打开；关闭页面或试用后停止，不会自动恢复。结果只用于对照，不自动更改路线。','microcopy');
+  const evaluationNotice=make('p','请在完整设置页使用多时段评估。它将对所填地址自动运行五轮，每轮间隔至少 30 分钟；每轮会多次切换整个浏览器代理，可能影响其他页面及 InPrivate，直连可能暴露真实地址。请仅在确认安全时开启，保持本设置页打开；关闭页面、试用停止或网络断开时停止，不会自动恢复；网络切换未必能被检测。结果只用于对照，不自动更改路线。','microcopy');
   const evaluationResult=make('p','尚未开始多时段评估。','microcopy');evaluationResult.setAttribute('role','status');
   compareActions.append(compareButton,cancelButton,evaluateButton,cancelEvaluation);
   const compareResult=make('div','先开启智能试用并确保普通代理可用，再手动开始测试。','smart-beta-compare-result');compareResult.setAttribute('role','status');
@@ -126,13 +126,16 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     }
     const evaluating=evaluationRunner?.running===true;
     const comparing=comparePending || result?.comparing===true || evaluating;
-    compareButton.disabled=busy || status!=='active' || comparing;cancelButton.disabled=!comparing || cancelPending;
-    compareButton.hidden=comparing;cancelButton.hidden=!comparing;
+    const manualComparing=!evaluating && (comparePending || result?.comparing===true);
+    compareButton.disabled=busy || status!=='active' || comparing;cancelButton.disabled=!manualComparing || cancelPending;
+    compareButton.hidden=comparing;cancelButton.hidden=!manualComparing;
     targets.disabled=comparing;compareConsent.disabled=comparing;
-    evaluateButton.disabled=busy || status!=='active' || comparing || !currentEvaluationEpoch;cancelEvaluation.hidden=!evaluating;cancelEvaluation.disabled=!evaluating;
+    evaluateButton.disabled=busy || status!=='active' || comparing || !currentEvaluationEpoch || !document.documentElement?.classList?.contains('full-page');cancelEvaluation.hidden=!evaluating;cancelEvaluation.disabled=!evaluating;
     start.disabled=busy || status!=='off';reapply.disabled=busy || status!=='recovery-required';stop.disabled=busy || !['active','starting','recovery-required'].includes(status);revoke.disabled=busy || status==='active' || status==='starting';clearLearning.disabled=busy || !['off','recovery-required'].includes(status);}
   function refresh(){if(!alive)return;send({type:'SMART_BETA_STATUS'},display);}
   const timer=setInterval(refresh,2000);
+  window.addEventListener('offline',()=>evaluationRunner?.cancel());
+  window.addEventListener('online',()=>evaluationRunner?.cancel());
   window.addEventListener('pagehide',()=>{evaluationRunner?.cancel();alive=false;clearInterval(timer);if(lastStatus==='active')send({type:'SMART_BETA_COMPARE_CANCEL'},()=>{});},{once:true});
   start.addEventListener('click',()=>{
     if(busy)return;
@@ -167,7 +170,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     });
   });
   evaluateButton.addEventListener('click',()=>{
-    if(evaluationRunner?.running || comparePending || lastStatus!=='active' || !currentEvaluationEpoch)return;
+    if(evaluationRunner?.running || comparePending || lastStatus!=='active' || !currentEvaluationEpoch || !document.documentElement?.classList?.contains('full-page'))return;
     if(!compareConsent.checked){evaluationResult.textContent='请先确认测试地址安全，并接受代理切换与直连风险。';return;}
     const fixedTargets=targets.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
     evaluationEpoch=currentEvaluationEpoch;const token=evaluationEpoch;

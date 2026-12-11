@@ -95,6 +95,7 @@ export function createEvaluationRunner({runWindow,cancelWindow,now=()=>performan
       cancel();return;
     }
     inFlight=true;emit('measuring');
+    if(!running || token!==generation){inFlight=false;return;}
     let rows;
     try {rows=await runWindow();} catch {if(token===generation){running=false;windows=[];emit('failed');}return;} finally {if(token===generation)inFlight=false;}
     if(!running || token!==generation)return;
@@ -107,6 +108,7 @@ export function createEvaluationRunner({runWindow,cancelWindow,now=()=>performan
       const result=summarizeEvaluation(windows);running=false;emit('completed',{result});windows=[];return;
     }
     emit('waiting');
+    if(!running || token!==generation)return;
     timer=schedule(()=>{timer=null;void step(token);},EVALUATION_MIN_GAP_MS);
   }
   function start() {

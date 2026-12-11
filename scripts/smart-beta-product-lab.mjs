@@ -14,6 +14,7 @@ import net from 'node:net';
 import {resolveRuntimeFiles} from './runtime-files.mjs';
 import {buildChromeProxyConfig} from '../src/core.js';
 import {oracle} from './smart-beta-validation.mjs';
+import {replayHoldouts} from './smart-beta-holdout-replay.mjs';
 
 const binary=process.argv[2];
 if(process.env.ALAXEE_PRODUCT_BETA_LAB!=='1' || !binary || !process.env.DISPLAY || typeof WebSocket!=='function') {console.error('仅供隔离有头浏览器试用版测试使用');process.exit(2);}
@@ -262,6 +263,17 @@ try {
       item.actualChoiceRequest={success,route:seen.length===1?seen[0].route:'unconfirmed',serverHits:seen.length};
       if(item.actualChoiceRequest.route!==item.choice)item.grade='unresolved-route';
     }
+    // Controlled off-policy replay of the *actual ordinary PAC* versus frozen
+    // policy choices, using the earlier independent fixture holdouts. Requests
+    // and choices are verified above, but this is not a live or causal estimate.
+    const ordinaryRoute=new Function(`${config.pacScript.data}\nreturn FindProxyForURL`)();
+    const replayRecords=matrixResults.map(item=>{
+      const plan=ordinaryRoute(`https://${item.host}/`,item.host);
+      const baselineRoute=plan==='DIRECT'?'direct':/^(PROXY|SOCKS|SOCKS5) /.test(plan)?'proxy':null;
+      return {baselineRoute,smartRoute:item.choice,observedSmartRoute:item.actualChoiceRequest.route,holdout:item.holdout};
+    });
+    const replay=replayHoldouts(replayRecords);
+    console.log('EDGE_BASELINE_REPLAY_V1 '+JSON.stringify({scope:'isolated fixtures; retrospective route replay, not real-world or causal',...replay}));
     if(matrixResults.find(x=>x.host==='learn.example').choice==='direct') {
     await cdp.send('Target.activateTarget',{targetId:panel.target});
     await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-progress')?.textContent.includes('暂定直连')"),'暂定直连显示');
