@@ -25,6 +25,9 @@ export function createSmartBetaObserver({ policy, getContext, isRegularTab, now 
   let generation = 0;
   let halted = false;
   let queue = Promise.resolve();
+  // Session-only anonymous counters; never include host, URL, or request ID.
+  const counts={proxySuccess:0,proxyFailure:0,directSuccess:0,directFailure:0,excludedCache:0,excludedHttp:0,excludedSize:0,excludedOther:0};
+  function count(key) { if(counts[key]<Number.MAX_SAFE_INTEGER) counts[key]++; }
   const pending = new Map();
   const redirects = new Set();
 
@@ -91,6 +94,13 @@ export function createSmartBetaObserver({ policy, getContext, isRegularTab, now 
         context, completedAt);
       if (entry.generation !== generation) return false;
       if (!accepted) {
+        // Count only after the regular-tab and generation checks. Redirects and
+        // unmatched requests are intentionally not counted: privacy and exact
+        // attribution take priority over pretending this is a complete census.
+        if(result==='success' && fromCache===true) count('excludedCache');
+        else if(result==='success' && Number.isInteger(statusCode) && (statusCode<200 || statusCode>=300)) count('excludedHttp');
+        else if(result==='success' && fromCache===false && Number.isInteger(statusCode) && statusCode>=200 && statusCode<300 && (!Number.isSafeInteger(entry.bytes) || entry.bytes<=0 || entry.bytes>32*1024*1024)) count('excludedSize');
+        else count('excludedOther');
         // An unusable terminal event is not evidence of speed or failure, but
         // need not leave a direct trial active until its deadline. Only the
         // current trial may be abandoned, never an established decision.
@@ -98,6 +108,7 @@ export function createSmartBetaObserver({ policy, getContext, isRegularTab, now 
           await onChange({generation:entry.generation,sampleAccepted:false});
         return false;
       }
+      count((entry.route==='proxy'?'proxy':'direct')+(result==='success'?'Success':'Failure'));
       if (result === 'success' && entry.route === 'proxy') policy.startTrial(entry.host, context, completedAt);
       // The risk option lets proxy failures trigger the trial attempt too; the
       // policy itself still gates on evidence and consent.
@@ -109,5 +120,5 @@ export function createSmartBetaObserver({ policy, getContext, isRegularTab, now 
     return task;
   }
   return {before, headers, redirect, complete: details => finish(details, 'success'), error: details => finish(details, 'failure'), invalidate,
-    get pendingCount() { return pending.size; }, get halted() { return halted; }};
+    get diagnostics() { return {...counts}; }, get pendingCount() { return pending.size; }, get halted() { return halted; }};
 }

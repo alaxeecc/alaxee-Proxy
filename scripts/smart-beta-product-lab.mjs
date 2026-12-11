@@ -158,6 +158,20 @@ try {
   }
   if(await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.status)")!=='active')throw new Error('禁用后重新启用无法开启智能分流');
   console.log(`扩展禁用/启用隔离测试：重新启用状态=${lifecycle}；智能分流可开启`);
+  // The exploratory evaluation window uses the same guarded proxy writer, but
+  // must not produce an applicable recommendation or feed learning. Only the
+  // loopback fixture is contacted, and the previous smart PAC must be restored.
+  const evalCheck=await evaluate(fixture.session,`(async()=>{
+    const before=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});
+    const proxyBefore=await chrome.proxy.settings.get({incognito:false});
+    const result=await chrome.runtime.sendMessage({type:'SMART_BETA_EVALUATE_WINDOW',targets:['https://probe.example/'],consent:true,epoch:before.evaluationEpoch});
+    const after=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});
+    const proxyAfter=await chrome.proxy.settings.get({incognito:false});
+    return {result,before:before.observations,after:after.observations,restored:JSON.stringify(proxyBefore.value)===JSON.stringify(proxyAfter.value),control:proxyAfter.levelOfControl};
+  })()`);
+  if(evalCheck?.result?.status!=='completed' || evalCheck.result.comparisonId!==undefined || evalCheck.result.results?.[0]?.proxy?.length!==3 || evalCheck.result.results?.[0]?.direct?.length!==3 || evalCheck.before!==evalCheck.after || !evalCheck.restored || evalCheck.control!=='controlled_by_this_extension')throw new Error('独立评估窗口未隔离或未恢复：'+JSON.stringify(evalCheck));
+  comparisonRoutes.length=0;
+  console.log('独立评估窗口：无路由建议、未进入学习、原智能配置已恢复。');
   const before=await samplePhase(fixture,panel,false);await stopPanel(panel,fixture);await stop();
   await launch();fixture=await openFixture();
   if(await evaluate(fixture.session,"chrome.permissions.contains({permissions:['webRequest'],origins:['<all_urls>']})")!==true)throw new Error('重启后可选权限未保留');

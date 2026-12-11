@@ -20,10 +20,10 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
   if (!writer || typeof readSettings!=='function' || typeof hasPermissions!=='function' || typeof isRegularTab!=='function') throw new TypeError('invalid beta runtime dependencies');
   if (sessionStore && ['read','write','clear'].some(key=>typeof sessionStore[key]!=='function')) throw new TypeError('invalid session store');
   let generation=0, policy=null, observer=null, context=null, settings=null, expected=null, applying=false;
-  let status='off', observations=0, comparison=null, recoveryNotice=null, recommendations=null;
+  let status='off', observations=0, comparison=null, recoveryNotice=null, recommendations=null, evaluationEpoch=null;
   let memoryEnabled=false,memoryLoaded=0,memoryFailed=false,sessionFailed=false,saveTimer=null,saveQueue=Promise.resolve();
   const getStatus=()=>({status,active:status==='active',observations,memoryEnabled,memoryLoaded,memoryFailed,sessionEnabled:sessionStore!==null,sessionFailed,proxyFailureTrialConsent:context?.proxyFailureTrialConsent===true,...(recoveryNotice?{recoveryNotice}:{}),
-    ...(status==='active' && policy ? {progress:policy.summary(context,now()),updating:applying,comparing:comparison!==null} : {})});
+    ...(status==='active' && policy ? {progress:policy.summary(context,now()),diagnostics:observer?.diagnostics,evaluationEpoch,updating:applying,comparing:comparison!==null} : {})});
   async function baselineDigest(config) {
     const bytes=new TextEncoder().encode(JSON.stringify(config));
     return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
@@ -96,7 +96,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     memoryEnabled=false;memoryLoaded=0;
     comparison?.abort();comparison=null;recommendations=null;
     observer?.invalidate();
-    observer=null;policy=null;context=null;settings=null;expected=null;applying=false;observations=0;
+    observer=null;policy=null;context=null;settings=null;expected=null;applying=false;observations=0;evaluationEpoch=null;
   }
   function snapshotValid(value) {
     if(value?.version!==1 || !['active','stopping'].includes(value.state) ||
@@ -143,7 +143,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       policy=freshPolicy;context=freshContext;settings=value;expected=normal;
       memoryEnabled=snapshot.saveLearning===true && learningStore!==null;memoryLoaded=imported;
       observer=createSmartBetaObserver({policy,getContext:()=>context,isRegularTab,now,onChange:async({sampleAccepted})=>{if(token===generation && sampleAccepted)observations++;await applyPlan(token);if(token===generation && status==='active')scheduleLearning(token);}});
-      status='active';
+      evaluationEpoch=crypto.randomUUID();status='active';
       await applyPlan(token);
       if(token!==generation || status!=='active') return false;
       recoveryNotice='worker-resumed';
@@ -236,7 +236,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       if (started.status!=='started') {status='recovery-required';return {status:started.status};}
       policy=freshPolicy;context=freshContext;settings=value;expected=normal;memoryEnabled=saveLearning===true;memoryLoaded=imported;
       observer=createSmartBetaObserver({policy,getContext:()=>context,isRegularTab,now,onChange:async({sampleAccepted})=>{if(token===generation && sampleAccepted)observations++;await applyPlan(token);if(token===generation && status==='active')scheduleLearning(token);}});
-      status='active';
+      evaluationEpoch=crypto.randomUUID();status='active';
       await applyPlan(token);
       if(token!==generation || status!=='active') return {status:'failed'};
       // The snapshot is written only after the writer journal exists, so a wake
@@ -248,11 +248,11 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       return {status:'failed'};
     }
   }
-  async function compare({targets,consent}={}) {
+  async function compare({targets,consent,evaluationOnly=false,epoch=null}={}) {
     // Validate before touching the browser proxy or initiating any request.
     if(consent!==true)return {status:'consent-required'};
     let urls;try{urls=validateComparisonTargets(targets);}catch{return {status:'invalid-targets'};}
-    if(status!=='active' || !expected || applying || comparison)return {status:'not-ready'};
+    if(status!=='active' || !expected || applying || comparison || (evaluationOnly===true && (typeof epoch!=='string' || epoch!==evaluationEpoch)))return {status:'not-ready'};
     const token=generation, controller=new AbortController(), smart=structuredClone(expected);
     // Test the actual endpoint without ordinary domain bypass rules. Direct
     // temporarily applies to the whole regular browser configuration.
@@ -280,6 +280,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       }
     }
     if(!restored)return {status:'recovery-required'};
+    if(report && evaluationOnly===true) return {status:'completed',results:report.map(row=>({target:row.target,proxy:row.proxy.samples,direct:row.direct.samples}))};
     if(report){const comparisonId=crypto.randomUUID();recommendations={id:comparisonId,created:now(),rows:report.map((row,index)=>({host:new URL(urls[index]).hostname,choice:row.recommendation}))};return {status:'completed',comparisonId,results:report};}
     return {status:failure};
   }

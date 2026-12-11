@@ -6,7 +6,7 @@ const context = () => ({enabled:true,consent:true,directTrialConsent:true,observ
 const common = {requestId:'1',url:'https://images.example.test/private?token=secret',method:'GET',tabId:1,type:'image',timeStamp:100};
 function setup(options={}) {
   const samples=[], trials=[], updates=[];
-  const policy={route:()=> 'proxy',observe(sample) {samples.push(sample);return true;},startTrial(host) {trials.push(host);}};
+  const policy={route:()=> 'proxy',observe(sample) {samples.push(sample);return !options.requireSize || sample.result==='failure' || Number.isSafeInteger(sample.bytes);},startTrial(host) {trials.push(host);}};
   const observer=createSmartBetaObserver({policy,getContext:options.getContext??context,isRegularTab:options.isRegularTab??(async()=>true),now:options.now??(()=>1000),onChange:async data=>updates.push(data)});
   return {observer,samples,trials,updates};
 }
@@ -104,4 +104,18 @@ test('changed tab, method or resource type cannot finish an existing sample', as
     const {observer,samples}=setup(); observer.before(common); headers(observer);
     assert.equal(await complete(observer,common,extra),false); assert.deepEqual(samples,[]);
   }
+});
+
+test('diagnostics count only eligible aggregate outcomes, not identifiers or private tabs',async()=>{
+  const {observer}=setup({requireSize:true});
+  observer.before(common);headers(observer);await complete(observer);
+  observer.before({...common,requestId:'f'});await observer.error({...common,requestId:'f',timeStamp:300,error:'private-error'});
+  observer.before({...common,requestId:'c'});headers(observer,{...common,requestId:'c'});await complete(observer,{...common,requestId:'c'},{fromCache:true});
+  observer.before({...common,requestId:'h'});headers(observer,{...common,requestId:'h'});await complete(observer,{...common,requestId:'h'},{statusCode:503});
+  observer.before({...common,requestId:'s'});await complete(observer,{...common,requestId:'s'});
+  assert.deepEqual(observer.diagnostics,{proxySuccess:1,proxyFailure:1,directSuccess:0,directFailure:0,excludedCache:1,excludedHttp:1,excludedSize:1,excludedOther:0});
+  assert.doesNotMatch(JSON.stringify(observer.diagnostics),/example|secret|private/);
+  observer.diagnostics.proxySuccess=900;assert.equal(observer.diagnostics.proxySuccess,1,'returned snapshot is detached');
+  const privateTab=setup({isRegularTab:async()=>false});privateTab.observer.before(common);headers(privateTab.observer);await complete(privateTab.observer);
+  assert.ok(Object.values(privateTab.observer.diagnostics).every(n=>n===0));
 });

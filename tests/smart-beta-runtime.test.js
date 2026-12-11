@@ -493,3 +493,16 @@ test('an expired session snapshot is discarded at wake',async()=>{
   assert.equal((await restarted.init()).status,'off');
   assert.equal(session.get(),null);
 });
+
+test('evaluation window restores smart configuration and never creates a route recommendation',async()=>{
+  let f,calls=0;
+  f=setup(async()=>{calls++;return {ok:true,ms:50};});
+  await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});const smart=structuredClone(f.config);
+  const epoch=f.runtime.getStatus().evaluationEpoch;
+  assert.equal((await f.runtime.compare({targets:['https://evaluation.example/path'],consent:true,evaluationOnly:true,epoch:'stale'})).status,'not-ready');
+  const result=await f.runtime.compare({targets:['https://evaluation.example/path'],consent:true,evaluationOnly:true,epoch});
+  assert.equal(result.status,'completed');assert.equal(calls,6);assert.deepEqual(f.config,smart);
+  assert.deepEqual(result.results,[{target:1,proxy:[50,50,50],direct:[50,50,50]}]);
+  assert.equal(result.comparisonId,undefined);assert.doesNotMatch(JSON.stringify(result),/evaluation\.example|path/);
+  assert.equal((await f.runtime.applyRecommendation({target:1,consent:true,comparisonId:'anything'})).status,'not-ready');
+});

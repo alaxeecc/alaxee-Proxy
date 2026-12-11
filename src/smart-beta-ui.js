@@ -1,4 +1,5 @@
 /** Opt-in beta controls. The panel deliberately uses the system font. */
+import {createEvaluationRunner} from './smart-beta-evaluation.js';
 export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   if (!mount) return;
   const make=(tag,text,className)=>{const el=document.createElement(tag);if(text)el.textContent=text;if(className)el.className=className;return el;};
@@ -64,14 +65,19 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const compareActions=make('div',null,'backup-actions');
   const compareButton=make('button','开始对照测试','secondary-button');compareButton.type='button';compareButton.disabled=true;
   const cancelButton=make('button','取消对照测试','secondary-button');cancelButton.type='button';cancelButton.disabled=true;
-  compareActions.append(compareButton,cancelButton);
+  const evaluateButton=make('button','开始多时段评估（约两小时）','secondary-button');evaluateButton.type='button';evaluateButton.disabled=true;
+  const cancelEvaluation=make('button','停止多时段评估','secondary-button');cancelEvaluation.type='button';cancelEvaluation.hidden=true;
+  const evaluationNotice=make('p','多时段评估将对所填地址自动运行五轮，每轮间隔至少 30 分钟；每轮会多次切换整个浏览器代理，可能影响其他页面及 InPrivate，直连可能暴露真实地址。请仅在确认安全时开启，保持本设置页打开；关闭页面或试用后停止，不会自动恢复。结果只用于对照，不自动更改路线。','microcopy');
+  const evaluationResult=make('p','尚未开始多时段评估。','microcopy');evaluationResult.setAttribute('role','status');
+  compareActions.append(compareButton,cancelButton,evaluateButton,cancelEvaluation);
   const compareResult=make('div','先开启智能试用并确保普通代理可用，再手动开始测试。','smart-beta-compare-result');compareResult.setAttribute('role','status');
-  comparePanel.append(targetLabel,targets,compareRow,compareActions,compareResult);
+  comparePanel.append(targetLabel,targets,compareRow,compareActions,compareResult,evaluationNotice,evaluationResult);
   body.append(state,riskBrief,setup,actions,comparePanel,progress,management,warning);panel.append(summary,body);mount.append(panel);
   const labels={off:'试用未开启。',active:'试用已开启；图标状态可能显示未知，不代表实际网络出口。',starting:'正在开启试用。',stopping:'正在停止试用。',recovering:'正在检查上次的代理设置。',
     'recovery-required':'试用已停止或状态不确定。请检查代理设置；可点击停止重试恢复。如仍有冲突，请检查控制权，再手动切换普通模式。'};
   let busy=false, alive=true, lastStatus=null, notice='', reapplyFailure='', failureTogglePending=false;
   let comparePending=false, cancelPending=false, resultShown=false, compareSequence=0;
+  let evaluationRunner=null,evaluationEpoch=null,currentEvaluationEpoch=null;
   const send=(message,done)=>{try {api.runtime.sendMessage(message,result=>{const error=api.runtime.lastError;done(error ? null : result);});}catch{done(null);}};
   function display(result){const status=result?.status;
     const summaryLabels={off:'未开启',active:'试用中',starting:'开启中',stopping:'停止中',recovering:'恢复检查中','recovery-required':'需检查设置'};
@@ -81,6 +87,8 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     // expanded, or from the corner of the eye while doing something else.
     summaryState.className='smart-beta-summary-state'+(status==='active'?' is-active':status==='off'?' is-off':['starting','stopping','recovering','recovery-required'].includes(status)?' is-warn':'');
     panel.className='smart-beta-panel'+(status==='active'?' is-active':'');
+    currentEvaluationEpoch=status==='active' && typeof result?.evaluationEpoch==='string'?result.evaluationEpoch:null;
+    if(evaluationRunner?.running && (status!=='active' || currentEvaluationEpoch!==evaluationEpoch)) evaluationRunner.cancel();
     if(lastStatus==='active' && status!=='active'){
       compareSequence++;comparePending=false;cancelPending=false;resultShown=false;compareConsent.checked=false;
       compareResult.textContent='先开启智能试用并确保普通代理可用，再手动开始测试。';
@@ -110,14 +118,22 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
         make('p','仅显示本地内存中的策略估计，不含网址；不同域名及资源不能直接累计。不是实际出口、加速效果或隐私安全的证明。')
       );
     }
-    const comparing=comparePending || result?.comparing===true;
+    const diagnostics=result?.diagnostics;
+    if(!progress.hidden && diagnostics) {
+      const n=key=>Number.isSafeInteger(diagnostics[key]) && diagnostics[key]>=0?diagnostics[key]:0;
+      progressBody.append(make('p',`本次观察（后台重启后清零）：代理成功 ${n('proxySuccess')}、失败 ${n('proxyFailure')}；直连成功 ${n('directSuccess')}、失败 ${n('directFailure')}。未用于学习：缓存 ${n('excludedCache')}、HTTP 非成功 ${n('excludedHttp')}、大小不可用 ${n('excludedSize')}、其他 ${n('excludedOther')}。`),
+        make('p','仅统计通过隐私和关联检查的部分事件；重定向和未匹配请求未计入，路线是推测的，不能据此判断整体收益。'));
+    }
+    const evaluating=evaluationRunner?.running===true;
+    const comparing=comparePending || result?.comparing===true || evaluating;
     compareButton.disabled=busy || status!=='active' || comparing;cancelButton.disabled=!comparing || cancelPending;
     compareButton.hidden=comparing;cancelButton.hidden=!comparing;
     targets.disabled=comparing;compareConsent.disabled=comparing;
+    evaluateButton.disabled=busy || status!=='active' || comparing || !currentEvaluationEpoch;cancelEvaluation.hidden=!evaluating;cancelEvaluation.disabled=!evaluating;
     start.disabled=busy || status!=='off';reapply.disabled=busy || status!=='recovery-required';stop.disabled=busy || !['active','starting','recovery-required'].includes(status);revoke.disabled=busy || status==='active' || status==='starting';clearLearning.disabled=busy || !['off','recovery-required'].includes(status);}
   function refresh(){if(!alive)return;send({type:'SMART_BETA_STATUS'},display);}
   const timer=setInterval(refresh,2000);
-  window.addEventListener('pagehide',()=>{alive=false;clearInterval(timer);if(lastStatus==='active')send({type:'SMART_BETA_COMPARE_CANCEL'},()=>{});},{once:true});
+  window.addEventListener('pagehide',()=>{evaluationRunner?.cancel();alive=false;clearInterval(timer);if(lastStatus==='active')send({type:'SMART_BETA_COMPARE_CANCEL'},()=>{});},{once:true});
   start.addEventListener('click',()=>{
     if(busy)return;
     notice='';
@@ -150,6 +166,32 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
       refresh();
     });
   });
+  evaluateButton.addEventListener('click',()=>{
+    if(evaluationRunner?.running || comparePending || lastStatus!=='active' || !currentEvaluationEpoch)return;
+    if(!compareConsent.checked){evaluationResult.textContent='请先确认测试地址安全，并接受代理切换与直连风险。';return;}
+    const fixedTargets=targets.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+    evaluationEpoch=currentEvaluationEpoch;const token=evaluationEpoch;
+    evaluationRunner=createEvaluationRunner({
+      runWindow:()=>new Promise((resolve,reject)=>send({type:'SMART_BETA_EVALUATE_WINDOW',targets:fixedTargets,consent:true,epoch:token},result=>{
+        if(result?.status!=='completed')reject(new Error('window failed'));else resolve(result.results);
+      })),
+      cancelWindow:()=>send({type:'SMART_BETA_COMPARE_CANCEL'},()=>{}),
+      onUpdate:update=>{
+        if(update.status==='measuring')evaluationResult.textContent=`正在进行第 ${update.completed+1}/5 轮，请勿关闭页面或更改代理。`;
+        else if(update.status==='waiting')evaluationResult.textContent=`已完成 ${update.completed}/5 轮，至少 30 分钟后自动进行下一轮；请保持页面打开。`;
+        else if(update.status==='cancelled')evaluationResult.textContent='评估已停止，未形成结论；正在尝试恢复原配置。';
+        else if(update.status==='failed')evaluationResult.textContent='评估未完成，结果已丢弃；请检查地址、代理和试用状态。';
+        else if(update.status==='completed'){
+          const labels={'direct-lower-in-4-windows':'至少四轮直连耗时较低','proxy-lower-in-4-windows':'至少四轮代理耗时较低','no-clear-difference':'未检测到一致的明显差异','insufficient':'失败或数据不足，无法判断'};
+          const rows=update.result?.targets??[];
+          evaluationResult.textContent=rows.map(r=>`地址 ${r.target}：${labels[r.verdict]??'无法判断'}；代理失败 ${r.proxyFailures}，直连失败 ${r.directFailures}。`).join(' ')+' 仅是测试地址的探索性对比，不证明真实出口或整体浏览收益，也不是统计显著性结论。';
+        }
+        if(alive)refresh();
+      }
+    });
+    evaluationRunner.start();refresh();
+  });
+  cancelEvaluation.addEventListener('click',()=>evaluationRunner?.cancel());
   compareButton.addEventListener('click',()=>{
     if(!compareConsent.checked){compareResult.textContent='请先确认对照测试的请求与代理切换风险。';return;}
     const lines=targets.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);

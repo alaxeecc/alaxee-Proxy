@@ -255,3 +255,36 @@ test('a failed explicit recovery remains visible during status refresh',()=>{
     tick();assert.match(state.textContent,/未能重新应用普通代理/);
   }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });
+
+test('quality report shows aggregate partial observations without claiming overall speed',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  try {
+    globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={addEventListener:()=>{}};
+    globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};
+    const status={status:'active',progress:{domains:1},diagnostics:{proxySuccess:2,proxyFailure:1,directSuccess:1,directFailure:0,excludedCache:2,excludedHttp:1,excludedSize:3,excludedOther:0}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,{runtime:{lastError:null,sendMessage:(_m,done)=>done(status)},permissions:{}});
+    const progress=byClass(mount,'smart-beta-progress');const text=JSON.stringify(progress.children);
+    assert.match(text,/代理成功 2、失败 1/);assert.match(text,/大小不可用 3/);assert.match(text,/不能据此判断整体收益/);
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+
+test('long evaluation is opt-in, session-bound and cancellable without applying a route',async()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval,setTimeout:globalThis.setTimeout,clearTimeout:globalThis.clearTimeout};
+  try {
+    globalThis.document={createElement:tag=>new Element(tag)};let hide;
+    globalThis.window={addEventListener:(name,fn)=>{if(name==='pagehide')hide=fn;}};
+    globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};globalThis.setTimeout=()=>123;globalThis.clearTimeout=()=>{};
+    const messages=[];let finish;
+    const status={status:'active',evaluationEpoch:'session-a',progress:{}};
+    const api={runtime:{lastError:null,sendMessage:(m,done)=>{messages.push(m);if(m.type==='SMART_BETA_EVALUATE_WINDOW'){finish=done;return;}done(status);}},permissions:{}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);
+    const compare=byClass(mount,'smart-beta-compare');const target=find(compare,x=>x.tagName==='textarea'),consent=find(compare,x=>x.tagName==='input');
+    const button=byText(compare,'开始多时段评估（约两小时）'),cancel=byText(compare,'停止多时段评估');
+    target.value='https://safe.example/';button.click();assert.equal(messages.filter(m=>m.type==='SMART_BETA_EVALUATE_WINDOW').length,0);
+    consent.checked=true;button.click();
+    const event=messages.find(m=>m.type==='SMART_BETA_EVALUATE_WINDOW');assert.deepEqual(event,{type:'SMART_BETA_EVALUATE_WINDOW',targets:['https://safe.example/'],consent:true,epoch:'session-a'});
+    assert.equal(target.disabled,true);assert.equal(cancel.hidden,false);cancel.click();
+    assert.ok(messages.some(m=>m.type==='SMART_BETA_COMPARE_CANCEL'));assert.ok(!messages.some(m=>m.type==='SMART_BETA_APPLY_COMPARISON'));
+    finish({status:'completed',results:[{target:1,proxy:[100,100,100],direct:[100,100,100]}]});hide();
+  }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});

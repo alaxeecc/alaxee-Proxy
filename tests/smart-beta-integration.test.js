@@ -254,3 +254,23 @@ test('reapplication with blocked proxy control remains in recovery without claim
   assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).status,'recovery-required');
   assert.equal(f.session.smartBetaSessionJournal.manualPending,true);
 });
+
+test('anonymous quality counters are session-only and reset after worker restart',async()=>{
+  const f=setup({granted:true});await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true});
+  const d={...event,requestId:'quality-private'};f.events.onBeforeRequest.emit(d);f.events.onHeadersReceived.emit({...d,responseHeaders:[{name:'Content-Length',value:'1024'}]});f.events.onCompleted.emit({...d,timeStamp:600,statusCode:200,fromCache:false});
+  for(let i=0;i<10;i++)await delay();
+  const before=await f.integration.handle({type:'SMART_BETA_STATUS'});assert.equal(before.diagnostics.proxySuccess,1);
+  assert.doesNotMatch(JSON.stringify(before.diagnostics),/route\.example|secret|quality-private/);
+  f.reboot();const after=await f.integration.handle({type:'SMART_BETA_STATUS'});
+  assert.equal(after.status,'active');assert.equal(after.diagnostics.proxySuccess,0);
+  await f.integration.handle({type:'SMART_BETA_STOP'});assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).diagnostics,undefined);
+});
+
+test('evaluation session token changes after restart and old windows cannot be submitted',async()=>{
+  const f=setup({granted:true});await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true});
+  const before=await f.integration.handle({type:'SMART_BETA_STATUS'});assert.equal(typeof before.evaluationEpoch,'string');
+  f.reboot();const after=await f.integration.handle({type:'SMART_BETA_STATUS'});
+  assert.equal(after.status,'active');assert.notEqual(after.evaluationEpoch,before.evaluationEpoch);
+  const result=await f.integration.handle({type:'SMART_BETA_EVALUATE_WINDOW',targets:['https://example.com/'],consent:true,epoch:before.evaluationEpoch});
+  assert.equal(result.status,'not-ready');
+});

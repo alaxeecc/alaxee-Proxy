@@ -80,6 +80,7 @@ export function setupSmartBeta(api) {
       }
       case 'SMART_BETA_CLEAR_LEARNING': return runtime.clearSavedLearning();
       case 'SMART_BETA_COMPARE': return runtime.compare({targets:message.targets,consent:message.consent});
+      case 'SMART_BETA_EVALUATE_WINDOW': return runtime.compare({targets:message.targets,consent:message.consent,evaluationOnly:true,epoch:message.epoch});
       case 'SMART_BETA_APPLY_COMPARISON': return runtime.applyRecommendation({target:message.target,comparisonId:message.comparisonId,consent:message.consent===true});
       case 'SMART_BETA_COMPARE_CANCEL': return runtime.cancelComparison();
       case 'MANUAL_PROXY_WRITE': {
