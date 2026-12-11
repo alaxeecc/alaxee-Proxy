@@ -87,7 +87,8 @@ try {
     await until(()=>evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-setup');return !p.querySelector('input')?.disabled && !p.querySelector('button')?.disabled})()"),'保存选项写入');
     await evaluate(panel.session,"document.querySelector('.smart-beta-setup button').click();true",true);
     if(needsPrompt){await wait(1000);for(const key of ['Tab','Return']){const action=spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),key],{encoding:'utf8',timeout:5000,env:{...process.env,ALAXEE_LAB_HOST_UI:'1'}});if(action.status!==0)throw new Error('隔离权限提示失败');await wait(150);}}
-    await until(()=>evaluate(panel.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.status==='active')"),'试用版开启');
+    try {await until(()=>evaluate(panel.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.status==='active')"),'试用版开启');}
+    catch(error){const details=await evaluate(panel.session,"(async()=>({status:await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}),proxy:await chrome.proxy.settings.get({incognito:false}),notice:document.querySelector('.smart-beta-panel [role=status]')?.textContent}))()").catch(()=>null);throw new Error(`${error.message}; detail=${JSON.stringify(details)}`);}
     await until(()=>evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');return p.querySelector('.smart-beta-setup')?.hidden===true && p.querySelector('.smart-beta-compare')?.hidden===false && p.querySelector('.smart-beta-progress')?.hidden===false})()"),'精简面板状态');}
 
   async function rejectPermission(panel,fixture){
