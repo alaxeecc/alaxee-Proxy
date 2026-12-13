@@ -101,10 +101,9 @@ export function createSmartBetaObserver({ policy, getContext, isRegularTab, now 
           await onChange({generation:entry.generation,sampleAccepted:false});
         return false;
       }
-      if (result === 'success' && entry.route === 'proxy') policy.startTrial(entry.host, context, completedAt);
-      // The risk option lets proxy failures trigger the trial attempt too; the
-      // policy itself still gates on evidence and consent.
-      else if (result === 'failure' && entry.route === 'proxy' && context?.proxyFailureTrialConsent === true) policy.startTrial(entry.host, context, completedAt);
+      if (entry.route === 'proxy' && (result === 'success' || context?.proxyFailureTrialConsent === true)) {
+        policy.startTrial(entry.host, context, completedAt, {type:entry.type, bytes:entry.bytes, result});
+      }
       await onChange({generation:entry.generation,sampleAccepted:true});
       return true;
     });

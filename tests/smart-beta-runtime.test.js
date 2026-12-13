@@ -63,6 +63,40 @@ test('beta mode applies proxy-first PAC, learns on independent events and restor
   assert.equal(route(f.config,'direct.example',f.clock),'DIRECT');
 });
 
+test('one PAC mixes independent resource hosts, without bleeding evidence across groups',async()=>{
+  const f=setup(); await f.runtime.init();
+  await f.runtime.start({consent:true,directTrialConsent:true,proxyFailureTrialConsent:true});
+  let id=0;
+  const send=async(host,type,ms,bytes=1024)=>{
+    const d={...event,url:`https://${host}/resource`,requestId:String(++id),type};
+    f.runtime.before(d); f.tick();
+    if(!ms) return f.runtime.error({...d,timeStamp:600,error:'net::ERR_TIMED_OUT'});
+    f.runtime.headers({...d,responseHeaders:[{name:'Content-Length',value:String(bytes)}]});
+    return f.runtime.complete({...d,timeStamp:100+ms,statusCode:200,fromCache:false});
+  };
+  const cdn='cdn.example', api='api.example';
+  const direct=host=>route(f.config,host,f.clock)==='DIRECT';
+  await send('www.example','main_frame',200);
+  await send(api,'script',0); await send(api,'image',0);
+  assert.equal(direct(api),false);
+  for(let i=0;i<3;i++) await send(cdn,'font',800);
+  assert.ok(direct(cdn));
+  await send(cdn,'font',80);
+  for(let i=0;i<2;i++) {
+    f.advance(INTERVAL_MS);
+    await send(cdn,'script',500); await send(cdn,'font',600,64000);
+    assert.equal(direct(cdn),false);
+    await send(cdn,'font',800); await send(cdn,'font',80);
+  }
+  assert.equal(f.runtime.getStatus().progress.decisions,1);
+  await send(api,'script',0);
+  assert.ok(direct(api) && direct(cdn));
+  await send(api,'script',0);
+  assert.ok(!direct(api) && direct(cdn));
+  for(const host of ['www.example','child.cdn.example','unknown.example']) assert.equal(direct(host),false);
+  assert.ok(direct('localhost'));
+});
+
 test('private samples do not learn and manual mode supersedes the beta',async()=>{
   const f=setup();await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
   for(let n=0;n<4;n++) assert.equal(await sample(f,n,2),false);
