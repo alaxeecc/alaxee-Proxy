@@ -20,6 +20,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
   if (!writer || typeof readSettings!=='function' || typeof hasPermissions!=='function' || typeof isRegularTab!=='function') throw new TypeError('invalid beta runtime dependencies');
   if (sessionStore && ['read','write','clear'].some(key=>typeof sessionStore[key]!=='function')) throw new TypeError('invalid session store');
   let generation=0, policy=null, observer=null, context=null, settings=null, expected=null, applying=false;
+  let appliedRoutes=null;
   let status='off', observations=0, comparison=null, recoveryNotice=null, recommendations=null;
   let memoryEnabled=false,memoryLoaded=0,memoryFailed=false,sessionFailed=false,saveTimer=null,saveQueue=Promise.resolve();
   const getStatus=()=>({status,active:status==='active',observations,memoryEnabled,memoryLoaded,memoryFailed,sessionEnabled:sessionStore!==null,sessionFailed,proxyFailureTrialConsent:context?.proxyFailureTrialConsent===true,...(recoveryNotice?{recoveryNotice}:{}),
@@ -96,7 +97,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     memoryEnabled=false;memoryLoaded=0;
     comparison?.abort();comparison=null;recommendations=null;
     observer?.invalidate();
-    observer=null;policy=null;context=null;settings=null;expected=null;applying=false;observations=0;
+    observer=null;policy=null;context=null;settings=null;expected=null;appliedRoutes=null;applying=false;observations=0;
   }
   function snapshotValid(value) {
     if(value?.version!==1 || !['active','stopping'].includes(value.state) ||
@@ -193,14 +194,16 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
   }
   async function applyPlan(token) {
     if (status!=='active' || token!==generation || !policy || !observer || comparison) return;
-    const value={mode:'pac_script',pacScript:{data:buildSmartBetaPac(settings,policy,context,now()),mandatory:true}};
-    if (expected && proxyConfigEquals(expected,value)) return;
+    const at=now(), routes=policy.directSnapshot(context,at);
+    if (routes===appliedRoutes) return;
+    const value={mode:'pac_script',pacScript:{data:buildSmartBetaPac(settings,policy,context,at),mandatory:true}};
+    if (expected && proxyConfigEquals(expected,value)) {appliedRoutes=routes;return;}
     observer.invalidate();applying=true;
     try {
       const outcome=await writer.apply(value);
       if (token!==generation) return;
       if (!['applied','unchanged'].includes(outcome.status)) throw new Error(outcome.status);
-      expected=value;
+      expected=value;appliedRoutes=routes;
     } catch {
       if (token===generation) {invalidate();status='recovery-required';}
     } finally {if(token===generation) applying=false;}

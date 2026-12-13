@@ -74,10 +74,22 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
   const records = new Map();
   let epoch = null;
   let lastTime = 0;
+  let snapshot = null, nextExpiry = Infinity;
+  function clearRecords() {
+    records.clear(); snapshot = null;
+  }
+  function setRoute(record, route, now, {trial=false, measured=false}={}) {
+    snapshot = null;
+    record.route = route;
+    record.trial = trial;
+    record.measured = measured;
+    record.createdAt = route === 'direct' ? now : 0;
+    record.expiresAt = route === 'direct' ? now + (trial ? trialDurationMs : DECISION_MS) : 0;
+  }
   function activate(context, now) {
-    if (!timeValid(now)) { records.clear(); epoch = null; return false; }
-    if (!permitted(context)) { records.clear(); epoch = null; lastTime = now; return false; }
-    if (epoch !== context.epoch || now < lastTime) { records.clear(); epoch = context.epoch; }
+    if (!timeValid(now)) { clearRecords(); epoch = null; return false; }
+    if (!permitted(context)) { clearRecords(); epoch = null; lastTime = now; return false; }
+    if (epoch !== context.epoch || now < lastTime) { clearRecords(); epoch = context.epoch; }
     lastTime = now;
     return true;
   }
@@ -97,7 +109,7 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
       // the first later proxy observation. Established decisions instead age
       // out for normal re-evaluation.
       if (record.trial) { record.cooldownUntil = now + COOLDOWN_MS; record.trialCount = 0; }
-      record.route = 'proxy'; record.createdAt = 0; record.expiresAt = 0; record.trial = false; record.measured = false;
+      setRoute(record, 'proxy', now);
     }
   }
   // A new cycle must earn its own direct win. Retain failures for the
@@ -193,7 +205,7 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
       record.lastObservedAt = now;
       recordOutcome(record, sample, now);
       if (sample.route === 'direct') {
-        record.route = 'proxy'; record.trial = false; record.measured = false; record.createdAt = 0; record.expiresAt = 0;
+        setRoute(record, 'proxy', now);
         record.cooldownUntil = now + COOLDOWN_MS;
         record.trialCount = 0;
         record.groups.clear();
@@ -216,9 +228,9 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
     if (sample.route === 'direct' && record.trial) {
       // Each trial consumes at most one observation, then returns to proxy so
       // neither route is stuck on a brief experiment indefinitely.
-      record.route = 'proxy'; record.trial = false; record.createdAt = 0; record.expiresAt = 0;
+      setRoute(record, 'proxy', now);
       if (keepDirect(record, context)) {
-        record.route = 'direct'; record.createdAt = now; record.expiresAt = now + DECISION_MS;
+        setRoute(record, 'direct', now);
         record.trialCount = 0;
       } else if (record.trialCount >= MIN_SAMPLES) {
         // Do not keep disturbing traffic when direct is slower or samples from
@@ -229,7 +241,7 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
     } else if (sample.route === 'direct' && !record.measured &&
         (regressed(group, now) || !keepDirect(record, context))) {
       // The trial winner may stop being faster as more samples arrive.
-      record.route = 'proxy'; record.createdAt = 0; record.expiresAt = 0;
+      setRoute(record, 'proxy', now);
       record.cooldownUntil = now + COOLDOWN_MS;
     }
     return true;
@@ -243,7 +255,8 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
         (record.lastTrialAt !== null && now - record.lastTrialAt < trialIntervalMs) ||
         !trialEvidence(record, context, now, trigger)) return false;
     if (record.trialCount === 0) resetDirectEvidence(record);
-    record.route = 'direct'; record.trial = true; record.createdAt = now; record.lastTrialAt = now; record.expiresAt = now + trialDurationMs;
+    setRoute(record, 'direct', now, {trial:true});
+    record.lastTrialAt = now;
     record.trialCount++;
     return true;
   }
@@ -279,7 +292,7 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
     if (!record) return false;
     clean(record, now);
     if (record.route !== 'direct' || !record.trial) return false;
-    record.route = 'proxy'; record.trial = false; record.createdAt = 0; record.expiresAt = 0;
+    setRoute(record, 'proxy', now);
     record.cooldownUntil = now + COOLDOWN_MS; record.trialCount = 0;
     return true;
   }
@@ -293,22 +306,26 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
       if(records.size>=LIMIT)return false;
       record={lastTrialAt:null,lastObservedAt:now,groups:new Map(),outcomes:new Map()};records.set(host,record);
     }
-    record.route=choice;record.trial=false;record.measured=choice==='direct';
-    record.createdAt=choice==='direct'?now:0;record.expiresAt=choice==='direct'?now+DECISION_MS:0;
+    setRoute(record, choice, now, {measured:choice==='direct'});
     record.cooldownUntil=choice==='proxy'?now+COOLDOWN_MS:0;record.trialCount=0;
     record.lastObservedAt=now;record.groups.clear();record.outcomes.clear();
     return true;
   }
   function directSnapshot(context, now) {
     if (!activate(context, now)) return [];
+    // Immutable identity lets the runtime skip PAC generation for samples
+    // unrelated to routing. Always recheck consent, epoch and clock first.
+    if (snapshot && now < nextExpiry) return snapshot;
     const entries = [];
+    nextExpiry = Infinity;
     for (const [host, record] of records) {
-      clean(record, now);
-      // Keep the creation time of the current trial/decision stable. Using the
-      // snapshot time here rewrites the global PAC on unrelated observations.
-      if (record.route === 'direct') entries.push({host, createdAt:record.createdAt, expiresAt:record.expiresAt});
+      if (record.route !== 'direct') continue;
+      if (now >= record.expiresAt) { clean(record, now); continue; }
+      entries.push(Object.freeze({host, createdAt:record.createdAt, expiresAt:record.expiresAt}));
+      nextExpiry = Math.min(nextExpiry, record.expiresAt);
     }
-    return entries.sort((a,b) => a.host.localeCompare(b.host));
+    snapshot = Object.freeze(entries.sort((a,b) => a.host.localeCompare(b.host)));
+    return snapshot;
   }
   // Aggregate only: no hostnames, resource types, sizes or individual timings
   // leave the policy. The best group is not representative of all browsing.
@@ -412,7 +429,7 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
         clean(record,now);draft.set(x.host,record);
       }
     } catch {return false;}
-    records.clear();for(const [host,record] of draft)records.set(host,record);
+    clearRecords();for(const [host,record] of draft)records.set(host,record);
     epoch=context.epoch;lastTime=now;return true;
   }
   return { route, observe, startTrial, abandonTrial, setMeasuredRoute, directSnapshot, summary, exportLearning, importLearning, get size() { return records.size; } };

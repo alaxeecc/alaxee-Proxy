@@ -51,6 +51,27 @@ test('unknown host defaults to proxy; learned host takes distinct, timed trials'
   assert.equal(lab.route(host,context,end + DECISION_MS),'proxy');
 });
 
+test('route snapshot is immutable and shared until the earliest expiry or route change', () => {
+  const lab=createSmartBetaPolicy(); baseline(lab);
+  const at=base+100;
+  lab.setMeasuredRoute('static.example.com','direct',context,at);
+  lab.startTrial(host,context,at);
+  const first=lab.directSnapshot(context,at);
+  assert.equal(first.length,2);
+  assert.ok(Object.isFrozen(first) && first.every(Object.isFrozen));
+  for(let i=0;i<200;i++) {
+    assert.ok(lab.observe(sample('proxy',{host:`h${i}.example.com`}),context,at+i));
+    assert.equal(lab.directSnapshot(context,at+i),first);
+  }
+  const next=lab.directSnapshot(context,at+TRIAL_MS);
+  assert.deepEqual(next.map(e=>e.host),['static.example.com']);
+  lab.setMeasuredRoute('static.example.com','proxy',context,at+TRIAL_MS);
+  assert.deepEqual(lab.directSnapshot(context,at+TRIAL_MS),[]);
+  lab.setMeasuredRoute(host,'direct',context,at+TRIAL_MS);
+  assert.equal(lab.directSnapshot(context,at+TRIAL_MS).length,1);
+  assert.deepEqual(lab.directSnapshot(context,at),[]);
+});
+
 test('unchanged direct trial and decision keep a stable PAC identity', () => {
   const lab=createSmartBetaPolicy(); baseline(lab);
   const at=base+100;
