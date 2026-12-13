@@ -375,7 +375,16 @@ try {
     workerStopped=!(await cdp.send('Target.getTargets')).targetInfos.some(t=>t.type==='service_worker' && t.url===`chrome-extension://${id}/background.js`);
   } while(!workerStopped && Date.now()<stopUntil);
   if(!workerStopped)throw new Error('无法确认产品后台已停止');
-  const wake=await evaluate(fixture.session,`(async()=>{const s=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});const p=await chrome.proxy.settings.get({incognito:false});const j=await chrome.storage.session.get('smartBetaSessionJournal');const snap=await chrome.storage.session.get('smartBetaSession');return {s,resumed:p.levelOfControl==='controlled_by_this_extension' && p.value?.pacScript?.mandatory===true && p.value?.pacScript?.data!==${JSON.stringify(config.pacScript.data)},journalActive:Object.hasOwn(j,'smartBetaSessionJournal'),sessionKept:Object.hasOwn(snap,'smartBetaSession')};})()`);
+  // This baseline has no direct fallback. After wake manual rules survive but
+  // learned direct decisions do not, so the fresh PAC must match it exactly.
+  const wake=await evaluate(fixture.session,`(async()=>{
+    const s=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});
+    const p=await chrome.proxy.settings.get({incognito:false});
+    const {smartBetaSessionJournal:j,smartBetaSession:snap}=await chrome.storage.session.get(['smartBetaSessionJournal','smartBetaSession']);
+    const matches=v=>v?.mode==='pac_script' && v.pacScript?.mandatory===true && v.pacScript.data===${JSON.stringify(config.pacScript.data)};
+    return {s,resumed:p.levelOfControl==='controlled_by_this_extension' && matches(p.value),
+      journalActive:j?.pending===null && matches(j.baseline) && matches(j.expected),sessionKept:snap?.state==='active'};
+  })()`);
   if(wake?.s?.status!=='active'||wake.s.recoveryNotice!=='worker-resumed'||wake.s.comparing!==false||wake.resumed!==true||wake.journalActive!==true||wake.sessionKept!==true)throw new Error('后台唤醒自动恢复未确认 '+JSON.stringify(wake));
   const checkpoint=await evaluate(fixture.session,"(async()=>{const m=await import('./scripts/smart-beta-checkpoint-lab.mjs');const {fixtureCheckpoint}=await chrome.storage.session.get('fixtureCheckpoint');return m.restoreFixtureCheckpoint(fixtureCheckpoint,Date.now())})()");
   if(checkpoint?.routes?.[0]?.route!=='proxy'||checkpoint.progress.proxySamples!==3||checkpoint.progress.directSamples!==1)throw new Error('合成会话样本回放失败');
