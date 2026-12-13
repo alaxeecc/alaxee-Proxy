@@ -281,7 +281,7 @@ export function renderCurrentPage(ui, { currentTabUrl, currentHostname, settings
     ui.brandMark.dataset.route='smart';
     ui.brandMark.setAttribute('aria-label','当前页面状态：智能分流中');
     ui.addCurrentDirect.disabled=true;ui.addCurrentProxy.disabled=true;ui.removeCurrentRule.hidden=true;ui.includeSubdomains.disabled=true;
-    ui.siteHint.textContent='智能分流运行时普通域名规则不生效；关闭后可管理规则。';
+    ui.siteHint.textContent='智能分流运行时手动白名单和黑名单仍优先；关闭后可管理规则。';
     return configured;
   }
   ui.currentRoute.textContent = describeRoute(route, facts);

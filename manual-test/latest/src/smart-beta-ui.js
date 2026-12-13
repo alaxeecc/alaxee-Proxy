@@ -55,7 +55,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const progressBody=make('div');progress.append(make('strong','学习进度'),progressBody);
   const comparePanel=make('div',null,'smart-beta-compare');
   comparePanel.append(make('strong','直连与代理对比（手动）'));
-  comparePanel.append(make('p','同一地址直连、代理各测 3 次。测试会切换整个浏览器代理，可能影响其他页面及 InPrivate；直连可能暴露真实地址。请关闭其他页面。跳转、超时或响应超限会记为失败。'));
+  comparePanel.append(make('p','同一地址直连、代理各测 3 次。测试会切换整个浏览器代理，暂时忽略手动白名单和黑名单，可能影响其他页面及 InPrivate；直连可能暴露真实地址。请关闭其他页面。跳转、超时或响应超限会记为失败。'));
   const targetLabel=make('label','测试地址（可留空；默认 example.com）');targetLabel.htmlFor='smart-beta-targets';
   const targets=make('textarea');targets.id='smart-beta-targets';targets.rows=2;targets.placeholder='留空使用 https://example.com/，或每行填写一个地址（最多三个）';targets.spellcheck=false;
   const compareRow=make('label',null,'check-row');
@@ -67,7 +67,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const cancelButton=make('button','取消对照测试','secondary-button');cancelButton.type='button';cancelButton.disabled=true;
   const evaluateButton=make('button','开始多时段评估（约两小时）','secondary-button');evaluateButton.type='button';evaluateButton.disabled=true;
   const cancelEvaluation=make('button','停止多时段评估','secondary-button');cancelEvaluation.type='button';cancelEvaluation.hidden=true;
-  const evaluationNotice=make('p','请在完整设置页使用多时段评估。它将对所填地址自动运行五轮，每轮间隔至少 30 分钟；每轮会多次切换整个浏览器代理，可能影响其他页面及 InPrivate，直连可能暴露真实地址。请仅在确认安全时开启，保持本设置页打开；关闭页面、试用停止或网络断开时停止，不会自动恢复；网络切换未必能被检测。结果只用于对照，不自动更改路线。','microcopy');
+  const evaluationNotice=make('p','请在完整设置页使用多时段评估。它将对所填地址自动运行五轮，每轮间隔至少 30 分钟；每轮会多次切换整个浏览器代理，暂时忽略手动白名单和黑名单，可能影响其他页面及 InPrivate，直连可能暴露真实地址。请仅在确认安全时开启，保持本设置页打开；关闭页面、试用停止或网络断开时停止，不会自动恢复；网络切换未必能被检测。结果只用于对照，不自动更改路线。','microcopy');
   const evaluationResult=make('p','尚未开始多时段评估。','microcopy');evaluationResult.setAttribute('role','status');
   compareActions.append(compareButton,cancelButton,evaluateButton,cancelEvaluation);
   const compareResult=make('div','先开启智能试用并确保普通代理可用，再手动开始测试。','smart-beta-compare-result');compareResult.setAttribute('role','status');
@@ -249,7 +249,9 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
         const rows=result.results.map((r,i)=>{
           const row=make('div',null,'smart-beta-result-card');let host='';try{host=new URL(lines[i]).hostname;}catch{}
           row.append(make('strong',`地址 ${r.target}：${host}`),make('p',`代理 ${r.proxy.successes}/3 成功，中位耗时 ${r.proxy.medianMs??'—'} ms（${samples(r.proxy)}）${failureText(r.proxy)}。`),make('p',`直连 ${r.direct.successes}/3 成功，中位耗时 ${r.direct.medianMs??'—'} ms（${samples(r.direct)}）${failureText(r.direct)}。`),make('p',labels[r.recommendation]??'无法给出建议'));
-          if(['proxy','direct'].includes(r.recommendation)){
+          if(r.manualRule){
+            row.append(make('p','该域名已设置手动规则，仅显示对照结果，不能应用建议。','microcopy'));
+          }else if(['proxy','direct'].includes(r.recommendation)){
             const apply=make('button',`应用${r.recommendation==='direct'?'直连':'代理'}建议`,'secondary-button');apply.type='button';
             const message=make('p','','microcopy');message.setAttribute('role','status');
             apply.addEventListener('click',()=>{apply.disabled=true;message.textContent='正在应用…';send({type:'SMART_BETA_APPLY_COMPARISON',target:r.target,comparisonId:result.comparisonId,consent:true},outcome=>{
@@ -259,7 +261,10 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
           }
           return row;
         });
-        compareResult.replaceChildren(description,...rows,make('p','请在 5 分钟内点击应用。应用后影响该域名所有请求（包括 POST，可能影响 InPrivate），最长一小时；直连可能暴露真实网络地址。停止试用或后台重启后失效。浏览器配置不保证实际出口。'));
+        compareResult.replaceChildren(description,...rows);
+        if(result.results.some(r=>!r.manualRule && ['proxy','direct'].includes(r.recommendation))){
+          compareResult.append(make('p','请在 5 分钟内点击应用。应用后影响该域名所有请求（包括 POST，可能影响 InPrivate），最长一小时；直连可能暴露真实网络地址。停止试用或后台重启后失效。浏览器配置不保证实际出口。'));
+        }
       }else compareResult.textContent=({cancelled:'测试已取消，已尝试恢复智能配置。', 'invalid-targets':'地址无效：请填 1 至 3 个不同的 HTTPS 地址，不含查询、片段、凭据或端口。', 'not-ready':'请先开启智能试用并等待配置更新完成。', 'recovery-required':'测试中断或恢复未确认，请立即停止试用并检查浏览器代理设置。'})[result?.status]??'测试未完成；已尝试恢复智能配置，请检查代理设置。';
       refresh();
     });

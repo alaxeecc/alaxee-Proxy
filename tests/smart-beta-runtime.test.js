@@ -548,10 +548,17 @@ test('manual rules stay consistent across PAC, currentRoute and recommendations'
   assert.equal(route(f.config,'force.example',f.clock),'PROXY 127.0.0.1:7890');
   assert.equal((await f.runtime.currentRoute('direct.example')).route,'direct');
   assert.equal((await f.runtime.currentRoute('force.example')).route,'proxy');
-  const result=await f.runtime.compare({targets:['https://direct.example/'],consent:true});
+  const result=await f.runtime.compare({targets:['https://direct.example/','https://force.example/','https://free.example/'],consent:true});
   assert.equal(result.status,'completed');
   assert.equal(result.results[0].recommendation,'direct');
-  assert.equal((await f.runtime.applyRecommendation({target:1,consent:true,comparisonId:result.comparisonId})).status,'unavailable');
+  assert.deepEqual(result.results.map(row=>!!row.manualRule),[true,true,false]);
+  const before=f.writes.length;
+  for(const target of [1,2]){
+    assert.equal((await f.runtime.applyRecommendation({target,consent:true,comparisonId:result.comparisonId})).status,'unavailable');
+  }
+  assert.equal(f.writes.length,before);
+  assert.equal((await f.runtime.applyRecommendation({target:3,consent:true,comparisonId:result.comparisonId})).status,'applied');
+  assert.equal(route(f.config,'free.example',f.clock),'DIRECT');
   await f.runtime.stop();
 });
 

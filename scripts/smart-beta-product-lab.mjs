@@ -65,10 +65,12 @@ try {
     setTimeout(()=>{if(!res.destroyed){res.writeHead(200,{'Content-Type':'text/plain','Content-Length':String(body.length),'Cache-Control':'no-store'});res.end(body);}},req.headers.host==='slow.example'?5000:req.headers.host==='learn.example' && route==='proxy'?230:req.headers.host==='fastproxy.example' && route==='direct'?230:req.headers.host==='equal.example'?30:10);
   });await new Promise((resolve,reject)=>{tls.once('error',reject);tls.listen(0,'127.0.0.1',resolve);});servers.push(tls);
   proxy.on('connect',(_req,client,head)=>{const upstream=net.connect(tls.address().port,'127.0.0.1',()=>{proxySourcePorts.add(upstream.localPort);client.write('HTTP/1.1 200 Connection Established\r\n\r\n');if(head.length)upstream.write(head);upstream.pipe(client);client.pipe(upstream);});upstream.on('error',()=>client.destroy());client.on('error',()=>upstream.destroy());});
-  const settings={mode:'proxy',scheme:'http',host:'127.0.0.1',port:String(proxy.address().port),localBypass:true,whitelist:[{host:'probe.example',includeSubdomains:false},{host:'probe2.example',includeSubdomains:false}],blacklist:[]};
+  // Comparison fixtures must remain outside manual rules: applying a displayed
+  // recommendation is intentionally blocked for manually locked domains.
+  const settings={mode:'proxy',scheme:'http',host:'127.0.0.1',port:String(proxy.address().port),localBypass:true,whitelist:[],blacklist:[{host:'locked.example',includeSubdomains:false}]};
   const config=buildChromeProxyConfig(settings);
   const args=['--disable-gpu','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--disable-sync',
-    `--host-resolver-rules=MAP route.alaxee.test 127.0.0.1, MAP failure.alaxee.test 127.0.0.1, MAP probe.example 127.0.0.1:${tls.address().port}, MAP probe2.example 127.0.0.1:${tls.address().port}, MAP learn.example 127.0.0.1:${tls.address().port}, MAP fastproxy.example 127.0.0.1:${tls.address().port}, MAP equal.example 127.0.0.1:${tls.address().port}, MAP slow.example 127.0.0.1:${tls.address().port}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`, '--ignore-certificate-errors',`--user-data-dir=${profile}`,
+    `--host-resolver-rules=MAP route.alaxee.test 127.0.0.1, MAP failure.alaxee.test 127.0.0.1, MAP probe.example 127.0.0.1:${tls.address().port}, MAP probe2.example 127.0.0.1:${tls.address().port}, MAP locked.example 127.0.0.1:${tls.address().port}, MAP learn.example 127.0.0.1:${tls.address().port}, MAP fastproxy.example 127.0.0.1:${tls.address().port}, MAP equal.example 127.0.0.1:${tls.address().port}, MAP slow.example 127.0.0.1:${tls.address().port}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`, '--ignore-certificate-errors',`--user-data-dir=${profile}`,
     `--disable-extensions-except=${extension},${manager}`,`--load-extension=${extension},${manager}`,'--remote-debugging-port=0','--remote-allow-origins=*','about:blank'];
   if(process.env.SMART_LAB_NO_SANDBOX==='1')args.push('--no-sandbox');
   const env={PATH:process.env.PATH??'/usr/bin:/bin',HOME:dir,LANG:'C',DISPLAY:process.env.DISPLAY,
@@ -128,10 +130,10 @@ try {
     try{
       const desired=expected==='direct'?'智能 · 配置直连':'智能 · 配置代理';
       const card=await until(()=>evaluate(inspected.session,`(()=>{const host=document.querySelector('#currentHost')?.textContent,pill=document.querySelector('#siteRoutePill')?.textContent;if(host!=='route.alaxee.test' || pill!==${JSON.stringify(desired)})return null;const parent=document.querySelector('#overviewView');return {pill,route:document.querySelector('#currentRoute').textContent,hint:document.querySelector('#siteHint').textContent,disabled:document.querySelector('#addCurrentDirectButton').disabled && document.querySelector('#addCurrentProxyButton').disabled,order:[...parent.children].map(x=>x.id||x.className)};})()`),'智能模式当前网站状态');
-      if(!card.route.includes('实际出口可能不同') || !card.hint.includes('普通域名规则不生效') || !card.disabled || card.order.slice(0,4).join(',')!=='site-panel,smartBetaMount,mode-panel,overview-side')throw new Error('当前网站卡片状态不符 '+JSON.stringify(card));
+      if(!card.route.includes('实际出口可能不同') || !card.hint.includes('手动白名单和黑名单仍优先') || !card.disabled || card.order.slice(0,4).join(',')!=='site-panel,smartBetaMount,mode-panel,overview-side')throw new Error('当前网站卡片状态不符 '+JSON.stringify(card));
       const background=await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_CURRENT_ROUTE',host:'route.alaxee.test'})");
       if(background?.route!==expected)throw new Error('智能路线与配置不符 '+JSON.stringify(background));
-      console.log('隔离网站卡片：'+desired+'，已说明实际出口并禁用普通规则。');
+      console.log('隔离网站卡片：'+desired+'，已说明实际出口；试用中禁用规则编辑且手动规则仍优先。');
     }finally{await cdp.send('Target.closeTarget',{targetId:inspected.target}).catch(()=>{});}
   }
   async function samplePhase(fixture,panel,expectTrial){const target=await page(`http://route.alaxee.test:${origin.address().port}/sample`);try{await until(()=>evaluate(target.session,"document.readyState==='complete' && location.hostname==='route.alaxee.test'"),'合成页面');const outputs=[];
@@ -262,6 +264,19 @@ try {
     const actual=applyRoutes.slice(beforeApplyRequest);
     if(actual.some(route=>route!==chosen))throw new Error('应用后请求路径不符 '+JSON.stringify({chosen,actual}));
   } finally {await cdp.send('Target.closeTarget',{targetId:verifyPage.target}).catch(()=>{});}
+  console.log('隔离 Edge：应用建议后，HTTPS 服务端确认请求路径为 '+chosen+'。');
+  // Check the runtime guard independently of the UI with a valid, fresh result.
+  const locked=await evaluate(fixture.session,`(async()=>{
+    const send=message=>chrome.runtime.sendMessage(message);
+    const report=await send({type:'SMART_BETA_COMPARE',targets:['https://locked.example/'],consent:true});
+    const row=report?.results?.[0];
+    if(report?.status!=='completed' || !row?.manualRule || row.proxy.successes!==3 || row.direct.successes!==3)return {report};
+    const outcome=await send({type:'SMART_BETA_APPLY_COMPARISON',target:1,comparisonId:report.comparisonId,consent:true});
+    const current=await send({type:'SMART_BETA_CURRENT_ROUTE',host:'locked.example'});
+    return {status:outcome?.status,route:current?.route};
+  })()`);
+  if(locked?.status!=='unavailable' || locked.route!=='proxy')throw new Error('手动锁定域名保护异常 '+JSON.stringify(locked));
+  console.log('隔离 Edge：黑名单域名拒绝应用建议，仍配置为代理。');
   await cdp.send('Target.activateTarget',{targetId:panel.target});
   // Real production policy timing: three independent direct trials, with its
   // full one-minute minimum between trials, followed by the actual UI compare.

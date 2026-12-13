@@ -286,7 +286,13 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     }
     if(!restored)return {status:'recovery-required'};
     if(report && evaluationOnly===true) return {status:'completed',results:report.map(row=>({target:row.target,proxy:row.proxy.samples,direct:row.direct.samples}))};
-    if(report){const comparisonId=crypto.randomUUID();recommendations={id:comparisonId,created:now(),rows:report.map((row,index)=>({host:new URL(urls[index]).hostname,choice:row.recommendation}))};return {status:'completed',comparisonId,results:report};}
+    if(report){
+      const comparisonId=crypto.randomUUID();
+      const rows=report.map((row,index)=>({host:new URL(urls[index]).hostname,choice:row.recommendation}));
+      recommendations={id:comparisonId,created:now(),rows};
+      const results=report.map((row,index)=>isManuallyLocked(rows[index].host)?{...row,manualRule:true}:row);
+      return {status:'completed',comparisonId,results};
+    }
     return {status:failure};
   }
   function isManuallyLocked(host) {

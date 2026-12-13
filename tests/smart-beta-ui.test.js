@@ -169,14 +169,22 @@ test('the apply button submits the displayed comparison identifier',()=>{
     globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};
     let applied;const stats={successes:3,medianMs:100,samples:[100,100,100],failures:0};
     const api={runtime:{lastError:null,sendMessage:(message,done)=>{
-      if(message.type==='SMART_BETA_COMPARE')done({status:'completed',comparisonId:'report-123',results:[{target:1,proxy:stats,direct:stats,recommendation:'direct'}]});
+      if(message.type==='SMART_BETA_COMPARE')done({status:'completed',comparisonId:'report-123',results:[
+        {target:1,proxy:stats,direct:stats,recommendation:'proxy',manualRule:true},
+        {target:2,proxy:stats,direct:stats,recommendation:'direct'}
+      ]});
       else if(message.type==='SMART_BETA_APPLY_COMPARISON'){applied=message;done({status:'applied'});}
       else done({status:'active'});
     }},permissions:{}};
     const mount=new Element('div');mountSmartBetaPanel(mount,api);const panel=byClass(mount,'smart-beta-panel');
-    const compare=byClass(panel,'smart-beta-compare');find(compare,x=>x.tagName==='textarea').value='https://site.example/';
-    find(compare,x=>x.tagName==='input').checked=true;byText(compare,'开始对照测试').click();byText(compare,'应用直连建议').click();
-    assert.deepEqual(applied,{type:'SMART_BETA_APPLY_COMPARISON',target:1,comparisonId:'report-123',consent:true});
+    const compare=byClass(panel,'smart-beta-compare');find(compare,x=>x.tagName==='textarea').value='https://locked.example/\nhttps://site.example/';
+    assert.ok(find(compare,x=>x.textContent.includes('暂时忽略手动白名单和黑名单')));
+    find(compare,x=>x.tagName==='input').checked=true;byText(compare,'开始对照测试').click();
+    const locked=byClass(compare,'smart-beta-result-card');
+    assert.ok(find(locked,x=>x.textContent.includes('不能应用建议')));
+    assert.equal(find(locked,x=>x.tagName==='button'),null);
+    byText(compare,'应用直连建议').click();
+    assert.deepEqual(applied,{type:'SMART_BETA_APPLY_COMPARISON',target:2,comparisonId:'report-123',consent:true});
   }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });
 

@@ -854,12 +854,12 @@ test("clearing a filtered list states the full destructive scope", () => {
   assert.doesNotMatch(describeClearRules("blacklist", 2, "   "), /搜索/);
 });
 
-test('smart site shows the configured route without claiming an actual exit or enabling ordinary rules',()=>{
+test('smart site shows the configured route without claiming an actual exit or enabling rule editing',()=>{
   for(const [route,label] of [['proxy','智能 · 配置代理'],['direct','智能 · 配置直连'],['unknown','智能分流中']]){
     const ui=fakeUi();
     renderCurrentPage(ui,{currentTabUrl:'https://example.com/',currentHostname:'example.com',settings:BASE,proxyState:null,smartPageState:{route}});
     assert.equal(ui.routePill.textContent,label);assert.equal(ui.addCurrentDirect.disabled,true);assert.equal(ui.addCurrentProxy.disabled,true);
-    assert.match(ui.siteHint.textContent,/普通域名规则不生效/);
+    assert.match(ui.siteHint.textContent,/手动白名单和黑名单仍优先/);
     assert.match(ui.currentRoute.textContent,route==='unknown'?/暂无法确认/:/实际出口可能不同/);
   }
 });
