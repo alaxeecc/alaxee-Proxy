@@ -853,3 +853,19 @@ test("clearing a filtered list states the full destructive scope", () => {
   assert.match(describeClearRules("blacklist", 2), /代理黑名单的全部 2 条/);
   assert.doesNotMatch(describeClearRules("blacklist", 2, "   "), /搜索/);
 });
+
+test('smart site shows the configured route without claiming an actual exit or enabling ordinary rules',()=>{
+  for(const [route,label] of [['proxy','智能 · 配置代理'],['direct','智能 · 配置直连'],['unknown','智能分流中']]){
+    const ui=fakeUi();
+    renderCurrentPage(ui,{currentTabUrl:'https://example.com/',currentHostname:'example.com',settings:BASE,proxyState:null,smartPageState:{route}});
+    assert.equal(ui.routePill.textContent,label);assert.equal(ui.addCurrentDirect.disabled,true);assert.equal(ui.addCurrentProxy.disabled,true);
+    assert.match(ui.siteHint.textContent,/普通域名规则不生效/);
+    assert.match(ui.currentRoute.textContent,route==='unknown'?/暂无法确认/:/实际出口可能不同/);
+  }
+});
+
+
+test('private window does not claim that the regular profile smart route applies',()=>{
+  const ui=fakeUi();renderCurrentPage(ui,{currentTabUrl:'https://example.com/',currentHostname:'example.com',settings:BASE,proxyState:null,smartPageState:{route:'unknown',private:true}});
+  assert.equal(ui.routePill.textContent,'InPrivate 未确认');assert.match(ui.currentRoute.textContent,/InPrivate.*尚未确认/);
+});

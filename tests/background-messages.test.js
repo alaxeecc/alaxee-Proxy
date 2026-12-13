@@ -13,7 +13,7 @@ test('background forwards every smart beta message type the popup sends', () => 
     const source=readFileSync(new URL(`../src/${name}`,import.meta.url),'utf8');
     for (const match of source.matchAll(/type:\s*['"]((?:SMART_BETA_|MANUAL_)[A-Z_]+)['"]/g)) sent.add(match[1]);
   }
-  assert.ok(sent.has('SMART_BETA_START'),'popup must still send the start message');
+  assert.ok(sent.has('SMART_BETA_REQUEST_START'),'popup must send the permission and start request');
   assert.ok(sent.has('SMART_BETA_FAILURE_TRIAL_CONSENT'),'popup must send the risk toggle message');
   for (const type of sent) assert.ok(background.includes(`'${type}'`),`background.js must forward ${type}`);
 });

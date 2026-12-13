@@ -103,3 +103,12 @@ test("the popup preview receives live reload without changing the packaged exten
   assert.match(source, /EventSource\('\/__events'\)/);
   assert.match(source, /addEventListener\('change'/);
 });
+
+test('overview prioritizes current site, smart routing and default route in both layouts', async () => {
+  const html=await (await fetch(`${base}/`)).text();
+  const site=html.indexOf('class="site-panel"'), smart=html.indexOf('id="smartBetaMount"'), mode=html.indexOf('class="mode-panel"'), settings=html.indexOf('class="overview-side"');
+  assert.ok(site>=0 && site<smart && smart<mode && mode<settings);
+  const css=await (await fetch(`${base}/src/popup.css`)).text();
+  assert.match(css,/grid-template-areas:\s*"site site"\s*"smart smart"\s*"mode mode"\s*"side side"/);
+  assert.match(css,/grid-template-areas:\s*"site"\s*"smart"\s*"mode"\s*"side"/);
+});

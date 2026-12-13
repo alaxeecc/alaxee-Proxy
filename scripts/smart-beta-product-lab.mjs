@@ -14,6 +14,7 @@ import net from 'node:net';
 import {resolveRuntimeFiles} from './runtime-files.mjs';
 import {buildChromeProxyConfig} from '../src/core.js';
 import {oracle} from './smart-beta-validation.mjs';
+import {replayHoldouts} from './smart-beta-holdout-replay.mjs';
 
 const binary=process.argv[2];
 if(process.env.ALAXEE_PRODUCT_BETA_LAB!=='1' || !binary || !process.env.DISPLAY || typeof WebSocket!=='function') {console.error('仅供隔离有头浏览器试用版测试使用');process.exit(2);}
@@ -80,14 +81,20 @@ try {
   async function openFixture(){const fixture=await page(`chrome-extension://${id}/fixture.html`);await until(()=>evaluate(fixture.session,"Boolean(chrome.proxy?.settings && chrome.storage?.local)"),'扩展测试页');return fixture;}
   async function prepare(fixture){const ok=await evaluate(fixture.session,`(async()=>{await chrome.storage.local.set({settings:${JSON.stringify(settings)}});await chrome.proxy.settings.set({value:${JSON.stringify(config)},scope:'regular'});return true;})()`);if(ok!==true)throw new Error('测试代理准备失败');}
   async function openPanel(resumed=false){const panel=await page(`chrome-extension://${id}/src/popup.html?full=1`);await until(()=>evaluate(panel.session,resumed?"document.querySelector('.smart-beta-panel [role=status]') && document.querySelector('.smart-beta-panel .backup-actions button')":"document.querySelector('.smart-beta-setup input') && document.querySelector('.smart-beta-setup button')?.disabled===false"),'试用面板');return panel;}
-  async function enable(panel,needsPrompt,saveLearning=false){await cdp.send('Target.activateTarget',{targetId:panel.target});const clicked=await evaluate(panel.session,`(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;const memory=p.querySelector('.smart-beta-setup input');if(memory.checked!==${saveLearning})memory.click();p.querySelector('.smart-beta-setup button').click();return true})()`,true);if(clicked!==true)throw new Error('试用面板点击失败');
+  async function enable(panel,needsPrompt,saveLearning=false){
+    await cdp.send('Target.activateTarget',{targetId:panel.target});
+    await evaluate(panel.session,`(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;const memory=p.querySelector('.smart-beta-setup input');if(memory.checked!==${saveLearning})memory.click();return true})()`,true);
+    await until(()=>evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-setup');return !p.querySelector('input')?.disabled && !p.querySelector('button')?.disabled})()"),'保存选项写入');
+    await evaluate(panel.session,"document.querySelector('.smart-beta-setup button').click();true",true);
     if(needsPrompt){await wait(1000);for(const key of ['Tab','Return']){const action=spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),key],{encoding:'utf8',timeout:5000,env:{...process.env,ALAXEE_LAB_HOST_UI:'1'}});if(action.status!==0)throw new Error('隔离权限提示失败');await wait(150);}}
-    await until(()=>evaluate(panel.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.status==='active')"),'试用版开启');
+    try {await until(()=>evaluate(panel.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.status==='active')"),'试用版开启');}
+    catch(error){const details=await evaluate(panel.session,"(async()=>({status:await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}),proxy:await chrome.proxy.settings.get({incognito:false}),notice:document.querySelector('.smart-beta-panel [role=status]')?.textContent}))()").catch(()=>null);throw new Error(`${error.message}; detail=${JSON.stringify(details)}`);}
     await until(()=>evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');return p.querySelector('.smart-beta-setup')?.hidden===true && p.querySelector('.smart-beta-compare')?.hidden===false && p.querySelector('.smart-beta-progress')?.hidden===false})()"),'精简面板状态');}
 
   async function rejectPermission(panel,fixture){
-    const visible=await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;const i=p.querySelector('.smart-beta-setup input'),c=i.nextElementSibling;if(!c?.classList.contains('custom-check')||c.getBoundingClientRect().width<10)return false;i.focus();if(document.activeElement!==i)return false;i.click();const checked=i.checked && getComputedStyle(c,'::after').content.includes('✓');i.click();return checked&&!i.checked})()");
-    if(visible!==true)throw new Error('保存选项不可见或无法通过键盘聚焦');
+    const visible=await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;const i=p.querySelector('.smart-beta-setup input'),c=i.nextElementSibling;if(!c?.classList.contains('custom-check')||c.getBoundingClientRect().width<10)return false;i.focus();if(document.activeElement!==i)return false;if(i.checked)return false;i.click();return i.checked && getComputedStyle(c,'::after').content.includes('✓')})()");
+    if(visible!==true)throw new Error('保存选项默认值、显示或键盘聚焦异常');
+    await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-setup button')?.disabled===false"),'保存选项写入');
     await cdp.send('Target.activateTarget',{targetId:panel.target});
     await evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-panel');p.open=true;p.querySelector('.smart-beta-setup button').click();return true})()",true);
     await wait(1000);
@@ -97,6 +104,36 @@ try {
     const checked=await evaluate(fixture.session,`(async()=>{const granted=await chrome.permissions.contains({permissions:['webRequest'],origins:['<all_urls>']});const s=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});const p=await chrome.proxy.settings.get({incognito:false});return !granted && s.status==='off' && p.value?.pacScript?.data===${JSON.stringify(config.pacScript.data)};})()`);
     if(checked!==true)throw new Error('拒绝权限后试用未保持关闭或原配置改变');
   }
+  // Exercise the real action popup. The worker must finish starting even if
+  // the popup is closed before the permission dialog is accepted.
+  async function enableFromClosedPopup(fixture){
+    await cdp.send('Target.activateTarget',{targetId:fixture.target});
+    await evaluate(fixture.session,"chrome.action.openPopup().then(()=>true)",true);
+    const target=await until(async()=>{const all=await cdp.send('Target.getTargets');return all.targetInfos.find(t=>t.url===`chrome-extension://${id}/src/popup.html`);},'真实扩展弹窗');
+    const attached=await cdp.send('Target.attachToTarget',{targetId:target.targetId,flatten:true});const popup={target:target.targetId,session:attached.sessionId};
+    await until(()=>evaluate(popup.session,"document.querySelector('.smart-beta-setup button')?.disabled===false"),'弹窗开启按钮');
+    await evaluate(popup.session,"document.querySelector('.smart-beta-setup button').click();true",true);
+    await wait(1000);
+    const all=await cdp.send('Target.getTargets');
+    if(all.targetInfos.some(t=>t.targetId===popup.target))await cdp.send('Target.closeTarget',{targetId:popup.target});
+    for(const key of ['Tab','Return']){const action=spawnSync('python3',[join(root,'scripts/fixture-keypress.py'),key],{encoding:'utf8',timeout:5000,env:{...process.env,ALAXEE_LAB_HOST_UI:'1'}});if(action.status!==0)throw new Error('隔离权限提示失败');await wait(150);}
+    await until(()=>evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.status==='active')"),'弹窗关闭后的自动开启',30000);
+    console.log('真实扩展弹窗关闭后，允许权限自动开启智能分流');
+  }
+  // Use the real full settings surface tied to the synthetic site's tab. This
+  // verifies the controller, background API and displayed card together.
+  async function verifySmartSiteCard(fixture,expected){
+    const tabId=await until(()=>evaluate(fixture.session,"chrome.tabs.query({}).then(t=>t.find(x=>x.url?.startsWith('http://route.alaxee.test:'))?.id ?? null)"),'合成网站标签');
+    const inspected=await page(`chrome-extension://${id}/src/popup.html?full=1&sourceTabId=${tabId}`);
+    try{
+      const desired=expected==='direct'?'智能 · 配置直连':'智能 · 配置代理';
+      const card=await until(()=>evaluate(inspected.session,`(()=>{const host=document.querySelector('#currentHost')?.textContent,pill=document.querySelector('#siteRoutePill')?.textContent;if(host!=='route.alaxee.test' || pill!==${JSON.stringify(desired)})return null;const parent=document.querySelector('#overviewView');return {pill,route:document.querySelector('#currentRoute').textContent,hint:document.querySelector('#siteHint').textContent,disabled:document.querySelector('#addCurrentDirectButton').disabled && document.querySelector('#addCurrentProxyButton').disabled,order:[...parent.children].map(x=>x.id||x.className)};})()`),'智能模式当前网站状态');
+      if(!card.route.includes('实际出口可能不同') || !card.hint.includes('普通域名规则不生效') || !card.disabled || card.order.slice(0,4).join(',')!=='site-panel,smartBetaMount,mode-panel,overview-side')throw new Error('当前网站卡片状态不符 '+JSON.stringify(card));
+      const background=await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_CURRENT_ROUTE',host:'route.alaxee.test'})");
+      if(background?.route!==expected)throw new Error('智能路线与配置不符 '+JSON.stringify(background));
+      console.log('隔离网站卡片：'+desired+'，已说明实际出口并禁用普通规则。');
+    }finally{await cdp.send('Target.closeTarget',{targetId:inspected.target}).catch(()=>{});}
+  }
   async function samplePhase(fixture,panel,expectTrial){const target=await page(`http://route.alaxee.test:${origin.address().port}/sample`);try{await until(()=>evaluate(target.session,"document.readyState==='complete' && location.hostname==='route.alaxee.test'"),'合成页面');const outputs=[];
     for(let i=0;i<3;i++){outputs.push(await evaluate(target.session,`fetch('/sample?n=${i}',{cache:'no-store'}).then(r=>r.text())`));await wait(350);}
     await wait(1200);
@@ -105,6 +142,7 @@ try {
       const display=await until(()=>evaluate(panel.session,"(()=>{const p=document.querySelector('.smart-beta-progress');return p && !p.hidden && p.textContent.includes('代理 3/3') && p.textContent.includes('1 个域名直连试验中') && p.textContent.includes('目前数据不足') ? p.textContent : ''})()"),'试验进度显示');
       if(display.includes('route.alaxee.test'))throw new Error('进度显示泄露测试域名');
     }
+    await verifySmartSiteCard(fixture,expectTrial?'direct':'proxy');
     const fourth=await evaluate(target.session,"fetch('/sample?n=4',{cache:'no-store'}).then(r=>r.text())");
     if(outputs.some(x=>x!=='PROXY_FIXTURE') || !['DIRECT_FIXTURE','PROXY_FIXTURE'].includes(fourth))throw new Error('本机样本路线未确认');
     return {outputs,fourth,direct};}finally{await cdp.send('Target.closeTarget',{targetId:target.target}).catch(()=>{});}}
@@ -127,7 +165,7 @@ try {
   }
   async function stopPanel(panel,fixture){await evaluate(panel.session,"(()=>{document.querySelector('.smart-beta-panel .panel-body > .backup-actions > button').click();return true})()",true);
     await until(()=>evaluate(fixture.session,`(async()=>{const s=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});const p=await chrome.proxy.settings.get({incognito:false});return s.status==='off' && p.levelOfControl==='controlled_by_this_extension' && p.value?.pacScript?.data===${JSON.stringify(config.pacScript.data)} && p.value.pacScript.mandatory===true;})()`),'停止恢复');}
-  await launch();let fixture=await openFixture();await prepare(fixture);let panel=await openPanel();await rejectPermission(panel,fixture);await enable(panel,true);
+  await launch();let fixture=await openFixture();await prepare(fixture);let panel=await openPanel();await rejectPermission(panel,fixture);await cdp.send('Target.closeTarget',{targetId:panel.target});await enableFromClosedPopup(fixture);panel=await openPanel(true);
   const granted=await evaluate(fixture.session,"chrome.permissions.contains({permissions:['webRequest'],origins:['<all_urls>']})");if(granted!==true)throw new Error('首次可选权限未授予');
   // A worker restart is not the same as disabling the extension. Keep the
   // product's own manifest unchanged and exercise a real browser-level toggle.
@@ -158,6 +196,20 @@ try {
   }
   if(await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.status)")!=='active')throw new Error('禁用后重新启用无法开启智能分流');
   console.log(`扩展禁用/启用隔离测试：重新启用状态=${lifecycle}；智能分流可开启`);
+  // The exploratory evaluation window uses the same guarded proxy writer, but
+  // must not produce an applicable recommendation or feed learning. Only the
+  // loopback fixture is contacted, and the previous smart PAC must be restored.
+  const evalCheck=await evaluate(fixture.session,`(async()=>{
+    const before=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});
+    const proxyBefore=await chrome.proxy.settings.get({incognito:false});
+    const result=await chrome.runtime.sendMessage({type:'SMART_BETA_EVALUATE_WINDOW',targets:['https://probe.example/'],consent:true,epoch:before.evaluationEpoch});
+    const after=await chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'});
+    const proxyAfter=await chrome.proxy.settings.get({incognito:false});
+    return {result,before:before.observations,after:after.observations,restored:JSON.stringify(proxyBefore.value)===JSON.stringify(proxyAfter.value),control:proxyAfter.levelOfControl};
+  })()`);
+  if(evalCheck?.result?.status!=='completed' || evalCheck.result.comparisonId!==undefined || evalCheck.result.results?.[0]?.proxy?.length!==3 || evalCheck.result.results?.[0]?.direct?.length!==3 || evalCheck.before!==evalCheck.after || !evalCheck.restored || evalCheck.control!=='controlled_by_this_extension')throw new Error('独立评估窗口未隔离或未恢复：'+JSON.stringify(evalCheck));
+  comparisonRoutes.length=0;
+  console.log('独立评估窗口：无路由建议、未进入学习、原智能配置已恢复。');
   const before=await samplePhase(fixture,panel,false);await stopPanel(panel,fixture);await stop();
   await launch();fixture=await openFixture();
   if(await evaluate(fixture.session,"chrome.permissions.contains({permissions:['webRequest'],origins:['<all_urls>']})")!==true)throw new Error('重启后可选权限未保留');
@@ -181,6 +233,13 @@ try {
   await evaluate(fixture.session,`chrome.proxy.settings.set({scope:'regular',value:${JSON.stringify(config)}})`);
   panel=await openPanel();await enable(panel,false,true);const after=await samplePhase(fixture,panel,true);
   if(after.direct!==true || after.fourth!=='DIRECT_FIXTURE')throw new Error(`重启后实际可选权限未完成试验：${JSON.stringify(after)}`);
+  // Stopping and reopening is the user's common workflow: learning must
+  // survive, while the previous direct decision must not be blindly revived.
+  await stopPanel(panel,fixture);
+  await enable(panel,false,true);
+  const reopened=await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'})");
+  if(reopened?.memoryEnabled!==true || reopened?.memoryLoaded<1 || reopened?.progress?.proxySamples<3)throw new Error('停止再开启未恢复学习样本 '+JSON.stringify(reopened));
+  console.log('停止并重新开启后已载入本机学习样本，旧直连决定不会直接恢复。');
   await httpFailureTrial(fixture);
   const compare=await evaluate(panel.session,`(async()=>{
     const p=document.querySelector('.smart-beta-compare');p.querySelector('textarea').value='https://probe.example/\\nhttps://probe2.example/';
@@ -248,6 +307,17 @@ try {
       item.actualChoiceRequest={success,route:seen.length===1?seen[0].route:'unconfirmed',serverHits:seen.length};
       if(item.actualChoiceRequest.route!==item.choice)item.grade='unresolved-route';
     }
+    // Controlled off-policy replay of the *actual ordinary PAC* versus frozen
+    // policy choices, using the earlier independent fixture holdouts. Requests
+    // and choices are verified above, but this is not a live or causal estimate.
+    const ordinaryRoute=new Function(`${config.pacScript.data}\nreturn FindProxyForURL`)();
+    const replayRecords=matrixResults.map(item=>{
+      const plan=ordinaryRoute(`https://${item.host}/`,item.host);
+      const baselineRoute=plan==='DIRECT'?'direct':/^(PROXY|SOCKS|SOCKS5) /.test(plan)?'proxy':null;
+      return {baselineRoute,smartRoute:item.choice,observedSmartRoute:item.actualChoiceRequest.route,holdout:item.holdout};
+    });
+    const replay=replayHoldouts(replayRecords);
+    console.log('EDGE_BASELINE_REPLAY_V1 '+JSON.stringify({scope:'isolated fixtures; retrospective route replay, not real-world or causal',...replay}));
     if(matrixResults.find(x=>x.host==='learn.example').choice==='direct') {
     await cdp.send('Target.activateTarget',{targetId:panel.target});
     await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-progress')?.textContent.includes('暂定直连')"),'暂定直连显示');
@@ -321,6 +391,18 @@ try {
   if(survived!==false)throw new Error('临时浏览器重启后的合成会话状态仍存在');
   const diskSaved=await evaluate(fixture.session,"chrome.storage.local.get('smartBetaLocalLearning').then(r=>!!r.smartBetaLocalLearning?.learning?.domains?.length)");
   if(diskSaved!==true)throw new Error('临时浏览器重启后的本机学习数据未保留');
+  // This fixture sets its baseline directly, outside the product's ordinary
+  // mode UI. Edge resets that temporary proxy setting to system on relaunch;
+  // restore the identical fixture baseline before exercising a fresh start.
+  await prepare(fixture);
+  panel=await openPanel();
+  const preference=await evaluate(panel.session,"document.querySelector('.smart-beta-memory-row input')?.checked");
+  if(preference!==true)throw new Error('浏览器重启后未记住本机保存选项');
+  await enable(panel,false,true);
+  const afterBrowserRestart=await evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'})");
+  if(afterBrowserRestart?.memoryEnabled!==true || afterBrowserRestart?.memoryLoaded<1)throw new Error('浏览器重启后未恢复本机学习数据 '+JSON.stringify(afterBrowserRestart));
+  await stopPanel(panel,fixture);await cdp.send('Target.closeTarget',{targetId:panel.target});
+  console.log('浏览器重启后保留本机保存选项，重新开启时载入学习样本。');
   // Dead proxy end-to-end: with the endpoint gone every proxied request fails,
   // the panel surfaces the stuck-domain count, and only the explicitly enabled
   // risk option lets the real browser recover through measured direct trials
@@ -339,7 +421,7 @@ try {
   // evaluate; race each probe and treat a stall as the expected failure.
   const attempt=n=>evaluate(probe.session,`Promise.race([fetch(${JSON.stringify(`${stuckUrl}?n=${n}`)},{mode:'no-cors',cache:'no-store'}).then(()=>'LOADED',()=> 'FAILED'),new Promise(r=>setTimeout(()=>r('FAILED'),8000))])`);
   for(let i=1;i<=3;i++)if(await attempt(i)!=='FAILED')throw new Error('代理下线后请求未失败');
-  await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-progress')?.textContent.includes('经代理没有任何成功样本')"),'卡死域名提示',30000);
+  await until(()=>evaluate(panel.session,"document.querySelector('.smart-beta-progress')?.textContent.includes('当前没有可用的代理成功样本')"),'卡死域名提示',30000);
   const routeInPac=()=>evaluate(fixture.session,`chrome.proxy.settings.get({incognito:false}).then(s=>s.value?.pacScript?.data?.includes(${JSON.stringify('"route.alaxee.test":')})===true)`);
   await evaluate(panel.session,"(()=>{document.querySelector('.smart-beta-management input').click();return true})()",true);
   await until(()=>evaluate(fixture.session,"chrome.runtime.sendMessage({type:'SMART_BETA_STATUS'}).then(s=>s.proxyFailureTrialConsent===true)"),'风险选项生效');

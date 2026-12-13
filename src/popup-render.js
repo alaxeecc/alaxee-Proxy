@@ -240,7 +240,7 @@ export function describeSiteHint(route, { whitelisted, blacklisted, local }) {
  * @param {{currentTabUrl: string, currentHostname: string|null, settings: object, proxyState: object|null}} view
  * @returns {string} the resolved route, for callers that need it
  */
-export function renderCurrentPage(ui, { currentTabUrl, currentHostname, settings, proxyState }) {
+export function renderCurrentPage(ui, { currentTabUrl, currentHostname, settings, proxyState, smartPageState=null }) {
   const route = resolveTabRoute(currentTabUrl, proxyState, settings);
   const facts = {
     whitelisted: Boolean(currentHostname && isHostWhitelisted(currentHostname, settings.whitelist)),
@@ -273,6 +273,17 @@ export function renderCurrentPage(ui, { currentTabUrl, currentHostname, settings
   }
 
   ui.currentHost.textContent = currentHostname;
+  if(smartPageState) {
+    const configured=smartPageState.route;
+    ui.routePill.textContent=smartPageState.private?'InPrivate 未确认':configured==='direct'?'智能 · 配置直连':configured==='proxy'?'智能 · 配置代理':'智能分流中';
+    ui.routePill.className=`route-pill ${configured==='direct'?'route-good':configured==='proxy'?'route-proxy':'route-unknown'}`;
+    ui.currentRoute.textContent=smartPageState.private?'InPrivate 代理配置尚未确认，无法确认实际出口。':configured==='direct'?'智能策略当前配置为浏览器直连；实际出口可能不同。':configured==='proxy'?'智能策略当前配置为交给代理；实际出口可能不同。':'智能策略正在运行；当前配置暂无法确认。';
+    ui.brandMark.dataset.route='smart';
+    ui.brandMark.setAttribute('aria-label','当前页面状态：智能分流中');
+    ui.addCurrentDirect.disabled=true;ui.addCurrentProxy.disabled=true;ui.removeCurrentRule.hidden=true;ui.includeSubdomains.disabled=true;
+    ui.siteHint.textContent='智能分流运行时普通域名规则不生效；关闭后可管理规则。';
+    return configured;
+  }
   ui.currentRoute.textContent = describeRoute(route, facts);
 
   // Disable the add buttons when the host is already covered by any rule,

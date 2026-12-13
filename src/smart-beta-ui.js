@@ -1,16 +1,16 @@
 /** Opt-in beta controls. The panel deliberately uses the system font. */
+import {createEvaluationRunner} from './smart-beta-evaluation.js';
 export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   if (!mount) return;
   const make=(tag,text,className)=>{const el=document.createElement(tag);if(text)el.textContent=text;if(className)el.className=className;return el;};
-  const panel=make('details',null,'smart-beta-panel');
-  const summary=make('summary',null,'section-heading compact-heading panel-summary');
+  const panel=make('section',null,'smart-beta-panel');
+  const summary=make('div',null,'section-heading compact-heading panel-summary');
   const summaryTitle=make('span','智能分流（试用）');
   const summaryState=make('span','状态读取中','smart-beta-summary-state');
   const summaryMeta=make('span',null,'summary-meta');
-  const chevron=make('span',null,'chevron');chevron.setAttribute('aria-hidden','true');
-  summaryMeta.append(summaryState,chevron);summary.append(summaryTitle,summaryMeta);
+  summaryMeta.append(summaryState);summary.append(summaryTitle,summaryMeta);
   const body=make('div',null,'panel-body');
-  const riskBrief=make('p','请先开启并确认普通代理可用。试用需要可选的网站访问和请求观察权限，会观察网站请求并可能直连；原有域名规则不生效。直连可能暴露真实地址，影响同域 POST 和 InPrivate，也不能保证立即回退。','smart-beta-risk');
+  const riskBrief=make('p','请先确认普通代理可用。开启需要网站访问和请求观察权限；可能直连并暴露真实地址，影响同域登录、支付及 InPrivate，原有域名规则不生效。','smart-beta-risk');
   riskBrief.id='smart-beta-risk';
   const warning=make('details',null,'smart-beta-details');
   warning.append(make('summary','查看权限与风险详情'));
@@ -23,10 +23,10 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     '保存数据：保存域名、资源类型、粗略大小、耗时、成功或失败及时间，不保存完整网址、页面内容或账号字段。试用进行中的学习进度会暂存在浏览器会话存储，扩展后台重启后自动延续，浏览器完全退出后清空；勾选本机保存后记录写入本机存储，保留至手动清除，超过 24 小时不用于学习。未完成写入的数据可能丢失；旧直连决定不会直接恢复，历史数据也可能不适合当前网络。',
     '对照测试：仅对你有权测试的 HTTPS 地址发起不带登录凭据的 GET，最多 3 个地址；浏览器或代理可能重试。请求可能有副作用，地址可能通过 DNS 解析到内网。不要输入密码、查询或片段；不跟随跳转，超时 8 秒、错误或超过 2 MiB 记为失败。测试结束后尝试恢复智能配置，配置不证明实际出口。结果不会自动应用；单独应用将影响该域名其他请求。'
   ]) warning.append(make('p',text));
-  const memoryWarning=make('p','可选保存域名和请求统计到本机，可能暴露浏览习惯；不会同步，可随时清除。','microcopy');
-  const memoryRow=make('label',null,'check-row');const memoryConsent=make('input');memoryConsent.type='checkbox';
+  const memoryWarning=make('p','仅保存在本机，不同步；包括域名和请求统计，可能反映浏览习惯。可关闭或清除；超过 24 小时的数据不参与学习。','microcopy smart-beta-memory-warning');
+  const memoryRow=make('label',null,'check-row smart-beta-memory-row');const memoryConsent=make('input');memoryConsent.type='checkbox';memoryConsent.checked=false;
   const memoryCheck=make('span',null,'custom-check');memoryCheck.setAttribute('aria-hidden','true');
-  memoryRow.append(memoryConsent,memoryCheck,make('span','可选：同意在本机保存并恢复学习数据'));
+  memoryRow.append(memoryConsent,memoryCheck,make('span','本机保存并恢复学习进度（可选）'));
   const failureRow=make('label',null,'check-row');const failureConsent=make('input');failureConsent.type='checkbox';
   const failureCheck=make('span',null,'custom-check');failureCheck.setAttribute('aria-hidden','true');
   failureRow.append(failureConsent,failureCheck,make('span','可选：代理失败时允许直连试验（风险）'));
@@ -34,7 +34,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const setup=make('div',null,'smart-beta-setup');
   const startActions=make('div',null,'backup-actions');
   const start=make('button','同意风险并开启试用','primary-button');start.type='button';start.setAttribute('aria-describedby','smart-beta-risk');
-  startActions.append(start);setup.append(memoryRow,memoryWarning,failureRow,failureWarning,startActions);
+  startActions.append(start);setup.append(memoryRow,memoryWarning,startActions,failureRow,failureWarning);
   const actions=make('div',null,'backup-actions');
   const stop=make('button','停止试用并恢复普通设置','secondary-button');stop.type='button';
   const revoke=make('button','撤销观察权限','secondary-button');revoke.type='button';
@@ -50,13 +50,14 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const failureToggleNote=make('p','开启后，代理连不通的网站会被允许直连试验，可能绕过代理暴露真实地址；若代理整体故障，大量网站都可能被尝试直连。默认关闭，可随时切换；切换本身不改变任何域名的路线。','microcopy');
   management.append(failureToggleRow,failureToggleNote);
   const state=make('p','读取试用状态中','microcopy');state.id='smart-beta-statusline';state.setAttribute('role','status');state.setAttribute('aria-live','polite');
+  const compactProgress=make('p','', 'smart-beta-compact-progress');
   const progress=make('div',null,'smart-beta-progress');progress.hidden=true;
   const progressBody=make('div');progress.append(make('strong','学习进度'),progressBody);
   const comparePanel=make('div',null,'smart-beta-compare');
   comparePanel.append(make('strong','直连与代理对比（手动）'));
   comparePanel.append(make('p','同一地址直连、代理各测 3 次。测试会切换整个浏览器代理，可能影响其他页面及 InPrivate；直连可能暴露真实地址。请关闭其他页面。跳转、超时或响应超限会记为失败。'));
-  const targetLabel=make('label','测试地址（每行一个，最多三个）');targetLabel.htmlFor='smart-beta-targets';
-  const targets=make('textarea');targets.id='smart-beta-targets';targets.rows=2;targets.placeholder='https://example.com/';targets.spellcheck=false;
+  const targetLabel=make('label','测试地址（可留空；默认 example.com）');targetLabel.htmlFor='smart-beta-targets';
+  const targets=make('textarea');targets.id='smart-beta-targets';targets.rows=2;targets.placeholder='留空使用 https://example.com/，或每行填写一个地址（最多三个）';targets.spellcheck=false;
   const compareRow=make('label',null,'check-row');
   const compareConsent=make('input');compareConsent.type='checkbox';
   const compareCheck=make('span',null,'custom-check');compareCheck.setAttribute('aria-hidden','true');
@@ -64,30 +65,39 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const compareActions=make('div',null,'backup-actions');
   const compareButton=make('button','开始对照测试','secondary-button');compareButton.type='button';compareButton.disabled=true;
   const cancelButton=make('button','取消对照测试','secondary-button');cancelButton.type='button';cancelButton.disabled=true;
-  compareActions.append(compareButton,cancelButton);
+  const evaluateButton=make('button','开始多时段评估（约两小时）','secondary-button');evaluateButton.type='button';evaluateButton.disabled=true;
+  const cancelEvaluation=make('button','停止多时段评估','secondary-button');cancelEvaluation.type='button';cancelEvaluation.hidden=true;
+  const evaluationNotice=make('p','请在完整设置页使用多时段评估。它将对所填地址自动运行五轮，每轮间隔至少 30 分钟；每轮会多次切换整个浏览器代理，可能影响其他页面及 InPrivate，直连可能暴露真实地址。请仅在确认安全时开启，保持本设置页打开；关闭页面、试用停止或网络断开时停止，不会自动恢复；网络切换未必能被检测。结果只用于对照，不自动更改路线。','microcopy');
+  const evaluationResult=make('p','尚未开始多时段评估。','microcopy');evaluationResult.setAttribute('role','status');
+  compareActions.append(compareButton,cancelButton,evaluateButton,cancelEvaluation);
   const compareResult=make('div','先开启智能试用并确保普通代理可用，再手动开始测试。','smart-beta-compare-result');compareResult.setAttribute('role','status');
-  comparePanel.append(targetLabel,targets,compareRow,compareActions,compareResult);
-  body.append(state,riskBrief,setup,actions,comparePanel,progress,management,warning);panel.append(summary,body);mount.append(panel);
-  const labels={off:'试用未开启。',active:'试用已开启；图标状态可能显示未知，不代表实际网络出口。',starting:'正在开启试用。',stopping:'正在停止试用。',recovering:'正在检查上次的代理设置。',
+  comparePanel.append(targetLabel,targets,make('p','留空时仅测试公共地址 https://example.com/；它不代表所有网站。可填写最多三个自己的 HTTPS 测试地址。','microcopy'),compareRow,compareActions,compareResult,evaluationNotice,evaluationResult);
+  body.append(state,riskBrief,setup,actions,compactProgress,progress,comparePanel,management,warning);panel.append(summary,body);mount.append(panel);
+  const labels={off:'试用未开启。',active:'试用已开启；策略配置不代表实际网络出口。',starting:'正在开启试用。',stopping:'正在停止试用。',recovering:'正在检查上次的代理设置。',
     'recovery-required':'试用已停止或状态不确定。请检查代理设置；可点击停止重试恢复。如仍有冲突，请检查控制权，再手动切换普通模式。'};
   let busy=false, alive=true, lastStatus=null, notice='', reapplyFailure='', failureTogglePending=false;
+  let preferenceReady=!api.storage?.local, preferenceValue=false;
+  memoryConsent.disabled=!preferenceReady;
   let comparePending=false, cancelPending=false, resultShown=false, compareSequence=0;
+  let evaluationRunner=null,evaluationEpoch=null,currentEvaluationEpoch=null;
   const send=(message,done)=>{try {api.runtime.sendMessage(message,result=>{const error=api.runtime.lastError;done(error ? null : result);});}catch{done(null);}};
   function display(result){const status=result?.status;
     const summaryLabels={off:'未开启',active:'试用中',starting:'开启中',stopping:'停止中',recovering:'恢复检查中','recovery-required':'需检查设置'};
     summaryState.textContent=status==='active' && (result?.memoryFailed || result?.sessionFailed) ? '试用中 · 保存失败' : (summaryLabels[status]??'状态未知');
-    // State legibility: a coloured dot and text in the summary, and an accent
-    // border on the panel, so "is it on?" is answerable at a glance - collapsed,
-    // expanded, or from the corner of the eye while doing something else.
+    // State remains visible without opening another panel.
     summaryState.className='smart-beta-summary-state'+(status==='active'?' is-active':status==='off'?' is-off':['starting','stopping','recovering','recovery-required'].includes(status)?' is-warn':'');
     panel.className='smart-beta-panel'+(status==='active'?' is-active':'');
+    currentEvaluationEpoch=status==='active' && typeof result?.evaluationEpoch==='string'?result.evaluationEpoch:null;
+    if(evaluationRunner?.running && (status!=='active' || currentEvaluationEpoch!==evaluationEpoch)) evaluationRunner.cancel();
     if(lastStatus==='active' && status!=='active'){
       compareSequence++;comparePending=false;cancelPending=false;resultShown=false;compareConsent.checked=false;
       compareResult.textContent='先开启智能试用并确保普通代理可用，再手动开始测试。';
     }
     if(status!=='recovery-required')reapplyFailure='';
-    if(status!==lastStatus){lastStatus=status;onStatusChange(status);}state.textContent=status==='recovery-required' ? labels[status]+(reapplyFailure?' '+reapplyFailure:'') : notice || (status==='off' && result?.recoveryNotice==='worker-restored' ? '扩展后台重新启动，会话状态不满足自动恢复条件，试用已停止并恢复普通配置；会话内样本已清空。如曾勾选本机保存，可重新开启并勾选以载入已保存数据。' : status==='active' && result?.recoveryNotice==='worker-resumed' ? `扩展后台重新启动，试用已自动恢复并延续会话内学习进度；浏览器完全退出后不会自动恢复。${Number.isSafeInteger(result?.observations)?`已观察 ${result.observations} 个可用样本。`:''}` : status==='active' && Number.isSafeInteger(result?.observations) ? `试用已开启，已观察 ${result.observations} 个可用样本；图标状态可能显示未知。` : (labels[status]??'无法确认试用状态，请检查代理设置。'));const p=result?.progress;
+    if(status!==lastStatus){lastStatus=status;onStatusChange(status);}state.textContent=status==='recovery-required' ? labels[status]+(reapplyFailure?' '+reapplyFailure:'') : notice || (status==='off' && result?.recoveryNotice==='worker-restored' ? '扩展后台重新启动，会话状态不满足自动恢复条件，试用已停止并恢复普通配置；会话内样本已清空。如曾勾选本机保存，可重新开启并勾选以载入已保存数据。' : status==='active' && result?.recoveryNotice==='worker-resumed' ? `扩展后台重新启动，试用已自动恢复并延续会话内学习进度；浏览器完全退出后不会自动恢复。${Number.isSafeInteger(result?.observations)?`已观察 ${result.observations} 个可用样本。`:''}` : status==='active' && Number.isSafeInteger(result?.observations) ? `试用已开启，已观察 ${result.observations} 个可用样本；策略配置不代表实际出口。` : (labels[status]??'无法确认试用状态，请检查代理设置。'));const p=result?.progress;
+    if(status==='off' && result?.startError)state.textContent=({ 'permission-denied':'未获得权限，试用未开启。', 'permission-request-failed':'权限请求未完成，请检查浏览器权限并重试。', 'permission-required':'权限或观察接口未就绪，请检查权限。', 'proxy-mode-required':'请先切换到普通代理模式，并确认代理可用。', 'memory-unavailable':'无法读取本机学习数据。' })[result.startError] ?? '开启失败，请检查代理设置后重试。';
     if(status==='active' && result?.memoryEnabled)state.textContent+=` 本机保存已开启，已载入 ${Number.isSafeInteger(result.memoryLoaded)?result.memoryLoaded:0} 个域名。`;
+    if(result?.memoryRejected)state.textContent+=' 已保存记录已过期或与当前代理不匹配，暂不用于学习。';
     if(result?.memoryFailed)state.textContent+=' 最近一次本机保存失败，请检查存储。';
     if(result?.sessionFailed)state.textContent+=' 最近一次会话快照保存失败，后台重启后可能丢失最新进度。';
     const active=status==='active';setup.hidden=active;riskBrief.hidden=active;stop.hidden=!['active','starting','recovery-required'].includes(status);actions.hidden=stop.hidden;reapply.hidden=status!=='recovery-required';reapplyNote.hidden=reapply.hidden;comparePanel.hidden=!active;
@@ -96,6 +106,18 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     // user's change round-trip finished - that flash-and-revert looked broken.
     if(!failureTogglePending) failureToggle.checked=result?.proxyFailureTrialConsent===true;
     failureToggle.disabled=busy || failureTogglePending;
+    compactProgress.hidden=!(active && p);
+    const safeCount=n=>Number.isSafeInteger(n)&&n>=0?n:0;
+    const groups=p?.comparisonGroups, diagnostics=result?.diagnostics;
+    compactProgress.textContent=safeCount(groups?.total)>0
+      ? `学习样本：直连较低 ${safeCount(groups.directLower)} 组，代理较低 ${safeCount(groups.proxyLower)} 组，差异不明显 ${safeCount(groups.similar)} 组；仅供参考。`
+      : '学习中：同组样本不足，暂无法比较。';
+    if(safeCount(diagnostics?.directFailure)>=3 && safeCount(diagnostics?.directFailure)>safeCount(diagnostics?.directSuccess))
+      compactProgress.textContent+=' 直连失败记录多于成功，原因未知。';
+    if (p?.resources) {
+      const {failingDomains,slowDomains}=p.resources;
+      compactProgress.textContent+=` 近 5 分钟子资源：${safeCount(failingDomains)} 个域名连续失败，${safeCount(slowDomains)} 个域名加载慢。`;
+    }
     progress.hidden=!(active && p);
     if(!progress.hidden) {
       const count=n=>Number.isSafeInteger(n)&&n>=0?n:0;
@@ -103,43 +125,74 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
         make('p',`策略记录：${count(p.domains)} 个域名；单组可比较样本：代理 ${count(p.proxySamples)}/3，直连 ${count(p.directSamples)}/3。`),
         make('p',`策略阶段：${count(p.trials)} 个域名直连试验中，${count(p.decisions)} 个域名暂定直连，${count(p.cooldowns)} 个域名冷却中。${result.updating?' 配置更新中。':''}`),
         ...(p.resources?[make('p',`近 5 分钟子资源异常：${count(p.resources.failingDomains)} 个域名同类请求连续失败，${count(p.resources.slowDomains)} 个域名同组请求连续 3 次耗时至少 3 秒。`)]:[]),
-        ...(p.stuckDomains>0 && !result.proxyFailureTrialConsent?[make('p',`有 ${count(p.stuckDomains)} 个域名经代理没有任何成功样本，无法开启直连试验，页面可能持续超时；可通过对照测试确认后手动应用直连建议，或在「权限与数据管理」中开启『代理失败时允许直连试验』风险选项。`)]:[]),
+        ...(p.stuckDomains>0?[make('p',`有 ${count(p.stuckDomains)} 个域名当前没有可用的代理成功样本，可能无法正常访问。${result.proxyFailureTrialConsent===true?'已允许代理失败后尝试直连，是否试验仍取决于失败次数和冷却状态。':'默认不会仅因代理失败自动尝试直连。'}`)]:[]),
+        make('p',p.comparisonGroups?.total>0
+          ? `已有 ${count(p.comparisonGroups.total)} 组可比较的学习样本：直连观测耗时较低 ${count(p.comparisonGroups.directLower)} 组，代理较低 ${count(p.comparisonGroups.proxyLower)} 组，差异不明显 ${count(p.comparisonGroups.similar)} 组。`
+          : '学习中的两条路线尚没有足够的同组样本，暂时无法比较。'),
         make('p', p.timing && [p.timing.proxyCount,p.timing.directCount,p.timing.proxyMedianMs,p.timing.directMedianMs].every(Number.isSafeInteger)
           ? `同组成功请求耗时中位数：代理 ${p.timing.proxyMedianMs} 毫秒（${p.timing.proxyCount} 条），直连 ${p.timing.directMedianMs} 毫秒（${p.timing.directCount} 条）。`
           : '耗时对比：同组两条路线各需至少 3 个成功样本，目前数据不足。'),
-        make('p','这是请求事件耗时，不是页面加载时间；不含失败、缓存或重定向，路线是推测的。不同请求、时间和服务器负载会影响对比，不能判断整体体验是否改善。'),
-        make('p','仅显示本地内存中的策略估计，不含网址；不同域名及资源不能直接累计。不是实际出口、加速效果或隐私安全的证明。')
+        make('p','仅比较同域名、类型和大小范围内的成功请求；组数不是域名数。请求和时间可能不同、路线是推测的，结果只能反映样本，不能证明整体加速或实际出口。')
       );
     }
-    const comparing=comparePending || result?.comparing===true;
-    compareButton.disabled=busy || status!=='active' || comparing;cancelButton.disabled=!comparing || cancelPending;
-    compareButton.hidden=comparing;cancelButton.hidden=!comparing;
+    if(!progress.hidden && diagnostics) {
+      const n=key=>Number.isSafeInteger(diagnostics[key]) && diagnostics[key]>=0?diagnostics[key]:0;
+      if(n('directFailure')>=3 && n('directFailure')>n('directSuccess'))
+        progressBody.append(make('p',`本次观察中直连失败记录（${n('directFailure')}）多于成功记录（${n('directSuccess')}）；可留意网站是否异常，暂时无法确定原因或实际路线。`));
+      progressBody.append(make('p',`本次观察（后台重启后清零）：代理成功 ${n('proxySuccess')}、失败 ${n('proxyFailure')}；直连成功 ${n('directSuccess')}、失败 ${n('directFailure')}。未用于学习：缓存 ${n('excludedCache')}、HTTP 非成功 ${n('excludedHttp')}、大小不可用 ${n('excludedSize')}、其他 ${n('excludedOther')}。`),
+        make('p','仅统计通过检查的部分事件，不包含所有浏览请求；重定向和未匹配请求未计入。'));
+    }
+    const evaluating=evaluationRunner?.running===true;
+    const comparing=comparePending || result?.comparing===true || evaluating;
+    const manualComparing=!evaluating && (comparePending || result?.comparing===true);
+    compareButton.disabled=busy || status!=='active' || comparing;cancelButton.disabled=!manualComparing || cancelPending;
+    compareButton.hidden=comparing;cancelButton.hidden=!manualComparing;
     targets.disabled=comparing;compareConsent.disabled=comparing;
-    start.disabled=busy || status!=='off';reapply.disabled=busy || status!=='recovery-required';stop.disabled=busy || !['active','starting','recovery-required'].includes(status);revoke.disabled=busy || status==='active' || status==='starting';clearLearning.disabled=busy || !['off','recovery-required'].includes(status);}
+    evaluateButton.disabled=busy || status!=='active' || comparing || !currentEvaluationEpoch || !document.documentElement?.classList?.contains('full-page');cancelEvaluation.hidden=!evaluating;cancelEvaluation.disabled=!evaluating;
+    start.disabled=busy || !preferenceReady || status!=='off';reapply.disabled=busy || status!=='recovery-required';stop.disabled=busy || !['active','starting','recovery-required'].includes(status);revoke.disabled=busy || status==='active' || status==='starting';clearLearning.disabled=busy || !['off','recovery-required'].includes(status);}
   function refresh(){if(!alive)return;send({type:'SMART_BETA_STATUS'},display);}
+  // Persist only this opt-out/opt-in choice, never browsing data here. Wait for
+  // it before starting so a previously disabled preference cannot flash on.
+  const preferenceKey='smartBetaSaveLearningPreference';
+  if(api.storage?.local) {
+    try {api.storage.local.get(preferenceKey,items=>{
+      if(api.runtime.lastError){memoryConsent.checked=false;preferenceValue=false;notice='无法读取本机保存选项，默认不保存；请检查存储。';}
+      else {preferenceValue=items?.[preferenceKey]===true;memoryConsent.checked=preferenceValue;}
+      preferenceReady=true;memoryConsent.disabled=busy;refresh();
+    });} catch {memoryConsent.checked=false;preferenceValue=false;preferenceReady=true;memoryConsent.disabled=false;notice='无法读取本机保存选项，默认不保存；请检查存储。';}
+  }
+  memoryConsent.addEventListener('change',()=>{
+    if(!api.storage?.local || busy || !preferenceReady)return;
+    const desired=memoryConsent.checked;preferenceReady=false;memoryConsent.disabled=true;start.disabled=true;
+    try {api.storage.local.set({[preferenceKey]:desired},()=>{
+      if(api.runtime.lastError){memoryConsent.checked=preferenceValue;notice='保存选项未能记住，请检查存储后重试。';}
+      else {preferenceValue=desired;notice='';}
+      preferenceReady=true;memoryConsent.disabled=busy;refresh();
+    });} catch {memoryConsent.checked=preferenceValue;preferenceReady=true;memoryConsent.disabled=false;notice='保存选项未能记住，请检查存储后重试。';refresh();}
+  });
   const timer=setInterval(refresh,2000);
-  window.addEventListener('pagehide',()=>{alive=false;clearInterval(timer);if(lastStatus==='active')send({type:'SMART_BETA_COMPARE_CANCEL'},()=>{});},{once:true});
+  window.addEventListener('offline',()=>evaluationRunner?.cancel());
+  window.addEventListener('online',()=>evaluationRunner?.cancel());
+  window.addEventListener('pagehide',()=>{evaluationRunner?.cancel();alive=false;clearInterval(timer);if(lastStatus==='active')send({type:'SMART_BETA_COMPARE_CANCEL'},()=>{});},{once:true});
   start.addEventListener('click',()=>{
-    if(busy)return;
+    if(busy || !preferenceReady)return;
     notice='';
     const saveLearning=memoryConsent.checked, proxyFailureTrialConsent=failureConsent.checked;
     busy=true;start.disabled=true;memoryConsent.disabled=true;failureConsent.disabled=true;
     state.textContent=notice='正在请求权限…';
-    // Request synchronously from the explicit click; awaiting first can lose
-    // the browser's required user gesture.
-    try {api.permissions.request({permissions:['webRequest'],origins:['<all_urls>']},granted=>{
-      if(api.runtime.lastError || granted!==true){busy=false;memoryConsent.disabled=false;failureConsent.disabled=false;state.textContent=notice='未获得权限，试用未开启。';start.disabled=false;return;}
-      state.textContent=notice='正在开启试用…';
-      send({type:'SMART_BETA_START',consent:true,directTrialConsent:true,saveLearning,proxyFailureTrialConsent},result=>{
-        busy=false;memoryConsent.disabled=false;failureConsent.disabled=false;
-        if(result?.status==='started'){notice='';refresh();return;}
-        if(result?.status==='memory-unavailable')state.textContent=notice='无法读取本机学习数据，试用未开启；请检查浏览器存储。';
-        else if(result?.status==='proxy-mode-required')state.textContent=notice='请先切换到普通代理模式，并确认代理可正常访问测试网站；试用未开启。';
-        else if(result?.status==='permission-required')state.textContent=notice='权限或观察接口未就绪。请关闭并重新打开 Edge，然后再次开启。';
-        else state.textContent=notice='开启失败，代理设置可能未恢复；请停止试用并检查代理设置。';
-        start.disabled=false;refresh();
-      });
-    });}catch{busy=false;memoryConsent.disabled=false;failureConsent.disabled=false;state.textContent=notice='无法请求权限，试用未开启。';start.disabled=false;}
+    // Send directly from the click: the worker requests permission while the
+    // forwarded gesture is live and finishes even if this popup disappears.
+    send({type:'SMART_BETA_REQUEST_START',consent:true,directTrialConsent:true,saveLearning,proxyFailureTrialConsent},result=>{
+      busy=false;memoryConsent.disabled=false;failureConsent.disabled=false;
+      if(result?.status==='started'){notice='';refresh();return;}
+      if(result?.status==='memory-unavailable')notice='无法读取本机学习数据，试用未开启；请检查浏览器存储。';
+      else if(result?.status==='proxy-mode-required')notice='请先切换到普通代理模式，并确认代理可用。';
+      else if(result?.status==='permission-denied')notice='未获得权限，试用未开启。';
+      else if(result?.status==='permission-request-failed' || result?.status==='permission-required')notice='权限请求未完成，请检查浏览器权限并重试。';
+      else if(result?.status==='cancelled')notice='开启已取消。';
+      else notice='开启失败，请检查代理设置后重试。';
+      state.textContent=notice;start.disabled=false;refresh();
+    });
   });
   failureToggle.addEventListener('change',()=>{
     if(busy || failureTogglePending)return;
@@ -151,9 +204,36 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
       refresh();
     });
   });
+  function selectedTargets(){const items=targets.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);return items.length?items:['https://example.com/'];}
+  evaluateButton.addEventListener('click',()=>{
+    if(evaluationRunner?.running || comparePending || lastStatus!=='active' || !currentEvaluationEpoch || !document.documentElement?.classList?.contains('full-page'))return;
+    if(!compareConsent.checked){evaluationResult.textContent='请先确认测试地址安全，并接受代理切换与直连风险。';return;}
+    const fixedTargets=selectedTargets();
+    evaluationEpoch=currentEvaluationEpoch;const token=evaluationEpoch;
+    evaluationRunner=createEvaluationRunner({
+      runWindow:()=>new Promise((resolve,reject)=>send({type:'SMART_BETA_EVALUATE_WINDOW',targets:fixedTargets,consent:true,epoch:token},result=>{
+        if(result?.status!=='completed')reject(new Error('window failed'));else resolve(result.results);
+      })),
+      cancelWindow:()=>send({type:'SMART_BETA_COMPARE_CANCEL'},()=>{}),
+      onUpdate:update=>{
+        if(update.status==='measuring')evaluationResult.textContent=`正在进行第 ${update.completed+1}/5 轮，请勿关闭页面或更改代理。`;
+        else if(update.status==='waiting')evaluationResult.textContent=`已完成 ${update.completed}/5 轮，至少 30 分钟后自动进行下一轮；请保持页面打开。`;
+        else if(update.status==='cancelled')evaluationResult.textContent='评估已停止，未形成结论；正在尝试恢复原配置。';
+        else if(update.status==='failed')evaluationResult.textContent='评估未完成，结果已丢弃；请检查地址、代理和试用状态。';
+        else if(update.status==='completed'){
+          const labels={'direct-lower-in-4-windows':'至少四轮直连耗时较低','proxy-lower-in-4-windows':'至少四轮代理耗时较低','no-clear-difference':'未检测到一致的明显差异','insufficient':'失败或数据不足，无法判断'};
+          const rows=update.result?.targets??[];
+          evaluationResult.textContent=rows.map(r=>`地址 ${r.target}：${labels[r.verdict]??'无法判断'}；代理失败 ${r.proxyFailures}，直连失败 ${r.directFailures}。`).join(' ')+' 仅是测试地址的探索性对比，不证明真实出口或整体浏览收益，也不是统计显著性结论。';
+        }
+        if(alive)refresh();
+      }
+    });
+    evaluationRunner.start();refresh();
+  });
+  cancelEvaluation.addEventListener('click',()=>evaluationRunner?.cancel());
   compareButton.addEventListener('click',()=>{
     if(!compareConsent.checked){compareResult.textContent='请先确认对照测试的请求与代理切换风险。';return;}
-    const lines=targets.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+    const lines=selectedTargets();
     const request=++compareSequence;comparePending=true;cancelPending=false;resultShown=false;targets.disabled=true;compareConsent.disabled=true;
     compareButton.disabled=true;compareButton.hidden=true;cancelButton.disabled=false;cancelButton.hidden=false;compareResult.textContent='对照测试进行中，请勿关闭此面板或更改代理；可点击取消。';
     send({type:'SMART_BETA_COMPARE',targets:lines,consent:true},result=>{

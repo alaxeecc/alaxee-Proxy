@@ -11,7 +11,7 @@
  * stop, a manual takeover or an unconfirmed state never resumes. The session
  * store dies with the browser; this is not a cross-restart restore.
  */
-import {buildChromeProxyConfig, proxyConfigEquals} from './core.js';
+import {buildChromeProxyConfig, proxyConfigEquals, resolveDomainRoute, normalizeHostname} from './core.js';
 import {createSmartBetaPolicy, buildSmartBetaPac, SAMPLE_AGE_MS} from './smart-beta-policy.js';
 import {createSmartBetaObserver} from './smart-beta-observer.js';
 import {compareTargets,probeComparisonTarget,validateComparisonTargets} from './smart-beta-measure.js';
@@ -21,10 +21,10 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
   if (sessionStore && ['read','write','clear'].some(key=>typeof sessionStore[key]!=='function')) throw new TypeError('invalid session store');
   let generation=0, policy=null, observer=null, context=null, settings=null, expected=null, applying=false;
   let appliedRoutes=null;
-  let status='off', observations=0, comparison=null, recoveryNotice=null, recommendations=null;
-  let memoryEnabled=false,memoryLoaded=0,memoryFailed=false,sessionFailed=false,saveTimer=null,saveQueue=Promise.resolve();
-  const getStatus=()=>({status,active:status==='active',observations,memoryEnabled,memoryLoaded,memoryFailed,sessionEnabled:sessionStore!==null,sessionFailed,proxyFailureTrialConsent:context?.proxyFailureTrialConsent===true,...(recoveryNotice?{recoveryNotice}:{}),
-    ...(status==='active' && policy ? {progress:policy.summary(context,now()),updating:applying,comparing:comparison!==null} : {})});
+  let status='off', observations=0, comparison=null, recoveryNotice=null, recommendations=null, evaluationEpoch=null;
+  let memoryEnabled=false,memoryLoaded=0,memoryFailed=false,memoryRejected=false,sessionFailed=false,saveTimer=null,saveQueue=Promise.resolve();
+  const getStatus=()=>({status,active:status==='active',observations,memoryEnabled,memoryLoaded,memoryFailed,memoryRejected,sessionEnabled:sessionStore!==null,sessionFailed,proxyFailureTrialConsent:context?.proxyFailureTrialConsent===true,...(recoveryNotice?{recoveryNotice}:{}),
+    ...(status==='active' && policy ? {progress:policy.summary(context,now()),diagnostics:observer?.diagnostics,evaluationEpoch,updating:applying,comparing:comparison!==null} : {})});
   async function baselineDigest(config) {
     const bytes=new TextEncoder().encode(JSON.stringify(config));
     return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
@@ -40,7 +40,8 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
   }
   function enqueueSave(task) {saveQueue=saveQueue.catch(()=>{}).then(task);return saveQueue;}
   function saveLocal(value) {
-    if(!value || value.local!==true || !learningStore)return saveQueue;
+    // Do not overwrite a previously saved snapshot with an empty session.
+    if(!value || value.local!==true || !learningStore || !value.learning?.domains?.length)return saveQueue;
     return enqueueSave(async()=>{
       try {await learningStore.write({version:1,baselineHash:await baselineDigest(value.baseline),learning:value.learning});memoryFailed=false;}
       catch {memoryFailed=true;}
@@ -94,10 +95,10 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
   function invalidate() {
     generation++;
     if(saveTimer!==null){clearTimeout(saveTimer);saveTimer=null;}
-    memoryEnabled=false;memoryLoaded=0;
+    memoryEnabled=false;memoryLoaded=0;memoryRejected=false;
     comparison?.abort();comparison=null;recommendations=null;
     observer?.invalidate();
-    observer=null;policy=null;context=null;settings=null;expected=null;appliedRoutes=null;applying=false;observations=0;
+    observer=null;policy=null;context=null;settings=null;expected=null;appliedRoutes=null;applying=false;observations=0;evaluationEpoch=null;
   }
   function snapshotValid(value) {
     if(value?.version!==1 || !['active','stopping'].includes(value.state) ||
@@ -144,7 +145,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       policy=freshPolicy;context=freshContext;settings=value;expected=normal;
       memoryEnabled=snapshot.saveLearning===true && learningStore!==null;memoryLoaded=imported;
       observer=createSmartBetaObserver({policy,getContext:()=>context,isRegularTab,now,onChange:async({sampleAccepted})=>{if(token===generation && sampleAccepted)observations++;await applyPlan(token);if(token===generation && status==='active')scheduleLearning(token);}});
-      status='active';
+      evaluationEpoch=crypto.randomUUID();status='active';
       await applyPlan(token);
       if(token!==generation || status!=='active') return false;
       recoveryNotice='worker-resumed';
@@ -231,6 +232,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
           await saveQueue;const saved=await learningStore.read();
           if(token!==generation)return {status:'cancelled'};
           if(saved?.version===1 && saved.baselineHash===await baselineDigest(normal) && freshPolicy.importLearning(saved.learning,freshContext,now()))imported=freshPolicy.size;
+          else if(saved!=null)memoryRejected=true;
         } catch {if(token!==generation)return {status:'cancelled'};status='off';memoryFailed=true;return {status:'memory-unavailable'};}
       }
       buildSmartBetaPac(value,freshPolicy,freshContext,now());
@@ -239,7 +241,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       if (started.status!=='started') {status='recovery-required';return {status:started.status};}
       policy=freshPolicy;context=freshContext;settings=value;expected=normal;memoryEnabled=saveLearning===true;memoryLoaded=imported;
       observer=createSmartBetaObserver({policy,getContext:()=>context,isRegularTab,now,onChange:async({sampleAccepted})=>{if(token===generation && sampleAccepted)observations++;await applyPlan(token);if(token===generation && status==='active')scheduleLearning(token);}});
-      status='active';
+      evaluationEpoch=crypto.randomUUID();status='active';
       await applyPlan(token);
       if(token!==generation || status!=='active') return {status:'failed'};
       // The snapshot is written only after the writer journal exists, so a wake
@@ -251,11 +253,11 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       return {status:'failed'};
     }
   }
-  async function compare({targets,consent}={}) {
+  async function compare({targets,consent,evaluationOnly=false,epoch=null}={}) {
     // Validate before touching the browser proxy or initiating any request.
     if(consent!==true)return {status:'consent-required'};
     let urls;try{urls=validateComparisonTargets(targets);}catch{return {status:'invalid-targets'};}
-    if(status!=='active' || !expected || applying || comparison)return {status:'not-ready'};
+    if(status!=='active' || !expected || applying || comparison || (evaluationOnly===true && (typeof epoch!=='string' || epoch!==evaluationEpoch)))return {status:'not-ready'};
     const token=generation, controller=new AbortController(), smart=structuredClone(expected);
     // Test the actual endpoint without ordinary domain bypass rules. Direct
     // temporarily applies to the whole regular browser configuration.
@@ -283,6 +285,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       }
     }
     if(!restored)return {status:'recovery-required'};
+    if(report && evaluationOnly===true) return {status:'completed',results:report.map(row=>({target:row.target,proxy:row.proxy.samples,direct:row.direct.samples}))};
     if(report){const comparisonId=crypto.randomUUID();recommendations={id:comparisonId,created:now(),rows:report.map((row,index)=>({host:new URL(urls[index]).hostname,choice:row.recommendation}))};return {status:'completed',comparisonId,results:report};}
     return {status:failure};
   }
@@ -333,7 +336,20 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     if(status!=='active' || applying || !observer) return Promise.resolve(false);
     return observer[kind](details).catch(()=>{invalidate();status='recovery-required';return false;});
   }
+  // Describe only the verified browser configuration, never a physical exit.
+  async function currentRoute(host) {
+    try {
+      if(typeof host!=='string' || normalizeHostname(host)!==host || status!=='active' || !policy || !settings || !expected || applying || comparison)return {route:'unknown'};
+      const token=generation;
+      if((await writer.verify()).status!=='owned' || token!==generation || status!=='active' || applying || comparison)return {route:'unknown'};
+      const at=now(), snapshot=policy.directSnapshot(context,at);
+      const generated={mode:'pac_script',pacScript:{data:buildSmartBetaPac(settings,policy,context,at),mandatory:true}};
+      if(!proxyConfigEquals(expected,generated))return {route:'unknown'};
+      return {route:resolveDomainRoute(host,{...settings,mode:'proxy',whitelist:[],blacklist:[],failoverDirect:false,
+        smartRoutingEnabled:true,smartRoutingConsent:true,smartDirectRoutes:snapshot},at)};
+    } catch{return {route:'unknown'};}
+  }
   function routeForHost(host) {return status==='active' && policy ? policy.route(host,context,now()) : null;}
-  return {init,start,stop,manual,clearSavedLearning,compare,applyRecommendation,cancelComparison,checkControl,setProxyFailureTrialConsent,getStatus,routeForHost,before,headers,redirect,
+  return {init,start,stop,manual,clearSavedLearning,compare,applyRecommendation,cancelComparison,checkControl,setProxyFailureTrialConsent,getStatus,currentRoute,routeForHost,before,headers,redirect,
     complete:details=>finish(details,'complete'),error:details=>finish(details,'error')};
 }
