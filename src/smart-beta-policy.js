@@ -21,6 +21,30 @@ export const FAILURE_TRIAL_FAILURES = 2;
 const MAX_SAMPLE_BYTES = 32 * 1024 * 1024;
 // Only a small number of type/size groups may be retained per domain.
 const MAX_GROUPS = 12;
+const RECENT_MS = 5 * 60 * 1000;
+const SLOW_MS = 3000;
+
+// Only compare consecutive observations on one route. A successful recovery
+// clears the failure signal even if failures remain in the training window.
+function repeatedFailure(samples, now) {
+  const previous = samples.at(-2), latest = samples.at(-1);
+  return previous && now - previous.at < RECENT_MS && !previous.success && !latest.success;
+}
+function recentlySlow(samples, now) {
+  return samples.length >= MIN_SAMPLES && now - samples.at(-MIN_SAMPLES).at < RECENT_MS &&
+    samples.slice(-MIN_SAMPLES).every(s => s.ms >= SLOW_MS);
+}
+function resourceSignals(record, now) {
+  const route = record.route;
+  let failing = false, slow = false;
+  for (const [type, outcomes] of record.outcomes) {
+    if (type !== 'main_frame' && repeatedFailure(outcomes[route], now)) failing = true;
+  }
+  for (const [key, group] of record.groups) {
+    if (!key.startsWith('main_frame:') && recentlySlow(group[route], now)) slow = true;
+  }
+  return { failing, slow };
+}
 function sizeBucket(size) {
   return Number.isSafeInteger(size) && size > 0 && size <= MAX_SAMPLE_BYTES ? Math.floor(Math.log2(size)) : null;
 }
@@ -268,6 +292,12 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
     let best=null;
     for (const record of records.values()) {
       clean(record,now); result.domains++;
+      const { failing, slow } = resourceSignals(record, now);
+      if (failing || slow) {
+        result.resources ??= { failingDomains:0, slowDomains:0 };
+        if (failing) result.resources.failingDomains++;
+        if (slow) result.resources.slowDomains++;
+      }
       if (record.route==='direct') {
         if (record.trial) result.trials++; else result.decisions++;
       } else if (record.cooldownUntil>now) result.cooldowns++;

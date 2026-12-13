@@ -10,6 +10,23 @@ const settings = {mode:'direct', scheme:'http', host:'127.0.0.1', port:'7890', l
   blacklist:[{host:'example.com',includeSubdomains:true}]};
 const sample = (route, extra={}) => ({host, route, type:'image', result:'success', durationMs:route === 'direct' ? 100 : 500,
   bytes:1024, stable:true, redirected:false, fromCache:false, ...extra});
+test('resource signals separate types and sizes, count hosts once and expire', () => {
+  const lab=createSmartBetaPolicy();
+  let now=base;
+  const add=extra=>assert.ok(lab.observe(sample('proxy',extra),context,++now));
+  const signals=()=>lab.summary(context,now).resources;
+  for(const type of ['main_frame','main_frame','script','image']) add({type,result:'failure'});
+  for(const bytes of [1024,2048,1024]) add({type:'font',bytes,durationMs:4000});
+  assert.equal(signals(),undefined);
+  for(const type of ['image','script']) add({type,result:'failure'});
+  add({type:'font',durationMs:3000});
+  assert.deepEqual(signals(),{failingDomains:1,slowDomains:1});
+  add({type:'script'}); add({type:'image'});
+  assert.equal(signals().failingDomains,0);
+  now+=300000;
+  assert.equal(signals(),undefined);
+});
+
 function baseline(lab) { for (let n=0; n<3; n++) assert.equal(lab.observe(sample('proxy'),context,base+n),true); }
 function trial(lab, time, extra={}) {
   assert.equal(lab.startTrial(host,context,time),true);

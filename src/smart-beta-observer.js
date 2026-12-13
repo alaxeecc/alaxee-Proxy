@@ -81,7 +81,10 @@ export function createSmartBetaObserver({ policy, getContext, isRegularTab, now 
     if (!Number.isSafeInteger(completedAt) || completedAt < entry.startedAt || completedAt - entry.startedAt > MAX_AGE_MS) return Promise.resolve(false);
     const statusCode = details.statusCode;
     const fromCache = details.fromCache;
-    const usable = result !== 'success' || (fromCache === false && Number.isInteger(statusCode) && statusCode >= 200 && statusCode < 300);
+    // Cancellations and browser policy blocks are not route failures.
+    const usable = result === 'failure'
+      ? fromCache !== true && !/^net::ERR_(?:ABORTED|BLOCKED_|CANCELED|CACHE_)/.test(details.error)
+      : fromCache === false && Number.isInteger(statusCode) && statusCode >= 200 && statusCode < 300;
     const durationMs = details.timeStamp - entry.at;
     const task = queue.then(async () => {
       if (!await entry.eligible || halted || entry.generation !== generation) return false;

@@ -102,7 +102,8 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
       progressBody.replaceChildren(
         make('p',`策略记录：${count(p.domains)} 个域名；单组可比较样本：代理 ${count(p.proxySamples)}/3，直连 ${count(p.directSamples)}/3。`),
         make('p',`策略阶段：${count(p.trials)} 个域名直连试验中，${count(p.decisions)} 个域名暂定直连，${count(p.cooldowns)} 个域名冷却中。${result.updating?' 配置更新中。':''}`),
-        ...(p.stuckDomains>0?[make('p',`有 ${count(p.stuckDomains)} 个域名经代理没有任何成功样本，无法开启直连试验，页面可能持续超时；可在下方对照测试确认后手动应用直连建议，或在「权限与数据管理」中开启『代理失败时允许直连试验』风险选项。`)]:[]),
+        ...(p.resources?[make('p',`近 5 分钟子资源异常：${count(p.resources.failingDomains)} 个域名同类请求连续失败，${count(p.resources.slowDomains)} 个域名同组请求连续 3 次耗时至少 3 秒。`)]:[]),
+        ...(p.stuckDomains>0 && !result.proxyFailureTrialConsent?[make('p',`有 ${count(p.stuckDomains)} 个域名经代理没有任何成功样本，无法开启直连试验，页面可能持续超时；可通过对照测试确认后手动应用直连建议，或在「权限与数据管理」中开启『代理失败时允许直连试验』风险选项。`)]:[]),
         make('p', p.timing && [p.timing.proxyCount,p.timing.directCount,p.timing.proxyMedianMs,p.timing.directMedianMs].every(Number.isSafeInteger)
           ? `同组成功请求耗时中位数：代理 ${p.timing.proxyMedianMs} 毫秒（${p.timing.proxyCount} 条），直连 ${p.timing.directMedianMs} 毫秒（${p.timing.directCount} 条）。`
           : '耗时对比：同组两条路线各需至少 3 个成功样本，目前数据不足。'),

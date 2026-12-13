@@ -73,6 +73,15 @@ test('pending events and redirect markers are bounded and overflow fails closed'
   assert.equal(await complete(observer),false); assert.equal(samples.length,0);
 });
 
+test('cancellations, browser blocks and cached errors cannot drive trials', async () => {
+  const {observer,samples,trials}=setup({getContext:()=>({...context(),proxyFailureTrialConsent:true})});
+  for (const extra of [{error:'net::ERR_ABORTED'},{error:'net::ERR_BLOCKED_BY_CLIENT'},{fromCache:true}]) {
+    observer.before(common);
+    assert.equal(await observer.error({...common,timeStamp:300,...extra}),false);
+  }
+  assert.deepEqual(samples,[]); assert.deepEqual(trials,[]);
+});
+
 test('error handling does not pass browser error text or replay requests', async () => {
   const {observer,samples}=setup(); observer.before(common);
   assert.equal(await observer.error({...common,timeStamp:300,error:'net::ERR_SENSITIVE_VALUE'}),true);
