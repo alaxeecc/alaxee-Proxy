@@ -55,7 +55,8 @@ test('start requires consent and permission and does not touch settings on denia
 test('beta mode applies proxy-first PAC, learns on independent events and restores conventional rules',async()=>{
   const f=setup();await f.runtime.init();
   assert.equal((await f.runtime.start({consent:true,directTrialConsent:true})).status,'started');
-  assert.equal(route(f.config,'direct.example',f.clock),'PROXY 127.0.0.1:7890');
+  assert.equal(route(f.config,'direct.example',f.clock),'DIRECT');
+  assert.equal(route(f.config,'force.example',f.clock),'PROXY 127.0.0.1:7890');
   assert.equal(await sample(f,1),true);assert.equal(await sample(f,2),true);assert.equal(await sample(f,3),true);
   assert.equal(route(f.config,'media.example',f.clock),'DIRECT');
   assert.equal(await sample(f,4),true);assert.equal(route(f.config,'media.example',f.clock),'PROXY 127.0.0.1:7890');
@@ -539,6 +540,19 @@ test('evaluation window restores smart configuration and never creates a route r
   assert.deepEqual(result.results,[{target:1,proxy:[50,50,50],direct:[50,50,50]}]);
   assert.equal(result.comparisonId,undefined);assert.doesNotMatch(JSON.stringify(result),/evaluation\.example|path/);
   assert.equal((await f.runtime.applyRecommendation({target:1,consent:true,comparisonId:'anything'})).status,'not-ready');
+});
+
+test('manual rules stay consistent across PAC, currentRoute and recommendations',async()=>{
+  let f;f=setup(async()=>({ok:true,ms:f.config.mode==='direct'?100:300}));await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  assert.equal(route(f.config,'direct.example',f.clock),'DIRECT');
+  assert.equal(route(f.config,'force.example',f.clock),'PROXY 127.0.0.1:7890');
+  assert.equal((await f.runtime.currentRoute('direct.example')).route,'direct');
+  assert.equal((await f.runtime.currentRoute('force.example')).route,'proxy');
+  const result=await f.runtime.compare({targets:['https://direct.example/'],consent:true});
+  assert.equal(result.status,'completed');
+  assert.equal(result.results[0].recommendation,'direct');
+  assert.equal((await f.runtime.applyRecommendation({target:1,consent:true,comparisonId:result.comparisonId})).status,'unavailable');
+  await f.runtime.stop();
 });
 
 test('current smart route is a verified configuration snapshot, not an asserted physical exit',async()=>{

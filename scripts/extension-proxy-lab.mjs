@@ -432,7 +432,13 @@ try {
       ...(process.env.XAUTHORITY ? { XAUTHORITY: process.env.XAUTHORITY } : {}),
       ...(process.env.DBUS_SESSION_BUS_ADDRESS ? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS } : {}),
       ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}) } };
-  child = spawn(binary, args, browserOptions);
+  // The CDP test double is a JavaScript module rather than a native browser.
+  // Launch it through Node on Windows, where spawning a .mjs path directly is
+  // rejected with EFTYPE. Real browser binaries keep the normal path.
+  const launchBrowser = (launchArgs) => process.platform === "win32" && /[.]m?js$/i.test(binary)
+    ? spawn(process.execPath, [binary, ...launchArgs], browserOptions)
+    : spawn(binary, launchArgs, browserOptions);
+  child = launchBrowser(args);
   cdp = await createCdp(await devtoolsUrl(child));
   const version = await cdp.send('Browser.getVersion');
   if (typeof version.product !== 'string') throw new Error('无法确认隔离浏览器版本');

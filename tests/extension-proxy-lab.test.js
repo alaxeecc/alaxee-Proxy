@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { mkdtemp, rm, symlink } from "node:fs/promises";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 
 const script = join(process.cwd(), "scripts/extension-proxy-lab.mjs");
@@ -40,8 +40,13 @@ test("lab orchestration detects a mismatching API result (CDP test double, not a
   try {
     for (const [name, expectedStatus] of [["fixture", 0], ["context", 0], ["reject", 1]]) {
       const path = join(dir, name);
-      await symlink(join(process.cwd(), "tests/fixtures/browser-lab/fake-browser.mjs"), path);
-      const result = spawnSync(process.execPath, [script, path], { encoding: "utf8", timeout: 8000 });
+      // Windows developer environments commonly disallow symlink creation without
+      // Developer Mode or elevated privileges. The harness only needs an executable
+      // with a basename that selects the fixture behavior, so a copied test double
+      // is equivalent and keeps this test permission-independent.
+      await copyFile(join(process.cwd(), "tests/fixtures/browser-lab/fake-browser.mjs"), `${path}.mjs`);
+      const executable = `${path}.mjs`;
+      const result = spawnSync(process.execPath, [script, executable], { encoding: "utf8", timeout: 8000 });
       assert.equal(result.status, expectedStatus, result.stderr);
       if (expectedStatus) assert.match(result.stderr, /未通过/);
       else assert.match(result.stdout, /隔离扩展代理设置读写及完整 PAC 比较通过/);

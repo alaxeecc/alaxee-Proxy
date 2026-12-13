@@ -445,9 +445,13 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
   return { route, observe, startTrial, abandonTrial, setMeasuredRoute, directSnapshot, summary, exportLearning, importLearning, get size() { return records.size; } };
 }
 
-/** Smart-mode simulation deliberately ignores conventional whitelist/blacklist. */
+/**
+ * Build the beta PAC without discarding the user's explicit domain rules.
+ * Automatic routes are only considered for hosts that are not locked by those
+ * rules; core.js applies force-proxy before direct bypass before this snapshot.
+ */
 export function buildSmartBetaPac(settings, lab, context, now) {
-  return buildPacScript({ ...settings, mode:'proxy', whitelist:[], blacklist:[], failoverDirect:false,
+  return buildPacScript({ ...settings, mode:'proxy', failoverDirect:false,
     smartRoutingEnabled:permitted(context), smartRoutingConsent:permitted(context),
     smartDirectRoutes:lab.directSnapshot(context, now) });
 }

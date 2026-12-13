@@ -10,12 +10,12 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const summaryMeta=make('span',null,'summary-meta');
   summaryMeta.append(summaryState);summary.append(summaryTitle,summaryMeta);
   const body=make('div',null,'panel-body');
-  const riskBrief=make('p','请先确认普通代理可用。开启需要网站访问和请求观察权限；可能直连并暴露真实地址，影响同域登录、支付及 InPrivate，原有域名规则不生效。','smart-beta-risk');
+  const riskBrief=make('p','请先确认普通代理可用。开启需要网站访问和请求观察权限；手动域名规则优先。智能直连可能暴露真实地址，影响同域登录、支付及 InPrivate。','smart-beta-risk');
   riskBrief.id='smart-beta-risk';
   const warning=make('details',null,'smart-beta-details');
   warning.append(make('summary','查看权限与风险详情'));
   for(const text of [
-    '试用需要先开启并验证普通代理模式。智能模式初始将非本机网站交给代理，并忽略普通白名单、黑名单及代理失败后直连选项，因此原本可访问的网站可能超时。直连试验也可能暴露真实网络地址；系统 VPN 或 TUN 仍可能接管。',
+    '试用需要先开启并验证普通代理模式。智能模式初始将非本机网站交给代理；手动白名单和黑名单优先于智能学习，代理失败后的直连试验仍需单独授权。直连试验也可能暴露真实网络地址；系统 VPN 或 TUN 仍可能接管。',
     '同域名的所有请求都可能受影响，包括登录、支付和 POST；InPrivate 窗口也可能直连。不能保证故障或撤权后立即回退，也不能保证实际路线归因。',
     '需要可选的网站访问和请求观察权限。被动学习仅在本地处理有限的域名和请求统计，不读取页面内容、不保存完整网址，也不重发用户请求。下方对照测试仅在单独确认后主动访问指定地址。',
     '首次授权后 Edge 可能没有观察事件。如长期没有样本，请关闭 Edge 的所有窗口并重新打开，再次开启试用。扩展后台短暂重启会自动恢复试用并延续会话内学习进度；浏览器完全退出后会话数据清空，不会自动恢复。恢复不沿用旧直连决定，首个请求不保证等待恢复。',

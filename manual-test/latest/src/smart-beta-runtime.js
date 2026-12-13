@@ -11,7 +11,7 @@
  * stop, a manual takeover or an unconfirmed state never resumes. The session
  * store dies with the browser; this is not a cross-restart restore.
  */
-import {buildChromeProxyConfig, proxyConfigEquals, resolveDomainRoute, normalizeHostname} from './core.js';
+import {buildChromeProxyConfig, proxyConfigEquals, resolveDomainRoute, normalizeHostname, isHostWhitelisted, isHostBlacklisted} from './core.js';
 import {createSmartBetaPolicy, buildSmartBetaPac, SAMPLE_AGE_MS} from './smart-beta-policy.js';
 import {createSmartBetaObserver} from './smart-beta-observer.js';
 import {compareTargets,probeComparisonTarget,validateComparisonTargets} from './smart-beta-measure.js';
@@ -144,7 +144,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       if(started.status!=='started') return false;
       policy=freshPolicy;context=freshContext;settings=value;expected=normal;
       memoryEnabled=snapshot.saveLearning===true && learningStore!==null;memoryLoaded=imported;
-      observer=createSmartBetaObserver({policy,getContext:()=>context,isRegularTab,now,onChange:async({sampleAccepted})=>{if(token===generation && sampleAccepted)observations++;await applyPlan(token);if(token===generation && status==='active')scheduleLearning(token);}});
+      observer=createSmartBetaObserver({policy,getContext:()=>context,isRegularTab,isLearningEligible,now,onChange:async({sampleAccepted})=>{if(token===generation && sampleAccepted)observations++;await applyPlan(token);if(token===generation && status==='active')scheduleLearning(token);}});
       evaluationEpoch=crypto.randomUUID();status='active';
       await applyPlan(token);
       if(token!==generation || status!=='active') return false;
@@ -240,7 +240,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       if (token!==generation) return {status:'cancelled'};
       if (started.status!=='started') {status='recovery-required';return {status:started.status};}
       policy=freshPolicy;context=freshContext;settings=value;expected=normal;memoryEnabled=saveLearning===true;memoryLoaded=imported;
-      observer=createSmartBetaObserver({policy,getContext:()=>context,isRegularTab,now,onChange:async({sampleAccepted})=>{if(token===generation && sampleAccepted)observations++;await applyPlan(token);if(token===generation && status==='active')scheduleLearning(token);}});
+      observer=createSmartBetaObserver({policy,getContext:()=>context,isRegularTab,isLearningEligible,now,onChange:async({sampleAccepted})=>{if(token===generation && sampleAccepted)observations++;await applyPlan(token);if(token===generation && status==='active')scheduleLearning(token);}});
       evaluationEpoch=crypto.randomUUID();status='active';
       await applyPlan(token);
       if(token!==generation || status!=='active') return {status:'failed'};
@@ -289,12 +289,19 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
     if(report){const comparisonId=crypto.randomUUID();recommendations={id:comparisonId,created:now(),rows:report.map((row,index)=>({host:new URL(urls[index]).hostname,choice:row.recommendation}))};return {status:'completed',comparisonId,results:report};}
     return {status:failure};
   }
+  function isManuallyLocked(host) {
+    return isHostWhitelisted(host, settings?.whitelist) || isHostBlacklisted(host, settings?.blacklist);
+  }
+  function isLearningEligible(host) {
+    return !isManuallyLocked(host);
+  }
   async function applyRecommendation({target,consent,comparisonId}={}) {
     if(consent!==true)return {status:'consent-required'};
     if(status!=='active' || applying || comparison || !recommendations || !Number.isInteger(target))return {status:'not-ready'};
     if(typeof comparisonId!=='string' || comparisonId!==recommendations.id)return {status:'expired'};
     const token=generation, selected=recommendations.rows[target-1],at=now();
     if(!selected || !['proxy','direct'].includes(selected.choice) || !Number.isSafeInteger(at) || at<recommendations.created || at-recommendations.created>5*60*1000)return {status:'expired'};
+    if (isManuallyLocked(selected.host)) return {status:'unavailable'};
     applying=true;
     try {
       if((await writer.verify()).status!=='owned' || token!==generation)throw new Error('control lost');
@@ -345,7 +352,7 @@ export function createSmartBetaRuntime({writer,readSettings,hasPermissions,isReg
       const at=now(), snapshot=policy.directSnapshot(context,at);
       const generated={mode:'pac_script',pacScript:{data:buildSmartBetaPac(settings,policy,context,at),mandatory:true}};
       if(!proxyConfigEquals(expected,generated))return {route:'unknown'};
-      return {route:resolveDomainRoute(host,{...settings,mode:'proxy',whitelist:[],blacklist:[],failoverDirect:false,
+      return {route:resolveDomainRoute(host,{...settings,mode:'proxy',failoverDirect:false,
         smartRoutingEnabled:true,smartRoutingConsent:true,smartDirectRoutes:snapshot},at)};
     } catch{return {route:'unknown'};}
   }

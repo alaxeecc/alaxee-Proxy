@@ -19,6 +19,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import zlib from "node:zlib";
 
+const python = process.env.PYTHON ?? (process.platform === "win32" ? "python" : "python3");
 const root = process.cwd();
 const manifest = JSON.parse(await readFile(path.join(root, "manifest.json"), "utf8"));
 const STATES = ["proxy", "direct", "forced", "smart", "unknown"];
@@ -128,7 +129,7 @@ test("the shipped toolbar icons are valid and correctly sized", () => {
   // The icons are the brand kit's own files, copied in rather than generated, so
   // what has to be guarded is not "the generator still agrees" but "the committed
   // bytes are usable". Three of these were once corrupt and nothing noticed.
-  const output = execFileSync("python3", [path.join(root, "scripts", "render-icons.py"), "--check"], {
+  const output = execFileSync(python, [path.join(root, "scripts", "render-icons.py"), "--check"], {
     cwd: root,
     encoding: "utf8"
   });

@@ -7,7 +7,7 @@ const host = 'images.example.com';
 const context = {enabled:true, consent:true, directTrialConsent:true, observationAuthorized:true, hostsAuthorized:true, epoch:'test'};
 const settings = {mode:'direct', scheme:'http', host:'127.0.0.1', port:'7890', localBypass:true,
   whitelist:[{host:'other.example.com',includeSubdomains:false}],
-  blacklist:[{host:'example.com',includeSubdomains:true}]};
+  blacklist:[{host:'forced.example.com',includeSubdomains:true}]};
 const sample = (route, extra={}) => ({host, route, type:'image', result:'success', durationMs:route === 'direct' ? 100 : 500,
   bytes:1024, stable:true, redirected:false, fromCache:false, ...extra});
 test('resource signals separate types and sizes, count hosts once and expire', () => {
@@ -145,13 +145,18 @@ test('withdrawal, generation change and clock rollback clear the in-memory state
   assert.equal(lab.route(host,context,base),'proxy');
 });
 
-test('policy uses exact hosts, leaves conventional rules unchanged and limits entries', () => {
+test('policy preserves manual rules while limiting automatic entries', () => {
   const lab=createSmartBetaPolicy(); baseline(lab); assert.equal(lab.startTrial(host,context,base+100),true);
   const pac=buildSmartBetaPac(settings,lab,context,base+100);
   assert.equal(evaluate(pac,host,base+100),'DIRECT');
   assert.equal(evaluate(pac,'child.images.example.com',base+100),'PROXY 127.0.0.1:7890');
-  assert.equal(evaluate(pac,'other.example.com',base+100),'PROXY 127.0.0.1:7890');
+  assert.equal(evaluate(pac,'other.example.com',base+100),'DIRECT');
+  assert.equal(evaluate(pac,'forced.example.com',base+100),'PROXY 127.0.0.1:7890');
+  assert.equal(evaluate(pac,'child.forced.example.com',base+100),'PROXY 127.0.0.1:7890');
   assert.equal(evaluate(pac,host,base+100+TRIAL_MS),'PROXY 127.0.0.1:7890');
+  const overlap=buildSmartBetaPac({...settings,whitelist:[{host:'example.com',includeSubdomains:true}],blacklist:[{host:'api.example.com',includeSubdomains:true}]},lab,context,base+100);
+  assert.equal(evaluate(overlap,'api.example.com',base+100),'PROXY 127.0.0.1:7890');
+  assert.equal(evaluate(overlap,'www.example.com',base+100),'DIRECT');
   assert.equal(settings.mode,'direct'); assert.equal(settings.blacklist.length,1); assert.equal(settings.whitelist.length,1);
   for(let n=1;n<LIMIT;n++) assert.equal(lab.observe(sample('proxy',{host:`h${n}.example.com`}),context,base+101),true);
   assert.equal(lab.size,LIMIT);

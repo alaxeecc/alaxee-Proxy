@@ -20,8 +20,8 @@ function hostOf(url) {
   } catch { return null; }
 }
 
-export function createSmartBetaObserver({ policy, getContext, isRegularTab, now = Date.now, onChange = async () => {} }) {
-  if (!policy || typeof getContext !== 'function' || typeof isRegularTab !== 'function' || typeof now !== 'function' || typeof onChange !== 'function') throw new TypeError('invalid observer dependencies');
+export function createSmartBetaObserver({ policy, getContext, isRegularTab, isLearningEligible = () => true, now = Date.now, onChange = async () => {} }) {
+  if (!policy || typeof getContext !== 'function' || typeof isRegularTab !== 'function' || typeof isLearningEligible !== 'function' || typeof now !== 'function' || typeof onChange !== 'function') throw new TypeError('invalid observer dependencies');
   let generation = 0;
   let halted = false;
   let queue = Promise.resolve();
@@ -48,6 +48,12 @@ export function createSmartBetaObserver({ policy, getContext, isRegularTab, now 
     const context = getContext();
     if (context?.enabled !== true || context?.consent !== true || context?.directTrialConsent !== true ||
         context?.observationAuthorized !== true || context?.hostsAuthorized !== true || !context?.epoch) return;
+    // Explicit whitelist/blacklist entries are browser policy, not evidence for
+    // beta learning. Do not attribute their actual route to the opposite route
+    // returned by the in-memory policy.
+    let eligibleForLearning = false;
+    try { eligibleForLearning = isLearningEligible(host, context) === true; } catch { eligibleForLearning = false; }
+    if (!eligibleForLearning) return;
     const route = policy.route(host, context, startedAt);
     // Only the tab ID is passed to the resolver. Unknown, removed and private
     // tabs are excluded. A later tab lookup still cannot prove past identity.

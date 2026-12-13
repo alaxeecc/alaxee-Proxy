@@ -18,6 +18,8 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { resolveRuntimeFiles } from "../scripts/runtime-files.mjs";
 
+const python = process.env.PYTHON ?? (process.platform === "win32" ? "python" : "python3");
+
 const root = process.cwd();
 const manifest = JSON.parse(await readFile(path.join(root, "manifest.json"), "utf8"));
 
@@ -78,7 +80,7 @@ test("module imports in the runtime closure all resolve to packaged files", asyn
 test("the packaged artifact contains exactly the runtime closure", async () => {
   const { manifest: builtManifest, files } = await resolveRuntimeFiles(root);
   // Rebuild so the archive cannot be stale from an earlier layout.
-  execFileSync("python3", [path.join(root, "scripts/package-extension.py")], { cwd: root, stdio: "ignore" });
+  execFileSync(python, [path.join(root, "scripts/package-extension.py")], { cwd: root, stdio: "ignore" });
   const archivePath = path.join(root, "dist", `Alaxee-Proxy-v${builtManifest.version}.zip`);
   assert.ok(existsSync(archivePath), `package was not created: ${archivePath}`);
 
@@ -86,7 +88,7 @@ test("the packaged artifact contains exactly the runtime closure", async () => {
   // and exits non-zero on any mismatch, so a successful run is the assertion.
   // Listing via Python's zipfile keeps the test free of an unzip binary dependency.
   const listing = execFileSync(
-    "python3",
+    python,
     ["-c", "import sys, zipfile; print('\\n'.join(zipfile.ZipFile(sys.argv[1]).namelist()))", archivePath],
     { cwd: root, encoding: "utf8" }
   )

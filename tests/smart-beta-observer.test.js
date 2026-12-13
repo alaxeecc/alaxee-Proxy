@@ -7,7 +7,7 @@ const common = {requestId:'1',url:'https://images.example.test/private?token=sec
 function setup(options={}) {
   const samples=[], trials=[], updates=[];
   const policy={route:()=> 'proxy',observe(sample) {samples.push(sample);return !options.requireSize || sample.result==='failure' || Number.isSafeInteger(sample.bytes);},startTrial(host) {trials.push(host);}};
-  const observer=createSmartBetaObserver({policy,getContext:options.getContext??context,isRegularTab:options.isRegularTab??(async()=>true),now:options.now??(()=>1000),onChange:async data=>updates.push(data)});
+  const observer=createSmartBetaObserver({policy,getContext:options.getContext??context,isRegularTab:options.isRegularTab??(async()=>true),...(options.isLearningEligible ? {isLearningEligible:options.isLearningEligible} : {}),now:options.now??(()=>1000),onChange:async data=>updates.push(data)});
   return {observer,samples,trials,updates};
 }
 function headers(observer,details=common) {observer.headers({...details,responseHeaders:[{name:'Content-Length',value:'1024'}]});}
@@ -86,6 +86,21 @@ test('error handling does not pass browser error text or replay requests', async
   const {observer,samples}=setup(); observer.before(common);
   assert.equal(await observer.error({...common,timeStamp:300,error:'net::ERR_SENSITIVE_VALUE'}),true);
   assert.equal(samples[0].result,'failure'); assert.equal(JSON.stringify(samples).includes('ERR_SENSITIVE_VALUE'),false);
+});
+
+test('manual rule locks prevent observer learning and trials', async () => {
+  const {observer,samples,trials}=setup({isLearningEligible:host=>host!=='locked.example.test'});
+  const locked={...common,url:'https://locked.example.test/private'};
+  observer.before(locked); headers(observer,locked);
+  assert.equal(await complete(observer,locked),false);
+  assert.deepEqual(samples,[]); assert.deepEqual(trials,[]);
+});
+
+test('learning eligibility errors fail closed', async () => {
+  const {observer,samples,trials}=setup({isLearningEligible:()=>{throw new Error('rule lookup failed');}});
+  observer.before(common); headers(observer);
+  assert.equal(await complete(observer),false);
+  assert.deepEqual(samples,[]); assert.deepEqual(trials,[]);
 });
 
 test('observer and beta policy coordinate bounded independent samples without retaining URLs', async () => {
