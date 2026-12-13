@@ -21,6 +21,30 @@ export const FAILURE_TRIAL_FAILURES = 2;
 const MAX_SAMPLE_BYTES = 32 * 1024 * 1024;
 // Only a small number of type/size groups may be retained per domain.
 const MAX_GROUPS = 12;
+const RECENT_MS = 5 * 60 * 1000;
+const SLOW_MS = 3000;
+
+// Only compare consecutive observations on one route. A successful recovery
+// clears the failure signal even if failures remain in the training window.
+function repeatedFailure(samples, now) {
+  const previous = samples.at(-2), latest = samples.at(-1);
+  return previous && now - previous.at < RECENT_MS && !previous.success && !latest.success;
+}
+function recentlySlow(samples, now) {
+  return samples.length >= MIN_SAMPLES && now - samples.at(-MIN_SAMPLES).at < RECENT_MS &&
+    samples.slice(-MIN_SAMPLES).every(s => s.ms >= SLOW_MS);
+}
+function resourceSignals(record, now) {
+  const route = record.route;
+  let failing = false, slow = false;
+  for (const [type, outcomes] of record.outcomes) {
+    if (type !== 'main_frame' && repeatedFailure(outcomes[route], now)) failing = true;
+  }
+  for (const [key, group] of record.groups) {
+    if (!key.startsWith('main_frame:') && recentlySlow(group[route], now)) slow = true;
+  }
+  return { failing, slow };
+}
 function sizeBucket(size) {
   return Number.isSafeInteger(size) && size > 0 && size <= MAX_SAMPLE_BYTES ? Math.floor(Math.log2(size)) : null;
 }
@@ -98,12 +122,14 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
   // route: the direct samples must come from completed trials first.
   function failureDominates(record, context) {
     if (context?.proxyFailureTrialConsent !== true) return false;
-    let proxyFailures = 0, proxySuccesses = 0, directSuccesses = 0;
-    for (const outcomes of record.outcomes.values()) {
-      for (const s of outcomes.proxy) s.success ? proxySuccesses++ : proxyFailures++;
-      for (const s of outcomes.direct) if (s.success) directSuccesses++;
+    let recovered = false;
+    for (const {proxy, direct} of record.outcomes.values()) {
+      if (proxy.some(s => s.success)) return false;
+      // Three successful images do not prove a failed script recovered.
+      if (proxy.length >= FAILURE_TRIAL_FAILURES && direct.length >= MIN_SAMPLES &&
+          direct.slice(-MIN_SAMPLES).every(s => s.success)) recovered = true;
     }
-    return proxyFailures >= FAILURE_TRIAL_FAILURES && proxySuccesses === 0 && directSuccesses >= MIN_SAMPLES;
+    return recovered;
   }
   function keepDirect(record, context) { return directIsBetter(record) || failureDominates(record, context); }
   function recordOutcome(record, sample, now) {
@@ -189,14 +215,14 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
     }
     return true;
   }
-  function startTrial(host, context, now) {
+  function startTrial(host, context, now, trigger) {
     if (!activate(context, now) || !hostValid(host)) return false;
     const record = records.get(host);
     if (!record) return false;
     clean(record, now);
     if (record.route !== 'proxy' || record.cooldownUntil > now ||
         (record.lastTrialAt !== null && now - record.lastTrialAt < trialIntervalMs) ||
-        !trialEvidence(record, context)) return false;
+        !trialEvidence(record, context, now, trigger)) return false;
     record.route = 'direct'; record.trial = true; record.createdAt = now; record.lastTrialAt = now; record.expiresAt = now + trialDurationMs;
     record.trialCount++;
     return true;
@@ -207,13 +233,21 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
   // confirms the 'proxyFailureTrialConsent' risk option, recorded proxy
   // failures are enough evidence to start a trial; the trial samples then feed
   // the unchanged decision flow. A failure alone never changes a route.
-  function trialEvidence(record, context) {
-    if ([...record.groups.values()].some(g => g.proxy.length >= MIN_SAMPLES)) return true;
-    if (context?.proxyFailureTrialConsent !== true) return false;
-    let failures = 0;
-    for (const outcomes of record.outcomes.values()) {
-      for (const sample of outcomes.proxy) if (!sample.success && ++failures >= FAILURE_TRIAL_FAILURES) return true;
+  function trialEvidence(record, context, now, trigger) {
+    // The live observer identifies the triggering group. Offline simulations
+    // can request a trial without a trigger, but never pool unrelated groups.
+    if (trigger) {
+      if (trigger.result === 'success') {
+        const group = record.groups.get(`${trigger.type}:${sizeBucket(trigger.bytes)}`);
+        return group?.proxy.length >= MIN_SAMPLES;
+      }
+      const outcomes = record.outcomes.get(trigger.type);
+      return trigger.result === 'failure' && context?.proxyFailureTrialConsent === true &&
+        outcomes && repeatedFailure(outcomes.proxy, now);
     }
+    for (const group of record.groups.values()) if (group.proxy.length >= MIN_SAMPLES) return true;
+    if (context?.proxyFailureTrialConsent !== true) return false;
+    for (const outcomes of record.outcomes.values()) if (repeatedFailure(outcomes.proxy, now)) return true;
     return false;
   }
   // A completed but unusable trial (cache, no size, etc.) is not
@@ -268,6 +302,12 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
     let best=null;
     for (const record of records.values()) {
       clean(record,now); result.domains++;
+      const { failing, slow } = resourceSignals(record, now);
+      if (failing || slow) {
+        result.resources ??= { failingDomains:0, slowDomains:0 };
+        if (failing) result.resources.failingDomains++;
+        if (slow) result.resources.slowDomains++;
+      }
       if (record.route==='direct') {
         if (record.trial) result.trials++; else result.decisions++;
       } else if (record.cooldownUntil>now) result.cooldowns++;

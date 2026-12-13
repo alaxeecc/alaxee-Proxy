@@ -81,7 +81,10 @@ export function createSmartBetaObserver({ policy, getContext, isRegularTab, now 
     if (!Number.isSafeInteger(completedAt) || completedAt < entry.startedAt || completedAt - entry.startedAt > MAX_AGE_MS) return Promise.resolve(false);
     const statusCode = details.statusCode;
     const fromCache = details.fromCache;
-    const usable = result !== 'success' || (fromCache === false && Number.isInteger(statusCode) && statusCode >= 200 && statusCode < 300);
+    // Cancellations and browser policy blocks are not route failures.
+    const usable = result === 'failure'
+      ? fromCache !== true && !/^net::ERR_(?:ABORTED|BLOCKED_|CANCELED|CACHE_)/.test(details.error)
+      : fromCache === false && Number.isInteger(statusCode) && statusCode >= 200 && statusCode < 300;
     const durationMs = details.timeStamp - entry.at;
     const task = queue.then(async () => {
       if (!await entry.eligible || halted || entry.generation !== generation) return false;
@@ -98,10 +101,9 @@ export function createSmartBetaObserver({ policy, getContext, isRegularTab, now 
           await onChange({generation:entry.generation,sampleAccepted:false});
         return false;
       }
-      if (result === 'success' && entry.route === 'proxy') policy.startTrial(entry.host, context, completedAt);
-      // The risk option lets proxy failures trigger the trial attempt too; the
-      // policy itself still gates on evidence and consent.
-      else if (result === 'failure' && entry.route === 'proxy' && context?.proxyFailureTrialConsent === true) policy.startTrial(entry.host, context, completedAt);
+      if (entry.route === 'proxy' && (result === 'success' || context?.proxyFailureTrialConsent === true)) {
+        policy.startTrial(entry.host, context, completedAt, {type:entry.type, bytes:entry.bytes, result});
+      }
       await onChange({generation:entry.generation,sampleAccepted:true});
       return true;
     });
