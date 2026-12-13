@@ -100,6 +100,24 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
       record.route = 'proxy'; record.createdAt = 0; record.expiresAt = 0; record.trial = false; record.measured = false;
     }
   }
+  // A new cycle must earn its own direct win. Retain failures for the
+  // reliability comparison, but never reuse old winning latency samples.
+  function resetDirectEvidence(record) {
+    for (const group of record.groups.values()) group.direct.length = 0;
+    for (const outcomes of record.outcomes.values()) {
+      outcomes.direct = outcomes.direct.filter(s => !s.success);
+    }
+  }
+  function regressed(group, now) {
+    // React before a full eight-sample median catches up, but tolerate a
+    // single spike. Never compare different resource types or size buckets.
+    if (group.proxy.length < MIN_SAMPLES || group.direct.length < MIN_SAMPLES + 2) return false;
+    const recent = group.direct.slice(-2);
+    if (now - recent[0].at >= RECENT_MS) return false;
+    const proxy = median(group.proxy.map(s => s.ms));
+    const previous = median(group.direct.slice(0,-2).map(s => s.ms));
+    return recent.every(s => s.ms >= Math.max(proxy * 1.5, proxy + 250, previous * 2));
+  }
   function directIsBetter(record) {
     const comparable = [...record.groups.entries()].filter(([,g]) => g.proxy.length >= MIN_SAMPLES && g.direct.length >= MIN_SAMPLES);
     return comparable.length > 0 && comparable.every(([key,g]) => {
@@ -208,7 +226,8 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
         record.cooldownUntil = now + COOLDOWN_MS;
         record.trialCount = 0;
       }
-    } else if (sample.route === 'direct' && !record.measured && !keepDirect(record, context)) {
+    } else if (sample.route === 'direct' && !record.measured &&
+        (regressed(group, now) || !keepDirect(record, context))) {
       // The trial winner may stop being faster as more samples arrive.
       record.route = 'proxy'; record.createdAt = 0; record.expiresAt = 0;
       record.cooldownUntil = now + COOLDOWN_MS;
@@ -223,6 +242,7 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
     if (record.route !== 'proxy' || record.cooldownUntil > now ||
         (record.lastTrialAt !== null && now - record.lastTrialAt < trialIntervalMs) ||
         !trialEvidence(record, context, now, trigger)) return false;
+    if (record.trialCount === 0) resetDirectEvidence(record);
     record.route = 'direct'; record.trial = true; record.createdAt = now; record.lastTrialAt = now; record.expiresAt = now + trialDurationMs;
     record.trialCount++;
     return true;

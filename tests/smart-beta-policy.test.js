@@ -157,6 +157,37 @@ test('a learned direct route returns to proxy when later direct observations bec
   assert.equal(lab.route(host,context,now+3),'proxy');
 });
 
+test('a sustained resource regression outweighs an old win, but an isolated spike does not', () => {
+  const lab=createSmartBetaPolicy(); baseline(lab);
+  for (let n=0;n<3;n++) trial(lab,base+100+n*INTERVAL_MS);
+  let at=base+102+2*INTERVAL_MS;
+  function direct(durationMs,extra={}) {
+    assert.ok(lab.observe(sample('direct',{durationMs,...extra}),context,++at));
+    return lab.route(host,context,at);
+  }
+  for(let n=0;n<8;n++) assert.equal(direct(100),'direct');
+  assert.equal(direct(1400),'direct');
+  assert.equal(direct(1500,{type:'script'}),'direct');
+  assert.equal(direct(100),'direct');
+  assert.equal(direct(1400),'direct');
+  assert.equal(direct(1400),'proxy');
+  assert.equal(lab.startTrial(host,context,at+1),false);
+  assert.equal(lab.summary(context,at+1).cooldowns,1);
+  trial(lab,at+COOLDOWN_MS);
+  assert.equal(lab.route(host,context,at+COOLDOWN_MS+1),'proxy');
+  assert.equal(lab.summary(context,at+COOLDOWN_MS+1).directSamples,1);
+});
+
+test('expired direct decisions cannot be renewed with a single new success',()=>{
+  const lab=createSmartBetaPolicy(); baseline(lab);
+  for(let n=0;n<3;n++) trial(lab,base+100+n*INTERVAL_MS);
+  const at=base+101+2*INTERVAL_MS+DECISION_MS;
+  trial(lab,at);
+  assert.equal(lab.route(host,context,at+1),'proxy');
+  trial(lab,at+INTERVAL_MS); trial(lab,at+2*INTERVAL_MS);
+  assert.equal(lab.route(host,context,at+2*INTERVAL_MS+1),'direct');
+});
+
 test('a late failure from an old route cannot change the current policy plan', () => {
   const lab=createSmartBetaPolicy(); baseline(lab);
   const now=base+100;
