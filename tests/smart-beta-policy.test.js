@@ -542,3 +542,22 @@ test('group comparison is empty for incomplete samples and after data expiry',()
   assert.equal(lab.summary(context,base+101+2*INTERVAL_MS).comparisonGroups.total,1);
   assert.equal(lab.summary(context,base+25*60*60*1000).comparisonGroups.total,0);
 });
+
+
+test('repeated successful trials eventually evict an isolated direct failure', () => {
+  const lab = createSmartBetaPolicy();
+  baseline(lab);
+  let at = base + 100;
+  assert.ok(lab.startTrial(host, context, at));
+  assert.ok(lab.observe(sample('direct', {result:'failure'}), context, ++at));
+  for (let cycle = 0; cycle < 3; cycle++) {
+    at += COOLDOWN_MS + 5;
+    for (let i=0; i<3; i++) assert.ok(lab.observe(sample('proxy'), context, ++at));
+    for (let i=0; i<3; i++) {
+      at += INTERVAL_MS;
+      trial(lab, at);
+      at++;
+    }
+    assert.equal(lab.route(host,context,at), cycle === 2 ? 'direct' : 'proxy');
+  }
+});

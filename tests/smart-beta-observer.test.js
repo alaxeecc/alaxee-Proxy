@@ -143,3 +143,44 @@ test('diagnostics count only eligible aggregate outcomes, not identifiers or pri
   const privateTab=setup({isRegularTab:async()=>false});privateTab.observer.before(common);headers(privateTab.observer);await complete(privateTab.observer);
   assert.ok(Object.values(privateTab.observer.diagnostics).every(n=>n===0));
 });
+
+
+test('awaiting a tab while a later request starts does not erase unrelated decisions', async () => {
+  const {createSmartBetaPolicy} = await import('../src/smart-beta-policy.js');
+  let clock = 1000, resolveTab;
+  const tab = new Promise(resolve => {resolveTab = resolve;});
+  const policy = createSmartBetaPolicy();
+  policy.setMeasuredRoute('stable.example.com','direct',context(),clock);
+  const observer = createSmartBetaObserver({policy,getContext:context,isRegularTab:()=>tab,now:()=>clock});
+  observer.before(common); headers(observer);
+  clock++;
+  const completion = complete(observer);
+  clock += 15;
+  observer.before({...common, requestId:'2'});
+  policy.summary(context(),clock);
+  resolveTab(true);
+  assert.equal(await completion, true);
+  assert.equal(policy.route('stable.example.com', context(),clock), 'direct');
+  assert.equal(policy.exportLearning(context(),clock).domains.find(d => d.host==='images.example.test').outcomes[0].proxy[0].at, 1001);
+});
+
+test('an uncached 200 without length breaks a failure run without becoming a timed sample', async () => {
+  const {createSmartBetaPolicy} = await import('../src/smart-beta-policy.js');
+  const policy = createSmartBetaPolicy();
+  const ctx = {...context(),proxyFailureTrialConsent:true};
+  let clock = 1000;
+  const observer = createSmartBetaObserver({policy,getContext:()=>ctx,isRegularTab:async()=>true,now:()=>++clock});
+  const fail = async () => {
+    observer.before(common);
+    await observer.error({...common,timeStamp:300,error:'net::ERR_TIMED_OUT'});
+  };
+  await fail();
+  observer.before(common);
+  assert.equal(await complete(observer),false);
+  await fail();
+  assert.equal(policy.route('images.example.test',ctx,clock),'proxy');
+  assert.equal(policy.summary(ctx,clock).proxySamples,0);
+  assert.equal(observer.diagnostics.excludedSize,1);
+  await fail();
+  assert.equal(policy.route('images.example.test',ctx,clock),'direct');
+});
