@@ -21,7 +21,11 @@ test('toolbar reads the matching browser profile and fails closed for private ta
   const calls=[];
   globalThis.chrome={
     runtime,
-    storage:{local:{get(_key,callback){callback({settings});}},session:{async get(){return {};},async set(){},async remove(){}},onChanged:event('storage')},
+    storage:{local:{get(key,callback){
+      // The toolbar reads settings by callback; startup checks recovery by Promise.
+      const data=key==='settings'?{settings}:{};
+      if (callback) callback(data); else return Promise.resolve(data);
+    }},session:{async get(){return {};},async set(){},async remove(){}},onChanged:event('storage')},
     proxy:{settings:{get({incognito},callback){
       calls.push(incognito);
       if (incognito && privateFailure) {runtime.lastError={message:'private unavailable'}; callback(); runtime.lastError=undefined;}

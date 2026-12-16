@@ -112,13 +112,10 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
       setRoute(record, 'proxy', now);
     }
   }
-  // A new cycle must earn its own direct win. Retain failures for the
-  // reliability comparison, but never reuse old winning latency samples.
+  // A new cycle must earn its own speed win. Reliability is a separate
+  // eight-outcome window: keep successes and failures on the same terms.
   function resetDirectEvidence(record) {
     for (const group of record.groups.values()) group.direct.length = 0;
-    for (const outcomes of record.outcomes.values()) {
-      outcomes.direct = outcomes.direct.filter(s => !s.success);
-    }
   }
   function regressed(group, now) {
     // React before a full eight-sample median catches up, but tolerate a
@@ -176,12 +173,25 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
     clean(record, now);
     return record.route;
   }
-  function observe(sample, context, now) {
+  function observe(sample, context, now, completedAt = now) {
     if (!activate(context, now) || !sample || !hostValid(sample.host) || !TYPES.has(sample.type) ||
         !['proxy', 'direct'].includes(sample.route) || sample.stable !== true ||
         sample.redirected !== false || sample.fromCache !== false || !['success', 'failure'].includes(sample.result) ||
-        (sample.result === 'success' && (!Number.isFinite(sample.durationMs) || sample.durationMs <= 0 || sample.durationMs > 30000 || sizeBucket(sample.bytes) === null))) return false;
+        !timeValid(completedAt) || completedAt > now || now - completedAt >= SAMPLE_AGE_MS) return false;
     let record = records.get(sample.host);
+    // A successful non-cached response interrupts a failure run even if its
+    // missing size or out-of-range duration makes it unsuitable for timing.
+    // It cannot start a trial, create a record or count as a direct speed win.
+    if (sample.result === 'success' && (!Number.isFinite(sample.durationMs) || sample.durationMs <= 0 ||
+        sample.durationMs > 30000 || sizeBucket(sample.bytes) === null)) {
+      if (sample.route === 'proxy' && record?.route === 'proxy') {
+        clean(record, now);
+        if (record.outcomes.get(sample.type)?.proxy.at(-1)?.success === false) {
+          recordOutcome(record, sample, completedAt);
+        }
+      }
+      return false;
+    }
     if (!record) {
       if (sample.route !== 'proxy') return false;
       if (records.size >= LIMIT) {
@@ -203,7 +213,7 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
     if (sample.route !== record.route) return false;
     if (sample.result === 'failure') {
       record.lastObservedAt = now;
-      recordOutcome(record, sample, now);
+      recordOutcome(record, sample, completedAt);
       if (sample.route === 'direct') {
         setRoute(record, 'proxy', now);
         record.cooldownUntil = now + COOLDOWN_MS;
@@ -218,12 +228,17 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
     const key = `${sample.type}:${sizeBucket(sample.bytes)}`;
     let group = record.groups.get(key);
     if (!group) {
-      if (record.groups.size >= MAX_GROUPS) return false;
+      if (record.groups.size >= MAX_GROUPS) {
+        if (sample.route === 'proxy' && record.outcomes.get(sample.type)?.proxy.at(-1)?.success === false) {
+          recordOutcome(record, sample, completedAt);
+        }
+        return false;
+      }
       group = {proxy:[], direct:[]}; record.groups.set(key, group);
     }
     record.lastObservedAt = now;
-    recordOutcome(record, sample, now);
-    group[sample.route].push({at:now, ms:sample.durationMs});
+    recordOutcome(record, sample, completedAt);
+    group[sample.route].push({at:completedAt, ms:sample.durationMs});
     if (group[sample.route].length > MAX_SAMPLES) group[sample.route].shift();
     if (sample.route === 'direct' && record.trial) {
       // Each trial consumes at most one observation, then returns to proxy so
@@ -348,7 +363,7 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
       if (record.route==='direct') {
         if (record.trial) result.trials++; else result.decisions++;
       } else if (record.cooldownUntil>now) result.cooldowns++;
-      if (record.route==='proxy' && ![...record.groups.values()].some(g=>g.proxy.length>0) &&
+      if (record.route==='proxy' && ![...record.outcomes.values()].some(o=>o.proxy.some(s=>s.success)) &&
           [...record.outcomes.values()].some(o=>o.proxy.some(s=>!s.success))) result.stuckDomains++;
       for (const group of record.groups.values()) {
         // Descriptive counts of groups with enough success-only samples. These

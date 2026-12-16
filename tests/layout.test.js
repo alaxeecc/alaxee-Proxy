@@ -360,7 +360,7 @@ test("bulk deletion asks for confirmation before changing stored rules", async (
   const controller = await readFile(path.join(root, "src/popup-controller.js"), "utf8");
   const body = controller.slice(controller.indexOf("async function clearActiveRules()"), controller.indexOf("async function addCurrentRule("));
   assert.match(body, /if \(!window\.confirm\(describeClearRules\(key, removed\.length, ruleSearch\)\)\) return;/);
-  assert.ok(body.indexOf("window.confirm") < body.indexOf("noteRemovals("));
+  assert.doesNotMatch(body, /settings\.syncTombstones\s*=/, "deletion evidence must not be mutated before committing");
   assert.ok(body.indexOf("window.confirm") < body.indexOf("await commit("));
 });
 

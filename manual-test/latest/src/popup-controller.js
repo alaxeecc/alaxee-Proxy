@@ -7,7 +7,7 @@ import { mountSmartBetaPanel } from "./smart-beta-ui.js";
  * surfaces share one implementation and rendering stays independently testable.
  *
  * Both surfaces load this same module: the options page redirects to
- * src/popup.html?full=1, so only one instance exists at a time.
+ * src/popup.html?full=1. Both instances can be open at the same time.
  */
 import {
   DEFAULT_SETTINGS,
@@ -20,6 +20,7 @@ import {
   getPageHostname,
   inferActiveMode,
   isConfigured,
+  isHostBlacklisted,
   migrateStoredSettings,
   normalizeDomainEntriesStrict,
   normalizeFailoverEndpoints,
@@ -36,17 +37,13 @@ import {
   planImport
 } from "./backup.js";
 import {
-  META_KEY,
-  SYNC_PREFIX,
   buildSyncItems,
   describeSyncStatus,
   mergeSettings,
   readSyncState,
-  removedHosts,
+  ruleChanges,
   settingsDiffer,
-  staleChunkKeys,
-  syncDirection,
-  withTombstones
+  staleChunkKeys
 } from "./sync.js";
 import {
   applyPastedAddress,
@@ -216,7 +213,7 @@ async function loadSettings() {
   }
 }
 
-function prepareSettings(nextSettings) {
+function prepareSettings(nextSettings, fromSync = false) {
   // Throws RuleLimitError instead of silently dropping entries past the cap.
   // The throw happens before any write, so a rejected edit leaves state intact.
   const whitelist = normalizeDomainEntriesStrict(nextSettings.whitelist ?? settings.whitelist);
@@ -225,22 +222,25 @@ function prepareSettings(nextSettings) {
   // Toggling sync is not an edit: stamping it here made a fresh install look newer
   // than the cloud the instant the user turned sync on, and its empty rule list
   // then overwrote every other device. Only content counts.
-  const edited = contentShape({ ...settings, ...nextSettings, whitelist, blacklist }) !== contentShape(settings);
-  return {
-    ...settings,
-    ...nextSettings,
-    whitelist,
-    blacklist,
-    updatedAt: edited ? Date.now() : (settings.updatedAt ?? 0)
-  };
+  const next = { ...settings, ...nextSettings, whitelist, blacklist, syncEnabled };
+  if (fromSync) return next;
+  if (contentShape(next) === contentShape(settings)) return next;
+  const updatedAt = Math.max(Date.now(), (settings.updatedAt || 0) + 1);
+  return { ...next, ...ruleChanges(settings, next, updatedAt), updatedAt };
 }
 
-async function saveSettings(nextSettings) {
-  const prepared = prepareSettings(nextSettings);
+async function saveSettings(nextSettings, fromSync = false) {
+  const epoch = syncEpoch;
+  const prepared = prepareSettings(nextSettings, fromSync);
+  const latest = await chromeCall(chrome.storage.local, "get", "settings");
+  prepared.syncEnabled = latest?.settings?.syncEnabled === true;
+  if (fromSync && (!prepared.syncEnabled || !syncActive(epoch))) return false;
   await chromeCall(chrome.storage.local, "set", { settings: prepared });
+  if (fromSync && !syncActive(epoch)) return false;
   settings = prepared;
   syncRuleCounts();
-  if (syncEnabled) scheduleUpload();
+  if (syncEnabled && !fromSync) scheduleUpload();
+  return true;
 }
 
 function reportRuleError(error) {
@@ -388,7 +388,7 @@ async function commit(nextSettings, message, action = null) {
   sendNotice(`${message}。`, "success", action);
 }
 
-async function applyMode(mode, overrides = {}) {
+async function applyMode(mode, overrides = {}, fromSync = false) {
   // Normalised strictly so an over-cap edit fails before the proxy is touched.
   // Throws RuleLimitError, leaving both storage and the browser proxy unchanged.
   const next = {
@@ -400,7 +400,7 @@ async function applyMode(mode, overrides = {}) {
   };
 
   next.failoverEndpoints = normalizeFailoverEndpoints(next);
-  const prepared = prepareSettings(next);
+  const prepared = prepareSettings(next, fromSync);
   const proxyConfig = buildChromeProxyConfig(prepared);
 
   // Only touch chrome.proxy when the configuration actually changes.
@@ -414,13 +414,13 @@ async function applyMode(mode, overrides = {}) {
   // added, each rule removed, each import, each sync adoption - so editing three
   // domains in a row meant three connection teardowns. Toggling the mode to the
   // one already active did the same.
-  const result = await chromeCall(chrome.runtime, "sendMessage", {type:"MANUAL_PROXY_WRITE",value:proxyConfig,settings:prepared});
+  const result = await chromeCall(chrome.runtime, "sendMessage", {type:"MANUAL_PROXY_WRITE",value:proxyConfig,settings:prepared,fromSync});
   if (!result || !["applied","unchanged"].includes(result.status)) {
     throw new Error("代理设置未能确认，请检查扩展控制权。");
   }
-  settings = prepared;
+  settings = { ...prepared, syncEnabled };
   syncRuleCounts();
-  if (syncEnabled) scheduleUpload();
+  if (syncEnabled && !fromSync) scheduleUpload();
   activeMode = mode;
   renderModes();
   renderRules();
@@ -430,20 +430,6 @@ async function applyMode(mode, overrides = {}) {
 /** The shape stored as the next merge base: hosts and their subdomain flag only. */
 function mergeBaseShape(entries) {
   return entries.map(({ host, includeSubdomains }) => ({ host, includeSubdomains }));
-}
-
-/**
- * Records hosts that this device removed, so the removal survives a merge.
- *
- * A merge cannot tell an absent rule from a deleted one, so deletions have to be
- * stated explicitly. Tombstones are dropped once the merged record has been
- * adopted, because after that the peer's base already reflects the removal.
- */
-function noteRemovals(removed) {
-  if (removed.length === 0) return;
-  const existing = new Set(settings.syncTombstones ?? []);
-  for (const host of removed) existing.add(host);
-  settings = { ...settings, syncTombstones: [...existing] };
 }
 
 /** Everything that is synced and edited, and nothing that is only a preference flag. */
@@ -458,6 +444,7 @@ function contentShape(value) {
       ? value.failoverEndpoints.map(({ scheme, host, port }) => ({ scheme, host, port }))
       : [],
     localBypass: value.localBypass !== false,
+    includeSubdomains: value.includeSubdomains !== false,
     whitelist: value.whitelist.map(({ host, includeSubdomains }) => ({ host, includeSubdomains })),
     blacklist: value.blacklist.map(({ host, includeSubdomains }) => ({ host, includeSubdomains })),
     // A removal changes only the tombstone list, so it has to be part of the shape
@@ -471,7 +458,13 @@ const RULE_LABELS = Object.freeze({ blacklist: "代理黑名单", whitelist: "�
 async function addDomainRule(type, host, includeSubdomains = true) {
   const normalized = createDomainEntry(host, includeSubdomains);
   const ownKey = type === "blacklist" ? "blacklist" : "whitelist";
-  const otherKey = ownKey === "blacklist" ? "whitelist" : "blacklist";
+  if (ownKey === "whitelist") {
+    const parent = settings.blacklist.find(rule => rule.host !== normalized.host && isHostBlacklisted(normalized.host, [rule]));
+    if (parent) {
+      sendNotice(`${normalized.host} 受 ${parent.host} 的强制代理规则覆盖，未添加直连规则。请先修改上级规则。`, "warning");
+      return false;
+    }
+  }
   // Replace on the target list and drop from the other one, then let the shared
   // invariant settle any remaining overlap.
   const lists = reconcileRuleLists({
@@ -494,10 +487,8 @@ async function removeDomainRule(host, type) {
   const key = type === "blacklist" ? "blacklist" : "whitelist";
   const removed = settings[key].find((entry) => entry.host === host) ?? null;
   const nextEntries = settings[key].filter((entry) => entry.host !== host);
-  if (nextEntries.length !== settings[key].length) noteRemovals([host]);
   const restore = async () => {
     const current = settings[key].filter((entry) => entry.host !== removed.host);
-    settings.syncTombstones = (settings.syncTombstones ?? []).filter((name) => name !== removed.host);
     await commit({ [key]: [...current, removed] }, `${removed.host} 已恢复`);
     renderRules();
     renderCurrentPage();
@@ -512,10 +503,8 @@ async function clearActiveRules() {
   const removed = [...settings[key]];
   if (removed.length === 0) return;
   if (!window.confirm(describeClearRules(key, removed.length, ruleSearch))) return;
-  noteRemovals(removed.map((entry) => entry.host));
   const restore = async () => {
     const names = new Set(removed.map((entry) => entry.host));
-    settings.syncTombstones = (settings.syncTombstones ?? []).filter((name) => !names.has(name));
     const current = settings[key].filter((entry) => !names.has(entry.host));
     await commit({ [key]: [...current, ...removed] }, `${RULE_LABELS[key]}已恢复 ${removed.length} 条`);
     renderRules();
@@ -556,7 +545,7 @@ async function addManualRule() {
     return;
   }
   try {
-    await addDomainRule(activeRuleType, host, ui.ruleIncludeSubdomains.checked);
+    if (await addDomainRule(activeRuleType, host, ui.ruleIncludeSubdomains.checked) === false) return;
     ui.ruleHostInput.value = "";
   } catch (error) {
     reportRuleError(error);
@@ -657,208 +646,170 @@ let pendingRestore = null;
 
 let syncEnabled = false;
 let syncStatusText = null;
-let syncTimer = null;
-// The record last seen in the sync area. Comparing against it is what stops the
-// two surfaces (popup and settings page) from re-uploading what they just read.
-let lastSyncedShape = null;
+let syncTimer = null, reconcileTimer = null, syncEpoch = 0;
 
+function updateSyncConsent(enabled) {
+  syncEpoch++;
+  syncEnabled = enabled === true;
+  clearTimeout(syncTimer);
+  clearTimeout(reconcileTimer);
+  syncTimer = reconcileTimer = syncStatusText = null;
+}
 
-/** Reads the opt-in flag and pushes the current settings if sync is on. */
-async function uploadIfEnabled({ force = false } = {}) {
-  if (!syncEnabled) return;
-  // Adopting a synced record also writes settings, which schedules an upload. That
-  // upload would push back exactly what was just read, and on every device at once.
-  // Comparing against what we last saw in the sync area breaks the loop.
-  if (!force && lastSyncedShape && !settingsDiffer(lastSyncedShape, settings)) {
-    renderSyncPanel(ui, { enabled: true, status: syncStatusText, pendingUpload: false });
-    return;
+function syncActive(epoch) {
+  return syncEnabled && epoch === syncEpoch;
+}
+
+// A popup and an options page can be alive together. An old timer or a
+// storage read finishing after opt-out must not write or adopt cloud data.
+async function stillAuthorized(epoch) {
+  if (!syncActive(epoch)) return false;
+  const stored = await chromeCall(chrome.storage.local, "get", "settings");
+  if (!syncActive(epoch)) return false;
+  if (stored?.settings?.syncEnabled !== true) {
+    updateSyncConsent(false);
+    renderSyncPanel(ui, {enabled:false, status:null, pendingUpload:false});
+    return false;
   }
+  return true;
+}
+
+function syncMessage(text) {
+  syncStatusText = text;
+  renderSyncPanel(ui, {enabled:syncEnabled, status:text, pendingUpload:false});
+}
+
+async function uploadIfEnabled({epoch = syncEpoch, observed = null} = {}) {
+  if (!syncActive(epoch)) return false;
+  const snapshot = settings;
   try {
-    const generation = Date.now().toString(36);
-    const deviceId = chrome.runtime.id.slice(0, 8);
-    const { items } = buildSyncItems(settings, { generation, deviceId });
-
-    // Read the area first so the previous generation's chunks can be removed in the
-    // same operation. Left behind, they accumulate against the 512-item cap until
-    // every write starts failing.
+    if (!await stillAuthorized(epoch)) return false;
     const area = await chromeCall(chrome.storage.sync, "get", null);
+    if (!await stillAuthorized(epoch) || settingsDiffer(settings, snapshot)) return false;
+    const existing = readSyncState(area);
+    if (observed && (observed.ok !== existing.ok || (observed.ok && observed.meta.generation !== existing.meta.generation))) {
+      scheduleReconcile();
+      return false;
+    }
+    if (existing.ok && !isConfigured(snapshot) && isConfigured(existing.settings)) {
+      syncMessage("本机未配置代理地址，未覆盖已同步的地址。请先填写或重新同步。");
+      return false;
+    }
+    const generation = Date.now().toString(36) + crypto.randomUUID().slice(0, 8);
+    const {items} = buildSyncItems(snapshot, {generation, deviceId:chrome.runtime.id.slice(0,8)});
     const stale = staleChunkKeys(area, generation);
-    // META_KEY is written last: a reader that sees new metadata with old chunks
-    // fails the checksum and keeps its local settings, which is the safe outcome.
     await chromeCall(chrome.storage.sync, "set", items);
-    if (stale.length > 0) await chromeCall(chrome.storage.sync, "remove", stale);
-
-    lastSyncedShape = { ...settings };
-    syncStatusText = `已上传：${settings.whitelist.length + settings.blacklist.length} 条规则通过浏览器账号同步。`;
-    renderSyncPanel(ui, { enabled: true, status: syncStatusText, pendingUpload: false });
+    if (!await stillAuthorized(epoch)) return false;
+    if (stale.length) await chromeCall(chrome.storage.sync, "remove", stale);
+    if (!syncActive(epoch) || settingsDiffer(settings, snapshot)) return false;
+    syncMessage(`已上传：${snapshot.whitelist.length + snapshot.blacklist.length} 条规则通过浏览器账号同步。`);
+    return true;
   } catch (error) {
-    // A quota or rate-limit failure must not be silent: the user turned sync on and
-    // is entitled to know it is not working.
-    syncStatusText = `上传失败：${error.message}。本机设置不受影响。`;
-    renderSyncPanel(ui, { enabled: true, status: syncStatusText, pendingUpload: false });
-    sendNotice(syncStatusText, "error");
+    if (syncActive(epoch)) {
+      syncMessage(`上传失败：${error.message}。本机设置不受影响。`);
+      sendNotice(syncStatusText, "error");
+    }
+    return false;
   }
 }
 
-// A peer writing several chunks produces several storage events. Coalescing them
-// keeps one reconcile per burst instead of one per chunk.
-let reconcileTimer = null;
-
 function scheduleReconcile() {
-  if (reconcileTimer) clearTimeout(reconcileTimer);
+  if (!syncEnabled) return;
+  clearTimeout(reconcileTimer);
   reconcileTimer = setTimeout(() => {
     reconcileTimer = null;
-    void reconcileSync({ silent: true });
+    void reconcileSync();
   }, 1200);
 }
 
-/** Debounced so a burst of rule edits becomes one upload. */
 function scheduleUpload() {
   if (!syncEnabled) return;
-  renderSyncPanel(ui, { enabled: true, pendingUpload: true });
-  if (syncTimer) clearTimeout(syncTimer);
+  renderSyncPanel(ui, {enabled:true,pendingUpload:true});
+  clearTimeout(syncTimer);
+  // Read before uploading: a peer may have edited the rules during debounce.
   syncTimer = setTimeout(() => {
     syncTimer = null;
-    void uploadIfEnabled();
+    void reconcileSync();
   }, 900);
 }
 
-/**
- * Applies the synced record on startup, then decides the direction of travel.
- *
- * Local wins when the two disagree and the local record is newer than the synced
- * one: the user may have edited this device while offline or before turning sync
- * on. Otherwise the synced record is adopted, because that is what "sync" means to
- * the person who just enabled it on a second machine.
- */
-/**
- * Reconciles local settings with the sync area, then writes whichever side changed.
- *
- * There is deliberately **one** path here, not an "upload" path and an "adopt" path.
- * The previous version branched on a timestamp and, when local looked newer,
- * uploaded straight over the cloud record. Two devices that edited between uploads
- * therefore erased each other, last writer winning and the loser never told.
- *
- * Merging first makes both edits survive regardless of who wrote last. The decision
- * about *direction* still matters, but only for the handful of scalar fields, and
- * mergeSettings already resolves those by timestamp.
- */
-async function reconcileSync({ silent = true } = {}) {
-  let area;
+async function reconcileSync() {
+  const epoch = syncEpoch;
   try {
-    area = await chromeCall(chrome.storage.sync, "get", null);
-  } catch (error) {
-    syncStatusText = `无法读取浏览器同步存储：${error.message}。已改用本机设置。`;
-    renderSyncPanel(ui, { enabled: true, status: syncStatusText, pendingUpload: false });
-    return;
-  }
-
-  const cloud = readSyncState(area);
-
-  // Nothing usable in the cloud: this device becomes the source of truth.
-  if (!cloud.ok) {
-    syncStatusText = describeSyncStatus(cloud);
-    renderSyncPanel(ui, { enabled: true, status: syncStatusText, pendingUpload: false });
-    if (cloud.reason === "empty" || cloud.reason === "corrupt") {
-      await uploadIfEnabled({ force: true });
-    }
-    return;
-  }
-
-  if (!settingsDiffer(cloud.settings, settings)) {
-    lastSyncedShape = { ...settings };
-    syncStatusText = `本机与同步数据一致（最后更新 ${new Date(cloud.meta.updatedAt).toLocaleString()}）。`;
-    renderSyncPanel(ui, { enabled: true, status: syncStatusText, pendingUpload: false });
-    return;
-  }
-
-  let merged;
-  try {
-    merged = mergeSettings({ base: cloud.base, mine: settings, theirs: cloud.settings });
-  } catch (error) {
-    syncStatusText = `同步数据无法合并：${error.message}。本机设置保持不变。`;
-    renderSyncPanel(ui, { enabled: true, status: syncStatusText, pendingUpload: false });
-    return;
-  }
-
-  // Tombstones are a fallback for the case where neither side carried a base: they
-  // state deletions that a set merge cannot infer.
-  merged.whitelist = withTombstones(merged.whitelist, settings.syncTombstones);
-  merged.blacklist = withTombstones(merged.blacklist, settings.syncTombstones);
-
-  const cloudChanged = settingsDiffer(merged, cloud.settings);
-  const localChanged = settingsDiffer(merged, settings);
-
-  if (localChanged) {
-    try {
-      const settled = reconcileRuleLists({ whitelist: merged.whitelist, blacklist: merged.blacklist });
-      const whitelist = normalizeDomainEntriesStrict(settled.whitelist);
-      const blacklist = normalizeDomainEntriesStrict(settled.blacklist);
-      const adopted = {
-        ...settings,
-        ...merged,
-        whitelist,
-        blacklist,
-        // The merge base is the cloud record this device just built on - NOT the
-        // merged result. Advancing the base to the result would tell every peer
-        // "anything in the result that you lack, you deleted", which is how B's
-        // rules disappeared from A on the next reconcile.
-        syncBase: {
-          whitelist: mergeBaseShape(cloud.settings.whitelist),
-          blacklist: mergeBaseShape(cloud.settings.blacklist)
-        },
-        syncTombstones: [],
-        updatedAt: Date.now()
-      };
-      if (requiresProxyEndpoint(adopted) && !isConfigured(adopted)) {
-        await saveSettings(adopted);
-      } else if (activeMode) {
-        await applyMode(adopted.mode, adopted);
-      } else {
-        await saveSettings(adopted);
+    if (!await stillAuthorized(epoch)) return;
+    const area = await chromeCall(chrome.storage.sync, "get", null);
+    if (!await stillAuthorized(epoch)) return;
+    const cloud = readSyncState(area);
+    if (!cloud.ok) {
+      syncMessage(describeSyncStatus(cloud));
+      if (cloud.reason === "empty" && (settings.updatedAt || isConfigured(settings))) {
+        await uploadIfEnabled({epoch, observed:cloud});
       }
+      return;
+    }
+    if (!settingsDiffer(cloud.settings, settings)) {
+      syncMessage(`本机与同步数据一致（最后更新 ${new Date(cloud.meta.updatedAt).toLocaleString()}）。`);
+      return;
+    }
+    const merged = mergeSettings({base:cloud.base, mine:settings, theirs:cloud.settings});
+    const localChanged = settingsDiffer(merged, settings);
+    const cloudChanged = settingsDiffer(merged, cloud.settings);
+    if (localChanged) {
+      const settled = reconcileRuleLists({
+        whitelist:normalizeDomainEntriesStrict(merged.whitelist),
+        blacklist:normalizeDomainEntriesStrict(merged.blacklist)
+      });
+      const adopted = {
+        ...settings, ...merged, ...settled,
+        syncBase: {
+          whitelist:mergeBaseShape(cloud.settings.whitelist),
+          blacklist:mergeBaseShape(cloud.settings.blacklist)
+        }
+      };
+      if (activeMode && !(requiresProxyEndpoint(adopted) && !isConfigured(adopted))) {
+        await applyMode(adopted.mode, adopted, true);
+      } else if (!await saveSettings(adopted, true)) return;
+      if (!syncActive(epoch)) return;
       renderConnectionFields(ui, settings);
       renderModes();
       renderRules();
       renderCurrentPage();
-    } catch (error) {
-      syncStatusText = `同步数据无法应用：${error.message}。本机设置保持不变。`;
-      renderSyncPanel(ui, { enabled: true, status: syncStatusText, pendingUpload: false });
-      return;
     }
+    const total = settings.whitelist.length + settings.blacklist.length;
+    if (cloudChanged) {
+      if (!await uploadIfEnabled({epoch, observed:cloud}) || !syncActive(epoch)) return;
+      syncMessage(`已合并并上传：本机 ${total} 条规则。`);
+    } else {
+      syncMessage(`已从其他设备同步：本机现共 ${total} 条规则。`);
+    }
+  } catch (error) {
+    if (syncActive(epoch)) syncMessage(`同步失败：${error.message}。请检查设置后重试。`);
   }
-
-  const total = settings.whitelist.length + settings.blacklist.length;
-  if (cloudChanged) {
-    // Upload announces the base it merged against; uploadIfEnabled reads it from
-    // settings.syncBase, which was just set to the pre-merge cloud state above.
-    await uploadIfEnabled({ force: true });
-    syncStatusText = `已合并并上传：本机 ${total} 条规则。`;
-    renderSyncPanel(ui, { enabled: true, status: syncStatusText, pendingUpload: false });
-    if (localChanged) sendNotice(`已合并两边的改动，共 ${total} 条规则。`, "success");
-    return;
-  }
-
-  lastSyncedShape = { ...settings };
-  syncStatusText = localChanged
-    ? `已从其他设备同步：本机现共 ${total} 条规则。`
-    : `本机与同步数据一致（最后更新 ${new Date(cloud.meta.updatedAt).toLocaleString()}）。`;
-  renderSyncPanel(ui, { enabled: true, status: syncStatusText, pendingUpload: false });
-  if (localChanged && !silent) sendNotice(syncStatusText, "success");
 }
 
 async function setSyncEnabled(enabled) {
-  syncEnabled = Boolean(enabled);
-  await saveSettings({ syncEnabled });
+  const prior = syncEnabled;
+  // Disarm work immediately; enabling must first persist this explicit choice.
+  updateSyncConsent(false);
+  try {
+    const stored = await chromeCall(chrome.storage.local, "get", "settings");
+    const next = {...(stored?.settings ?? settings), syncEnabled:enabled === true};
+    await chromeCall(chrome.storage.local, "set", {settings:next});
+    settings = migrateStoredSettings(next).settings;
+    updateSyncConsent(settings.syncEnabled);
+  } catch (error) {
+    updateSyncConsent(prior);
+    renderSyncPanel(ui, {enabled:prior, status:null, pendingUpload:false});
+    throw error;
+  }
   if (!syncEnabled) {
-    syncStatusText = null;
-    renderSyncPanel(ui, { enabled: false, status: null, pendingUpload: false });
-    sendNotice("已关闭跨设备同步。之前同步的数据仍留在浏览器账号里，可在设置中说明的方式清除；本机设置不受影响。", "warning");
+    syncMessage(null);
+    sendNotice("已关闭跨设备同步。之前同步的数据仍留在浏览器账号里；本机设置不受影响。", "warning");
     return;
   }
-  renderSyncPanel(ui, { enabled: true, status: "正在检查同步数据…", pendingUpload: false });
+  syncMessage("正在检查同步数据…");
   sendNotice("已开启跨设备同步。只同步设置和域名规则，不同步浏览数据。", "success");
-  await reconcileSync({ silent: true });
+  await reconcileSync();
 }
 
 /** Reads the chosen file and previews what importing it would do. Never applies. */
@@ -920,16 +871,16 @@ async function toggleLocalBypass() {
 }
 
 async function initialize() {
+  startWatchingOtherSurface();
   try {
     await loadSettings();
     switchRuleType("whitelist");
     renderStatusPermission();
-    renderLocalBypass(ui, true);
     renderModes();
     await inspectCurrentPage();
     await readProxyState();
     switchView(activeView);
-    if (syncEnabled) await reconcileSync({ silent: true });
+    if (syncEnabled) await reconcileSync();
   } catch (error) {
     sendNotice(`插件初始化失败：${error.message}`, "error");
   }
@@ -1070,7 +1021,7 @@ async function initialize() {
   ui.syncNow.addEventListener("click", () => {
     // Explicit user action: upload even if the shapes look equal, because the user
     // may be repairing a sync area they cleared or corrupted.
-    void uploadIfEnabled({ force: true });
+    void uploadIfEnabled();
   });
   ui.exportBackup.addEventListener("click", exportBackup);
   ui.importBackup.addEventListener("click", () => ui.importBackupFile.click());
@@ -1127,7 +1078,6 @@ async function initialize() {
   });
 
   chrome.proxy.settings.onChange.addListener(() => { void readProxyState(); });
-  startWatchingOtherSurface();
 }
 
 /**
@@ -1142,10 +1092,7 @@ async function initialize() {
  */
 function startWatchingOtherSurface() {
   chrome.storage.onChanged.addListener((changes, areaName) => {
-    // The sync area changing means another device wrote, or this one did a moment
-    // ago. Re-rendering storage here would be wrong - it needs a merge, not a
-    // render - so the handler only updates the status line. Pulling on every event
-    // would also mean a reconcile per keystroke on a peer.
+    // Coalesce chunk-level notifications before reading and merging.
     if (areaName === "sync") {
       if (syncEnabled) scheduleReconcile();
       return;
@@ -1162,6 +1109,10 @@ function startWatchingOtherSurface() {
       return;
     }
     settings = migrated;
+    if (syncEnabled !== migrated.syncEnabled) {
+      updateSyncConsent(migrated.syncEnabled);
+      renderSyncPanel(ui, {enabled:syncEnabled, status:null, pendingUpload:false});
+    }
     renderModes();
     renderConnectionFields(ui, settings);
     renderRules();

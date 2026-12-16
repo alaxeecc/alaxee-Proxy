@@ -761,6 +761,7 @@ export function renderStatusPermission(ui, granted) {
 
 /** Fills the connection fields from saved settings. */
 export function renderConnectionFields(ui, settings) {
+  renderLocalBypass(ui, settings.localBypass !== false);
   ui.host.value = settings.host;
   ui.port.value = settings.port;
   ui.scheme.value = settings.scheme;

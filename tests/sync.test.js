@@ -21,6 +21,7 @@ import {
   mergeSettings,
   readSyncState,
   removedHosts,
+  ruleChanges,
   settingsDiffer,
   syncDirection,
   staleChunkKeys,
@@ -393,4 +394,51 @@ test("sync preserves failover endpoints and opt-in direct fallback", () => {
   const merged = mergeSettings({ base: null, mine: { ...SETTINGS, updatedAt: 1 }, theirs: { ...remote, updatedAt: 2 } });
   assert.deepEqual(merged.failoverEndpoints, original.failoverEndpoints);
   assert.equal(merged.failoverDirect, true);
+});
+
+
+test('fresh opt-in preserves a cloud endpoint, rules and original edit time', () => {
+  const source = {...SETTINGS, mode:'direct', updatedAt:12345, syncBase:{whitelist:SETTINGS.whitelist, blacklist:SETTINGS.blacklist}};
+  const cloud = readSyncState(roundTrip(source).area);
+  assert.equal(cloud.settings.updatedAt,12345);
+  const blank = {...SETTINGS,host:'',port:'',mode:'proxy',whitelist:[],blacklist:[],updatedAt:0};
+  const merged = mergeSettings({base:cloud.base,mine:blank,theirs:cloud.settings});
+  assert.equal(merged.host,source.host); assert.equal(merged.port,source.port);
+  assert.equal(merged.mode,'direct'); assert.equal(merged.updatedAt,12345);
+  assert.deepEqual(merged.whitelist,source.whitelist);
+  assert.deepEqual(merged.blacklist,source.blacklist);
+  assert.equal(settingsDiffer(merged,cloud.settings),false);
+});
+
+test('a remote deletion survives unrelated edits but not an explicit newer re-add', () => {
+  const host='removed.example';
+  const first={...SETTINGS,whitelist:[R(host)],updatedAt:10};
+  const remove={...first,whitelist:[],updatedAt:20};
+  const deleted={...remove,...ruleChanges(first,remove,20)};
+  const peer={...first,updatedAt:30,port:'8090'};
+  const cloud=readSyncState(roundTrip(deleted).area).settings;
+  for (const [mine,theirs] of [[peer,cloud],[cloud,peer]]) {
+    const merged=mergeSettings({base:null,mine,theirs});
+    assert.deepEqual(merged.whitelist,[]);
+    assert.deepEqual(merged.syncTombstones,[host]);
+  }
+  const next={...deleted,whitelist:[R(host)],updatedAt:40};
+  const readded={...next,...ruleChanges(deleted,next,40)};
+  assert.deepEqual(readded.syncTombstones,[]);
+  for (const [mine,theirs] of [[readded,cloud],[cloud,readded]]) {
+    const merged=mergeSettings({base:{whitelist:[R(host)]},mine,theirs});
+    assert.deepEqual(merged.whitelist,[R(host)]);
+    assert.deepEqual(merged.syncTombstones,[]);
+    assert.equal(merged.syncRuleEdits[host],40);
+  }
+});
+
+test('legacy cloud timestamps and explicit zero are distinguished', () => {
+  const {area}=roundTrip({...SETTINGS,updatedAt:0});
+  assert.equal(readSyncState(area).settings.updatedAt,0);
+  const data=JSON.parse(area[chunkKey('g1',0)]);
+  delete data.updatedAt;
+  const raw=JSON.stringify(data);
+  area[chunkKey('g1',0)]=raw;area[META_KEY].checksum=checksum(raw);
+  assert.equal(readSyncState(area).settings.updatedAt,Date.parse(area[META_KEY].updatedAt));
 });

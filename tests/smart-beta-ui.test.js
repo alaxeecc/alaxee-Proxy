@@ -280,7 +280,7 @@ test('long evaluation is opt-in, session-bound and cancellable without applying 
     const button=byText(compare,'开始多时段评估（约两小时）'),cancel=byText(compare,'停止多时段评估');
     target.value='https://safe.example/';button.click();assert.equal(messages.filter(m=>m.type==='SMART_BETA_EVALUATE_WINDOW').length,0);
     consent.checked=true;button.click();
-    const event=messages.find(m=>m.type==='SMART_BETA_EVALUATE_WINDOW');assert.deepEqual(event,{type:'SMART_BETA_EVALUATE_WINDOW',targets:['https://safe.example/'],consent:true,epoch:'session-a'});
+    const event=messages.find(m=>m.type==='SMART_BETA_EVALUATE_WINDOW');assert.equal(typeof event.owner,'string');assert.deepEqual(event,{type:'SMART_BETA_EVALUATE_WINDOW',owner:event.owner,targets:['https://safe.example/'],consent:true,epoch:'session-a'});
     assert.equal(target.disabled,true);assert.equal(cancel.hidden,false);cancel.click();
     assert.ok(messages.some(m=>m.type==='SMART_BETA_COMPARE_CANCEL'));assert.ok(!messages.some(m=>m.type==='SMART_BETA_APPLY_COMPARISON'));
     finish({status:'completed',results:[{target:1,proxy:[100,100,100],direct:[100,100,100]}]});hide();
@@ -398,4 +398,50 @@ test('failed preference write restores prior choice and reports the error',()=>{
     checkbox.checked=true;checkbox.dispatch('change');assert.equal(checkbox.checked,false);
     assert.match(find(root,x=>x.id==='smart-beta-statusline').textContent,/保存选项未能记住/);
   }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
+});
+
+
+test('a passive popup cannot cancel another evaluation and tracks local opt-out',()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval};
+  try {
+    globalThis.document={createElement:tag=>new Element(tag)};
+    const listeners={};globalThis.window={addEventListener:(name,fn)=>{listeners[name]=fn;}};
+    globalThis.setInterval=()=>1;globalThis.clearInterval=()=>{};
+    let changed;const sent=[];
+    const api={storage:{onChanged:{addListener(fn){changed=fn;},removeListener(){changed=null;}},local:{get(key,cb){cb({[key]:true});}}},
+      runtime:{sendMessage(m,done){sent.push(m);done({status:'active',comparing:true,evaluationEpoch:'other'});}}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);
+    const check=find(byClass(mount,'smart-beta-memory-row'),x=>x.tagName==='input');
+    assert.equal(check.checked,true);
+    changed({smartBetaSaveLearningPreference:{newValue:false}},'local');
+    assert.equal(check.checked,false);
+    listeners.pagehide();
+    assert.equal(changed,null);
+    assert.ok(!sent.some(m=>m.type==='SMART_BETA_COMPARE_CANCEL'));
+  } finally {Object.assign(globalThis,saved);}
+});
+
+test('completed multi-window results are invalidated by changing address or session',async()=>{
+  const saved={document:globalThis.document,window:globalThis.window,setInterval:globalThis.setInterval,clearInterval:globalThis.clearInterval,setTimeout:globalThis.setTimeout,clearTimeout:globalThis.clearTimeout};
+  const clock=Object.getOwnPropertyDescriptor(globalThis,'performance');
+  try {
+    let at=5000,runNext,refresh,epoch='initial';
+    Object.defineProperty(globalThis,'performance',{value:{now:()=>at},configurable:true});
+    globalThis.document={createElement:tag=>new Element(tag),documentElement:{classList:{contains:()=>true}}};
+    globalThis.window={addEventListener:()=>{}};globalThis.setInterval=fn=>{refresh=fn;return 1;};globalThis.clearInterval=()=>{};
+    globalThis.setTimeout=fn=>{runNext=fn;return 1;};globalThis.clearTimeout=()=>{};
+    const api={runtime:{sendMessage(m,done){if(m.type==='SMART_BETA_EVALUATE_WINDOW')return done({status:'completed',results:[{target:1,proxy:[600,600,600],direct:[100,100,100]}]});done({status:'active',evaluationEpoch:epoch});}}};
+    const mount=new Element('div');mountSmartBetaPanel(mount,api);
+    const panel=byClass(mount,'smart-beta-compare'),input=find(panel,x=>x.tagName==='textarea');
+    const result=byText(panel,'尚未开始多时段评估。');
+    for(const reason of ['input','session']) {
+      input.value='https://one.example/';find(panel,x=>x.tagName==='input').checked=true;
+      byText(panel,'开始多时段评估（约两小时）').click();
+      await new Promise(resolve=>setImmediate(resolve));
+      for(let i=0;i<4;i++) {at+=1800000;runNext();await new Promise(resolve=>setImmediate(resolve));}
+      assert.match(result.textContent,/地址 1/);
+      if(reason==='input'){input.value='https://two.example/';input.dispatch('input');}else{epoch='replacement';refresh();}
+      assert.doesNotMatch(result.textContent,/地址 1/);
+    }
+  } finally {Object.assign(globalThis,saved);Object.defineProperty(globalThis,'performance',clock);}
 });

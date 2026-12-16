@@ -71,6 +71,7 @@ export function checksum(text) {
 export function buildSyncItems(settings, { generation = Date.now().toString(36), deviceId = "unknown" } = {}) {
   // Reading the workspace state is the caller's job; this function only shapes it.
   const payload = JSON.stringify({
+    updatedAt: editTime(settings.updatedAt),
     mode: settings.mode,
     scheme: settings.scheme,
     host: settings.host,
@@ -84,7 +85,8 @@ export function buildSyncItems(settings, { generation = Date.now().toString(36),
     // The record both sides last agreed on, plus removals, travel with the payload
     // so any device can merge instead of overwriting. See mergeSettings().
     base: settings.syncBase ?? null,
-    tombstones: settings.syncTombstones ?? []
+    tombstones: settings.syncTombstones ?? [],
+    ruleEdits: ruleEdits(settings)
   });
 
   const chunks = [];
@@ -161,7 +163,7 @@ export function readSyncState(syncArea) {
   } catch {
     return { ok: false, reason: "corrupt" };
   }
-  if (!parsed || typeof parsed !== "object") return { ok: false, reason: "corrupt" };
+  if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.whitelist) || !Array.isArray(parsed.blacklist) || (parsed.tombstones != null && !Array.isArray(parsed.tombstones))) return { ok: false, reason: "corrupt" };
 
   // Rules are not validated here - that needs the core normaliser and the caller
   // has it. Passing them through keeps this module free of routing knowledge.
@@ -171,6 +173,10 @@ export function readSyncState(syncArea) {
     base: parsed.base && typeof parsed.base === "object" ? parsed.base : null,
     tombstones: Array.isArray(parsed.tombstones) ? parsed.tombstones.map(String) : [],
     settings: {
+      // Legacy payloads only carried the time of the last upload in meta.
+      updatedAt: Object.hasOwn(parsed, "updatedAt") ? editTime(parsed.updatedAt) : editTime(Date.parse(meta.updatedAt)),
+      syncTombstones: Array.isArray(parsed.tombstones) ? parsed.tombstones.map(String) : [],
+      syncRuleEdits: ruleEdits({...parsed, syncRuleEdits:parsed.ruleEdits, syncTombstones:parsed.tombstones}),
       mode: parsed.mode === "direct" ? "direct" : "proxy",
       scheme: parsed.scheme === "http" ? "http" : "socks5",
       host: String(parsed.host ?? ""),
@@ -197,6 +203,8 @@ export function settingsDiffer(a, b) {
     failoverDirect: value.failoverDirect === true,
     includeSubdomains: value.includeSubdomains !== false,
     localBypass: value.localBypass !== false,
+    deleted: [...(value.syncTombstones ?? [])].sort(),
+    ruleEdits: ruleEdits(value),
     whitelist: value.whitelist.map(({ host, includeSubdomains }) => ({ host, includeSubdomains })),
     blacklist: value.blacklist.map(({ host, includeSubdomains }) => ({ host, includeSubdomains }))
   });
@@ -339,6 +347,37 @@ export function mergeRuleList(base = [], mine = [], theirs = []) {
   return merged;
 }
 
+function editTime(value) {
+  return Number.isSafeInteger(value) && value > 0 ? value : 0;
+}
+
+// Keep per-host edits outside of normalized PAC rules. Only addresses already
+// in the rule lists or deletion set are allowed into the sync payload.
+function ruleEdits(settings) {
+  const edits = settings.syncRuleEdits;
+  if (!edits || typeof edits !== 'object') return {};
+  const names = new Set([...(settings.whitelist ?? []), ...(settings.blacklist ?? [])].map(ruleKey));
+  for (const key of settings.syncTombstones ?? []) names.add(key);
+  return Object.fromEntries(Object.keys(edits).sort().filter(key => names.has(key) && editTime(edits[key]))
+    .map(key => [key, edits[key]]));
+}
+
+// Date a rule change only when the user edits it. A sync toggle or an edit
+// to a different rule must not promote stale data over a peer's deletion.
+export function ruleChanges(previous, next, now) {
+  const entries = value => new Map(['whitelist', 'blacklist'].flatMap(list =>
+    value[list].map(entry => [ruleKey(entry), `${list}:${entry.includeSubdomains}`])));
+  const prior = entries(previous), current = entries(next);
+  const dead = new Set(previous.syncTombstones ?? []);
+  const edits = ruleEdits(previous);
+  for (const key of new Set([...prior.keys(), ...current.keys()])) {
+    if (prior.get(key) !== current.get(key)) edits[key] = now;
+    if (current.has(key)) dead.delete(key);
+    else dead.add(key);
+  }
+  return {syncTombstones:[...dead].sort(), syncRuleEdits:edits};
+}
+
 /**
  * Merges a whole settings record.
  *
@@ -349,11 +388,32 @@ export function mergeRuleList(base = [], mine = [], theirs = []) {
  * @param {{base: object|null, mine: object, theirs: object}} input
  */
 export function mergeSettings({ base, mine, theirs }) {
-  const mineNewer = (Number(mine?.updatedAt) || 0) >= (Number(theirs?.updatedAt) || 0);
-  const newer = mineNewer ? mine : theirs;
-
-  let whitelist = mergeRuleList(base?.whitelist ?? [], mine.whitelist ?? [], theirs.whitelist ?? []);
-  let blacklist = mergeRuleList(base?.blacklist ?? [], mine.blacklist ?? [], theirs.blacklist ?? []);
+  const mineAt = editTime(mine.updatedAt), theirsAt = editTime(theirs.updatedAt);
+  const newer = mineAt > theirsAt ? mine : theirs;
+  // A blank device cannot erase an existing proxy endpoint, even on a tie.
+  const hasEndpoint = value => Boolean(typeof value.host === "string" && value.host.trim() && Number.isInteger(Number(value.port)) && Number(value.port) > 0 && Number(value.port) <= 65535);
+  const endpoint = hasEndpoint(newer) ? newer : hasEndpoint(theirs) ? theirs : hasEndpoint(mine) ? mine : newer;
+  const stamps = [ruleEdits(mine), ruleEdits(theirs)];
+  const deleted = [new Set(mine.syncTombstones ?? []), new Set(theirs.syncTombstones ?? [])];
+  const edits = new Map(), dead = new Set();
+  for (const [i, side] of [mine, theirs].entries()) {
+    const present = new Set([...side.whitelist, ...side.blacklist].map(ruleKey));
+    for (const name of deleted[i]) {
+      if (present.has(name)) continue;
+      const removed = stamps[i][name] || editTime(side.updatedAt);
+      if ((stamps[1-i][name] || 0) <= removed) dead.add(name);
+    }
+    for (const [host, at] of Object.entries(stamps[i])) edits.set(host, Math.max(edits.get(host) || 0, at));
+  }
+  const merge = list => {
+    const dated = (side, i) => side[list].filter(entry => !dead.has(ruleKey(entry)))
+      .map(entry => ({...entry, updatedAt:stamps[i][ruleKey(entry)] || ruleStamp(entry)}));
+    // A fresh install has never seen the cloud base. Its empty list isn't a deletion.
+    const shared = (base?.[list] ?? []).filter(entry => !edits.has(ruleKey(entry)) && mineAt && theirsAt);
+    return mergeRuleList(shared, dated(mine, 0), dated(theirs, 1));
+  };
+  let whitelist = merge('whitelist');
+  const blacklist = merge('blacklist');
 
   // A host on both lists is a conflict the merge cannot resolve by rules alone.
   // Routing already resolves it (blacklist wins), so the merge matches routing and
@@ -363,16 +423,18 @@ export function mergeSettings({ base, mine, theirs }) {
 
   return {
     mode: newer.mode,
-    scheme: newer.scheme,
-    host: newer.host,
-    port: newer.port,
-    failoverEndpoints: newer.failoverEndpoints ?? [],
-    failoverDirect: newer.failoverDirect === true,
+    scheme: endpoint.scheme,
+    host: endpoint.host,
+    port: endpoint.port,
+    failoverEndpoints: endpoint.failoverEndpoints ?? [],
+    failoverDirect: endpoint.failoverDirect === true,
     includeSubdomains: newer.includeSubdomains !== false,
     localBypass: newer.localBypass !== false,
     whitelist,
     blacklist,
-    updatedAt: Math.max(Number(mine?.updatedAt) || 0, Number(theirs?.updatedAt) || 0)
+    syncTombstones: [...dead].sort(),
+    syncRuleEdits: Object.fromEntries(edits),
+    updatedAt: Math.max(mineAt, theirsAt)
   };
 }
 

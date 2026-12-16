@@ -6,18 +6,29 @@ import {buildChromeProxyConfig} from '../src/core.js';
 function setup({granted=false,mode='proxy',saveFails=false}={}) {
   let settings={mode,scheme:'http',host:'127.0.0.1',port:'7890',whitelist:[],blacklist:[]};
   let proxy=buildChromeProxyConfig(settings), session={},permission=granted, integration, control='controlled_by_this_extension', writeFails=false, permissionCallback=null, permissionRequests=0;
-  const events={};
+  const events={},local={},changes=new Set();
   for(const name of ['onBeforeRequest','onHeadersReceived','onBeforeRedirect','onCompleted','onErrorOccurred']) {
     const listeners=new Set();events[name]={addListener(fn){listeners.add(fn);},removeListener(fn){listeners.delete(fn);},emit(d){for(const fn of listeners)fn(d);},get size(){return listeners.size;}};
   }
   const api={webRequest:events,proxy:{settings:{async get(){return {levelOfControl:control,value:structuredClone(proxy)};},
     async set({value}){if(writeFails)throw Error('proxy write blocked');proxy=structuredClone(value);integration?.proxyChanged();}}},
-    storage:{local:{async get(){return {settings};},async set(value){if(saveFails)throw Error('storage failed');settings=structuredClone(value.settings);}},session:{async get(key){return {[key]:structuredClone(session[key])};},async set(value){session={...session,...structuredClone(value)};},async remove(key){delete session[key];}}},
+    storage:{onChanged:{addListener(fn){changes.add(fn);}},local:{
+      async get(key){return key==='settings'?{settings}:{[key]:structuredClone(local[key])};},
+      async set(value){
+        if(saveFails)throw Error('storage failed');
+        if(value.settings)settings=structuredClone(value.settings);
+        for(const [k,v] of Object.entries(value)) {
+          if(k!=='settings')local[k]=structuredClone(v);
+          for(const fn of changes)fn({[k]:{newValue:v}},'local');
+        }
+      },
+      async remove(key){delete local[key];}
+    },session:{async get(key){return {[key]:structuredClone(session[key])};},async set(value){session={...session,...structuredClone(value)};},async remove(key){delete session[key];}}},
     permissions:{async contains(){return permission;},request(_spec,callback){permissionRequests++;permissionCallback=callback;}},tabs:{async get(id){return {id,incognito:id!==1};}}};
   integration=setupSmartBeta(api);
   // A reboot builds a fresh adapter over the same fake storage and proxy: the
   // runtime memory of an MV3 worker restart is lost, the stores survive.
-  return {api,events,get integration(){return integration;},reboot(){integration=setupSmartBeta(api);return integration;},get settings(){return settings;},set control(v){control=v;},set writeFails(v){writeFails=v;},get proxy(){return proxy;},set proxy(v){proxy=v;},grant(){permission=true;},deny(){permission=false;},decidePermission(granted){permission=granted;const callback=permissionCallback;permissionCallback=null;callback(granted);},get permissionRequests(){return permissionRequests;},get session(){return session;}};
+  return {api,events,local,get integration(){return integration;},reboot(){integration=setupSmartBeta(api);return integration;},get settings(){return settings;},set control(v){control=v;},set writeFails(v){writeFails=v;},get proxy(){return proxy;},set proxy(v){proxy=v;},grant(){permission=true;},deny(){permission=false;},decidePermission(granted){permission=granted;const callback=permissionCallback;permissionCallback=null;callback(granted);},get permissionRequests(){return permissionRequests;},get session(){return session;}};
 }
 const event={url:'https://route.example/a?secret=1',method:'GET',tabId:1,type:'image',requestId:'1',timeStamp:100};
 function delay(){return new Promise(resolve=>setImmediate(resolve));}
@@ -341,4 +352,65 @@ test('callback API errors fail closed without starting the proxy',async()=>{
   const request=f.integration.requestStart({consent:true,directTrialConsent:true});f.decidePermission(true);
   assert.equal((await request).status,'permission-denied');
   assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).status,'off');assert.deepEqual(f.proxy,before);
+});
+
+
+test('browser restart after a comparison restores only the matching extension-owned value',async()=>{
+  const key='smartBetaComparisonRecovery';
+  for (const mode of ['interrupted','different-owner','different-config','clean']) {
+    const f=setup({granted:true});
+    const baseline=structuredClone(f.proxy);
+    await f.integration.handle({type:'SMART_BETA_START',consent:true,directTrialConsent:true});
+    const original=globalThis.fetch;
+    let marker,temporary;
+    try {
+      globalThis.fetch=async()=>{
+        if(f.proxy.mode==='direct'){
+          marker=structuredClone(f.local[key]);temporary=structuredClone(f.proxy);
+        }
+        return new Response('ok');
+      };
+      const result=await f.integration.handle({type:'SMART_BETA_COMPARE',owner:'tab',targets:['https://sample.example/'],consent:true});
+      assert.equal(result.status,'completed');
+    } finally {globalThis.fetch=original;}
+    assert.ok(marker && temporary);
+    assert.deepEqual(Object.keys(marker).sort(),['base','from','to','version']);
+    assert.doesNotMatch(JSON.stringify(marker),/sample|PAC|127[.]0/);
+    assert.equal(f.local[key],undefined);
+    for(const k of Object.keys(f.session))delete f.session[k];
+    if(mode!=='clean')f.local[key]=marker;
+    f.proxy=mode==='different-config'?{mode:'pac_script',pacScript:{data:'other',mandatory:true}}:temporary;
+    if(mode==='different-owner')f.control='controlled_by_other_extensions';
+    const before=structuredClone(f.proxy);
+    f.reboot();
+    const state=await f.integration.handle({type:'SMART_BETA_STATUS'});
+    if(mode==='interrupted') {
+      assert.equal(state.status,'off');assert.deepEqual(f.proxy,baseline);assert.equal(f.local[key],undefined);
+    } else {
+      assert.deepEqual(f.proxy,before);
+      assert.equal(state.status,mode==='clean'?'off':'recovery-required');
+    }
+  }
+});
+
+test('a stale popup cannot opt another window back into local learning or sync',async()=>{
+  const f=setup({granted:true});
+  const key='smartBetaSaveLearningPreference';
+  await f.api.storage.local.set({[key]:false});
+  const start={type:'SMART_BETA_START',consent:true,directTrialConsent:true,saveLearning:true};
+  assert.equal((await f.integration.handle(start)).status,'started');
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).memoryEnabled,false);
+  await f.integration.handle({type:'SMART_BETA_STOP'});
+  await f.api.storage.local.set({[key]:true});
+  await f.integration.handle(start);
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).memoryEnabled,true);
+  await f.api.storage.local.set({[key]:false});
+  assert.equal((await f.integration.handle({type:'SMART_BETA_STATUS'})).memoryEnabled,false);
+  await f.integration.handle({type:'SMART_BETA_STOP'});
+  const change={type:'MANUAL_PROXY_WRITE',settings:{...f.settings,syncEnabled:true,mode:'direct'},value:{mode:'direct'}};
+  const before=structuredClone(f.proxy);
+  assert.equal((await f.integration.handle({...change,fromSync:true})).status,'cancelled');
+  assert.deepEqual(f.proxy,before);
+  assert.equal((await f.integration.handle(change)).status,'applied');
+  assert.equal(f.settings.syncEnabled,false);
 });

@@ -3,30 +3,90 @@ import {createSmartBetaRuntime} from './smart-beta-runtime.js';
 import {createSmartBetaWriter} from './smart-beta-writer.js';
 import {migrateStoredSettings,buildChromeProxyConfig,proxyConfigEquals,smartIconState} from './core.js';
 
+const RECOVERY='smartBetaComparisonRecovery';
+const SAVE_PREF='smartBetaSaveLearningPreference';
 const JOURNAL='smartBetaSessionJournal';
 const SESSION='smartBetaSession';
 const LEARNING='smartBetaLocalLearning';
 const PERMISSIONS={permissions:['webRequest'],origins:['<all_urls>']};
 const FILTER={urls:['http://*/*','https://*/*']};
 
+// Only fingerprints of configurations the extension itself wrote survive
+// browser exit. Do not persist test URLs, PAC text or learning history here.
+async function configHash(value) {
+  const data=value?.mode==='direct' ? 'direct' : value?.mode==='pac_script' &&
+    value.pacScript?.mandatory===true && typeof value.pacScript?.data==='string' &&
+    value.pacScript.url===undefined ? 'pac:'+value.pacScript.data : null;
+  if(!data) return null;
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(data));
+  return Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
+}
+
 export function setupSmartBeta(api) {
+  const local=api.storage.local;
+  const readSettings=async()=>migrateStoredSettings((await local.get('settings'))?.settings).settings;
+  const readProxy=()=>api.proxy.settings.get({incognito:false});
+  const writeProxy=value=>api.proxy.settings.set({scope:'regular',value});
+  const savingAllowed=async()=>{
+    try {return (await local.get(SAVE_PREF))?.[SAVE_PREF]===true;} catch {return false;}
+  };
+  let marked=null;
+  async function endComparison() {
+    if(marked || (marked===null && (await local.get(RECOVERY))?.[RECOVERY]!=null)) {
+      await local.remove(RECOVERY);
+      marked=false;
+    }
+  }
+  async function markComparison(baseline,previous,next) {
+    const hashes=await Promise.all([baseline,previous,next].map(configHash));
+    if(hashes.some(hash=>!hash))throw new Error('invalid comparison proxy');
+    const [base,from,to]=hashes;
+    await local.set({[RECOVERY]:{version:1,base,from,to}});
+    marked=true;
+  }
+  async function recoverComparison() {
+    const mark=(await local.get(RECOVERY))?.[RECOVERY];
+    if(mark==null){marked=false;return {status:'nothing'};}
+    marked=true;
+    if(mark.version!==1 || ![mark.base,mark.from,mark.to].every(x=>typeof x==='string' && /^[0-9a-f]{64}$/.test(x)))return {status:'conflict'};
+    const settings=await readSettings();
+    if(settings.mode!=='proxy')return {status:'conflict'};
+    let baseline;
+    try {baseline=buildChromeProxyConfig(settings);}catch{return {status:'conflict'};}
+    if(await configHash(baseline)!==mark.base)return {status:'conflict'};
+    const current=await readProxy();
+    if(current?.levelOfControl!=='controlled_by_this_extension')return {status:'conflict'};
+    if(!proxyConfigEquals(current.value,baseline)) {
+      const actual=await configHash(current.value);
+      if(!actual || (actual!==mark.from && actual!==mark.to))return {status:'conflict'};
+      const check=await readProxy();
+      if(check?.levelOfControl!=='controlled_by_this_extension' || !proxyConfigEquals(check.value,current.value))return {status:'conflict'};
+      await writeProxy(baseline);
+      const restored=await readProxy();
+      if(restored?.levelOfControl!=='controlled_by_this_extension' || !proxyConfigEquals(restored.value,baseline))return {status:'unconfirmed'};
+    }
+    await endComparison();
+    return {status:'restored'};
+  }
   const writer=createSmartBetaWriter({
-    readProxy:()=>api.proxy.settings.get({incognito:false}),
-    writeProxy:value=>api.proxy.settings.set({scope:'regular',value}),
+    readProxy,writeProxy,recoverComparison,markComparison,endComparison,
     readJournal:async()=> (await api.storage.session.get(JOURNAL))[JOURNAL] ?? null,
     writeJournal:value=>api.storage.session.set({[JOURNAL]:value}),
-    clearJournal:()=>api.storage.session.remove(JOURNAL)
+    clearJournal:async()=>{await endComparison();await api.storage.session.remove(JOURNAL);}
   });
   let attached=false;
   const runtime=createSmartBetaRuntime({writer,
-    readSettings:async()=>migrateStoredSettings((await api.storage.local.get('settings'))?.settings).settings,
-    learningStore:{read:async()=>(await api.storage.local.get(LEARNING))?.[LEARNING]??null,write:value=>api.storage.local.set({[LEARNING]:value}),clear:()=>api.storage.local.remove(LEARNING)},
+    readSettings,
+    learningStore:{allowed:savingAllowed,read:async()=>(await api.storage.local.get(LEARNING))?.[LEARNING]??null,write:value=>api.storage.local.set({[LEARNING]:value}),clear:()=>api.storage.local.remove(LEARNING)},
     // Session snapshot: resumes the trial after a background-worker restart in
     // the same browser session. Session storage dies with the browser; this is
     // deliberately not a cross-restart restore.
     sessionStore:{read:async()=>(await api.storage.session.get(SESSION))[SESSION]??null,write:value=>api.storage.session.set({[SESSION]:value}),clear:()=>api.storage.session.remove(SESSION)},
     hasPermissions:async()=>attached && await api.permissions.contains(PERMISSIONS),
     isRegularTab:async id=>{try {const tab=await api.tabs.get(id);return tab?.id===id && tab.incognito===false;}catch{return false;}}
+  });
+  api.storage.onChanged?.addListener((changes,area)=>{
+    if(area==='local' && changes[SAVE_PREF] && changes[SAVE_PREF].newValue!==true)runtime.revokeSaving();
   });
   // Register synchronously at worker startup when permission is already present;
   // register again upon permission grant. Edge may still produce no events after
@@ -112,10 +172,10 @@ export function setupSmartBeta(api) {
         } catch {return {status:'failed'};}
       }
       case 'SMART_BETA_CLEAR_LEARNING': return runtime.clearSavedLearning();
-      case 'SMART_BETA_COMPARE': return runtime.compare({targets:message.targets,consent:message.consent});
-      case 'SMART_BETA_EVALUATE_WINDOW': return runtime.compare({targets:message.targets,consent:message.consent,evaluationOnly:true,epoch:message.epoch});
+      case 'SMART_BETA_COMPARE': return runtime.compare({owner:message.owner,targets:message.targets,consent:message.consent});
+      case 'SMART_BETA_EVALUATE_WINDOW': return runtime.compare({owner:message.owner,targets:message.targets,consent:message.consent,evaluationOnly:true,epoch:message.epoch});
       case 'SMART_BETA_APPLY_COMPARISON': return runtime.applyRecommendation({target:message.target,comparisonId:message.comparisonId,consent:message.consent===true});
-      case 'SMART_BETA_COMPARE_CANCEL': return runtime.cancelComparison();
+      case 'SMART_BETA_COMPARE_CANCEL': return runtime.cancelComparison(message.owner);
       case 'MANUAL_PROXY_WRITE': {
         // The popup supplies the exact settings behind the requested browser value.
         // Reject malformed or mismatched pairs before touching either store.
@@ -124,7 +184,13 @@ export function setupSmartBeta(api) {
         try {if(!proxyConfigEquals(buildChromeProxyConfig(candidate),message.value))return {status:'invalid-settings'};}
         catch{return {status:'invalid-settings'};}
         const saved=structuredClone(candidate);
-        return runtime.manual(message.value,()=>api.storage.local.set({settings:saved}));
+        const syncActive=async()=> (await local.get('settings'))?.settings?.syncEnabled===true;
+        if(message.fromSync===true && !await syncActive())return {status:'cancelled'};
+        return runtime.manual(message.value,async()=>{
+          saved.syncEnabled=await syncActive();
+          if(message.fromSync===true && !saved.syncEnabled)throw new Error('sync disabled');
+          await local.set({settings:saved});
+        },message.fromSync===true ? syncActive : null);
       }
       default: return null;
     }

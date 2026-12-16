@@ -80,6 +80,10 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   memoryConsent.disabled=!preferenceReady;
   let comparePending=false, cancelPending=false, resultShown=false, compareSequence=0;
   let evaluationRunner=null,evaluationEpoch=null,currentEvaluationEpoch=null;
+  let manualOwner=null, preferenceRevision=0;
+  function resetEvaluationResult() {
+    evaluationResult.textContent='尚未开始多时段评估。';
+  }
   const send=(message,done)=>{try {api.runtime.sendMessage(message,result=>{const error=api.runtime.lastError;done(error ? null : result);});}catch{done(null);}};
   function display(result){const status=result?.status;
     const summaryLabels={off:'未开启',active:'试用中',starting:'开启中',stopping:'停止中',recovering:'恢复检查中','recovery-required':'需检查设置'};
@@ -89,7 +93,11 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     panel.className='smart-beta-panel'+(status==='active'?' is-active':'');
     currentEvaluationEpoch=status==='active' && typeof result?.evaluationEpoch==='string'?result.evaluationEpoch:null;
     if(evaluationRunner?.running && (status!=='active' || currentEvaluationEpoch!==evaluationEpoch)) evaluationRunner.cancel();
+    if(evaluationEpoch && currentEvaluationEpoch!==evaluationEpoch) {
+      resetEvaluationResult();evaluationEpoch=null;
+    }
     if(lastStatus==='active' && status!=='active'){
+      manualOwner=null;
       compareSequence++;comparePending=false;cancelPending=false;resultShown=false;compareConsent.checked=false;
       compareResult.textContent='先开启智能试用并确保普通代理可用，再手动开始测试。';
     }
@@ -144,7 +152,7 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     }
     const evaluating=evaluationRunner?.running===true;
     const comparing=comparePending || result?.comparing===true || evaluating;
-    const manualComparing=!evaluating && (comparePending || result?.comparing===true);
+    const manualComparing=!evaluating && comparePending;
     compareButton.disabled=busy || status!=='active' || comparing;cancelButton.disabled=!manualComparing || cancelPending;
     compareButton.hidden=comparing;cancelButton.hidden=!manualComparing;
     targets.disabled=comparing;compareConsent.disabled=comparing;
@@ -154,8 +162,19 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   // Persist only this opt-out/opt-in choice, never browsing data here. Wait for
   // it before starting so a previously disabled preference cannot flash on.
   const preferenceKey='smartBetaSaveLearningPreference';
+  function preferenceChanged(changes,area) {
+    if(!alive || area!=='local' || !changes[preferenceKey])return;
+    preferenceRevision++;
+    preferenceValue=changes[preferenceKey].newValue===true;
+    memoryConsent.checked=preferenceValue;
+    preferenceReady=true;
+    memoryConsent.disabled=busy;
+  }
   if(api.storage?.local) {
+    api.storage.onChanged?.addListener(preferenceChanged);
+    const initialRevision=preferenceRevision;
     try {api.storage.local.get(preferenceKey,items=>{
+      if(!alive || initialRevision!==preferenceRevision)return;
       if(api.runtime.lastError){memoryConsent.checked=false;preferenceValue=false;notice='无法读取本机保存选项，默认不保存；请检查存储。';}
       else {preferenceValue=items?.[preferenceKey]===true;memoryConsent.checked=preferenceValue;}
       preferenceReady=true;memoryConsent.disabled=busy;refresh();
@@ -163,8 +182,9 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   }
   memoryConsent.addEventListener('change',()=>{
     if(!api.storage?.local || busy || !preferenceReady)return;
-    const desired=memoryConsent.checked;preferenceReady=false;memoryConsent.disabled=true;start.disabled=true;
+    const desired=memoryConsent.checked, revision=++preferenceRevision;preferenceReady=false;memoryConsent.disabled=true;start.disabled=true;
     try {api.storage.local.set({[preferenceKey]:desired},()=>{
+      if(!alive || revision!==preferenceRevision)return;
       if(api.runtime.lastError){memoryConsent.checked=preferenceValue;notice='保存选项未能记住，请检查存储后重试。';}
       else {preferenceValue=desired;notice='';}
       preferenceReady=true;memoryConsent.disabled=busy;refresh();
@@ -173,7 +193,12 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   const timer=setInterval(refresh,2000);
   window.addEventListener('offline',()=>evaluationRunner?.cancel());
   window.addEventListener('online',()=>evaluationRunner?.cancel());
-  window.addEventListener('pagehide',()=>{evaluationRunner?.cancel();alive=false;clearInterval(timer);if(lastStatus==='active')send({type:'SMART_BETA_COMPARE_CANCEL'},()=>{});},{once:true});
+  window.addEventListener('pagehide',()=>{
+    alive=false;clearInterval(timer);
+    api.storage?.onChanged?.removeListener?.(preferenceChanged);
+    evaluationRunner?.cancel();
+    if(comparePending && manualOwner)send({type:'SMART_BETA_COMPARE_CANCEL',owner:manualOwner},()=>{});
+  },{once:true});
   start.addEventListener('click',()=>{
     if(busy || !preferenceReady)return;
     notice='';
@@ -208,13 +233,13 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   evaluateButton.addEventListener('click',()=>{
     if(evaluationRunner?.running || comparePending || lastStatus!=='active' || !currentEvaluationEpoch || !document.documentElement?.classList?.contains('full-page'))return;
     if(!compareConsent.checked){evaluationResult.textContent='请先确认测试地址安全，并接受代理切换与直连风险。';return;}
-    const fixedTargets=selectedTargets();
+    const fixedTargets=selectedTargets(), owner=crypto.randomUUID();
     evaluationEpoch=currentEvaluationEpoch;const token=evaluationEpoch;
     evaluationRunner=createEvaluationRunner({
-      runWindow:()=>new Promise((resolve,reject)=>send({type:'SMART_BETA_EVALUATE_WINDOW',targets:fixedTargets,consent:true,epoch:token},result=>{
+      runWindow:()=>new Promise((resolve,reject)=>send({type:'SMART_BETA_EVALUATE_WINDOW',owner,targets:fixedTargets,consent:true,epoch:token},result=>{
         if(result?.status!=='completed')reject(new Error('window failed'));else resolve(result.results);
       })),
-      cancelWindow:()=>send({type:'SMART_BETA_COMPARE_CANCEL'},()=>{}),
+      cancelWindow:()=>send({type:'SMART_BETA_COMPARE_CANCEL',owner},()=>{}),
       onUpdate:update=>{
         if(update.status==='measuring')evaluationResult.textContent=`正在进行第 ${update.completed+1}/5 轮，请勿关闭页面或更改代理。`;
         else if(update.status==='waiting')evaluationResult.textContent=`已完成 ${update.completed}/5 轮，至少 30 分钟后自动进行下一轮；请保持页面打开。`;
@@ -234,10 +259,12 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
   compareButton.addEventListener('click',()=>{
     if(!compareConsent.checked){compareResult.textContent='请先确认对照测试的请求与代理切换风险。';return;}
     const lines=selectedTargets();
+    manualOwner=crypto.randomUUID();
     const request=++compareSequence;comparePending=true;cancelPending=false;resultShown=false;targets.disabled=true;compareConsent.disabled=true;
     compareButton.disabled=true;compareButton.hidden=true;cancelButton.disabled=false;cancelButton.hidden=false;compareResult.textContent='对照测试进行中，请勿关闭此面板或更改代理；可点击取消。';
-    send({type:'SMART_BETA_COMPARE',targets:lines,consent:true},result=>{
+    send({type:'SMART_BETA_COMPARE',owner:manualOwner,targets:lines,consent:true},result=>{
       if(request!==compareSequence)return;
+      manualOwner=null;
       comparePending=false;cancelPending=false;cancelButton.disabled=true;
       if(lastStatus!=='active'){refresh();return;}
       if(result?.status==='completed'){
@@ -270,8 +297,8 @@ export function mountSmartBetaPanel(mount, api=chrome, onStatusChange=()=>{}) {
     });
     refresh();
   });
-  targets.addEventListener('input',()=>{if(resultShown && !comparePending){resultShown=false;compareResult.textContent='地址已更改，请重新对比。';}});
-  cancelButton.addEventListener('click',()=>{if(cancelPending)return;cancelPending=true;cancelButton.disabled=true;compareResult.textContent='正在取消并尝试恢复配置。';send({type:'SMART_BETA_COMPARE_CANCEL'},()=>{});});
+  targets.addEventListener('input',()=>{resetEvaluationResult();if(resultShown && !comparePending){resultShown=false;compareResult.textContent='地址已更改，请重新对比。';}});
+  cancelButton.addEventListener('click',()=>{if(cancelPending || !manualOwner || !comparePending)return;cancelPending=true;cancelButton.disabled=true;compareResult.textContent='正在取消并尝试恢复配置。';send({type:'SMART_BETA_COMPARE_CANCEL',owner:manualOwner},()=>{});});
   reapply.addEventListener('click',()=>{if(busy || lastStatus!=='recovery-required')return;busy=true;reapply.disabled=true;reapplyFailure='';
     send({type:'SMART_BETA_REAPPLY_NORMAL',consent:true},result=>{busy=false;
       const success=['applied','unchanged'].includes(result?.status);

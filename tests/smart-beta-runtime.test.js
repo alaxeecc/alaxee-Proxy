@@ -588,3 +588,31 @@ test('saved samples survive stopping and restarting both the extension and brows
   assert.equal(f.runtime.getStatus().memoryLoaded,1);assert.equal(f.runtime.getStatus().progress.proxySamples,2);
   await f.runtime.stop();
 });
+
+
+test('expiry is evaluated against the installed PAC for each host without rewriting it',async()=>{
+  const f=setup();await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  for(let n=0;n<3;n++)await sample(f,n);
+  const writes=f.writes.length;
+  f.advance(120001);
+  f.runtime.getStatus();
+  for(const host of ['media.example','direct.example','force.example','other.example']) {
+    const want=route(f.config,host,f.clock)==='DIRECT'?'direct':'proxy';
+    assert.equal((await f.runtime.currentRoute(host)).route,want);
+  }
+  assert.equal(f.writes.length,writes);
+});
+
+test('closing another window cannot abort an evaluation in progress',async()=>{
+  let enter;const started=new Promise(resolve=>{enter=resolve;});
+  const f=setup((_url,signal)=>new Promise(resolve=>{enter();signal.addEventListener('abort',()=>resolve({ok:false}),{once:true});}));
+  await f.runtime.init();await f.runtime.start({consent:true,directTrialConsent:true});
+  const epoch=f.runtime.getStatus().evaluationEpoch;
+  const task=f.runtime.compare({targets:['https://sample.example/'],owner:'owner',evaluationOnly:true,consent:true,epoch});
+  await started;
+  assert.equal(f.runtime.cancelComparison('unrelated').status,'not-running');
+  assert.equal(f.runtime.cancelComparison().status,'not-running');
+  assert.equal(f.runtime.getStatus().comparing,true);
+  assert.equal(f.runtime.cancelComparison('owner').status,'cancelling');
+  assert.equal((await task).status,'cancelled');
+});

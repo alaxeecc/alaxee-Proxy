@@ -97,10 +97,14 @@ export function createSmartBetaObserver({ policy, getContext, isRegularTab, isLe
     const durationMs = details.timeStamp - entry.at;
     const task = queue.then(async () => {
       if (!await entry.eligible || halted || entry.generation !== generation) return false;
+      // Completion may have waited behind another event or an async tab check.
+      // Never move the policy clock backwards just because a sample arrived late.
+      const processedAt = now();
+      if (!Number.isSafeInteger(processedAt) || processedAt < completedAt || processedAt - entry.startedAt > MAX_AGE_MS) return false;
       const context = getContext();
       const accepted = usable && policy.observe({host:entry.host, route:entry.route, type:entry.type, result,
         durationMs, bytes:entry.bytes, stable:true, redirected:false, fromCache:false},
-        context, completedAt);
+        context, processedAt, completedAt);
       if (entry.generation !== generation) return false;
       if (!accepted) {
         // Count only after the regular-tab and generation checks. Redirects and
@@ -113,13 +117,13 @@ export function createSmartBetaObserver({ policy, getContext, isRegularTab, isLe
         // An unusable terminal event is not evidence of speed or failure, but
         // need not leave a direct trial active until its deadline. Only the
         // current trial may be abandoned, never an established decision.
-        if (entry.route==='direct' && policy.abandonTrial(entry.host,context,completedAt))
+        if (entry.route==='direct' && policy.abandonTrial(entry.host,context,processedAt))
           await onChange({generation:entry.generation,sampleAccepted:false});
         return false;
       }
       count((entry.route==='proxy'?'proxy':'direct')+(result==='success'?'Success':'Failure'));
       if (entry.route === 'proxy' && (result === 'success' || context?.proxyFailureTrialConsent === true)) {
-        policy.startTrial(entry.host, context, completedAt, {type:entry.type, bytes:entry.bytes, result});
+        policy.startTrial(entry.host, context, processedAt, {type:entry.type, bytes:entry.bytes, result});
       }
       await onChange({generation:entry.generation,sampleAccepted:true});
       return true;
