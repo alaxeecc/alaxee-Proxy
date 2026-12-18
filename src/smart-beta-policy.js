@@ -120,6 +120,26 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
       outcomes.direct = outcomes.direct.filter(s => !s.success);
     }
   }
+  // A stable endpoint can change its upstream path. Compare like-sized
+  // resources only; one unusually quick response is not a new baseline.
+  function rebaseFasterProxy(record, group, type, now) {
+    const samples = group.proxy;
+    if (samples.length < MIN_SAMPLES + 2) return;
+    const recent = samples.slice(-2);
+    if (now - recent[0].at >= RECENT_MS) return;
+    const previous = median(samples.slice(0, -2).map(s => s.ms));
+    if (!recent.every(s => s.ms <= previous * 0.8 && previous - s.ms >= 100)) return;
+    const outcomes = record.outcomes.get(type);
+    if (!outcomes.proxy.slice(-2).every(s => s.success)) return;
+
+    // Keep collecting proxy traffic for one two-minute window. PAC trials
+    // affect the entire host, so discard partial direct wins across buckets.
+    group.proxy = recent;
+    outcomes.proxy = outcomes.proxy.filter(s => s.at >= recent[0].at);
+    resetDirectEvidence(record);
+    record.trialCount = 0;
+    record.cooldownUntil = Math.max(record.cooldownUntil, now + TRIAL_MS);
+  }
   function regressed(group, now) {
     // React before a full eight-sample median catches up, but tolerate a
     // single spike. Never compare different resource types or size buckets.
@@ -225,6 +245,7 @@ export function createSmartBetaPolicy({ trialIntervalMs = INTERVAL_MS, trialDura
     recordOutcome(record, sample, now);
     group[sample.route].push({at:now, ms:sample.durationMs});
     if (group[sample.route].length > MAX_SAMPLES) group[sample.route].shift();
+    if (sample.route === 'proxy') rebaseFasterProxy(record, group, sample.type, now);
     if (sample.route === 'direct' && record.trial) {
       // Each trial consumes at most one observation, then returns to proxy so
       // neither route is stuck on a brief experiment indefinitely.
