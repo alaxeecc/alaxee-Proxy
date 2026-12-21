@@ -1,13 +1,15 @@
-import { setupSmartBeta } from "./src/smart-beta-integration.js";
 import {
+  buildChromeProxyConfig,
   createTabRouteResolver,
   getPageHostname,
   iconStateFor,
   migrateStoredSettings,
+  proxyConfigEquals,
   proxyStateForTab,
   resolveGlobalRoute,
   resolveTabRoute
 } from "./src/core.js";
+import { createProxyWriteCoordinator } from "./src/proxy-write-coordinator.js";
 
 const ICON_PATHS = Object.freeze({
   proxy: { 16: "icons/status/proxy16.png", 32: "icons/status/proxy32.png" },
@@ -66,19 +68,15 @@ async function readContext() {
  * The five icons carry the state in their silhouette - filled disc, hollow ring,
  * filled triangle, four-point star, dashed ring - and in their colour. Nothing is
  * drawn over them by the extension and no badge is composited: the shape is the
- * state. The star is the smart-routing trial deciding this page's route; it is
- * the only state that says which policy is running rather than which route.
+ * state. There is no per-request policy in the shipping extension, so the icon
+ * only reports the browser route configured by the user.
  *
  * An action badge was tried here and rejected. The icons already say which route is
  * active, so a letter on top of an icon that already means something read as two
  * competing labels, and the badge covered part of the shape at 16px.
  */
 async function setActionState(route, tabId) {
-  // The smart trial decides routes per request, so the plain route cannot be
-  // shown truthfully while it runs: 'smart' while the trial is deciding,
-  // 'unknown' while the trial's own state is uncertain.
-  const override = smartBeta.iconOverride();
-  const safeRoute = override ?? (ICON_PATHS[route] ? route : "unknown");
+  const safeRoute = ICON_PATHS[route] ? route : "unknown";
   const target = tabId == null ? {} : { tabId };
   await chromeCall(chrome.action, "setIcon", { path: ICON_PATHS[safeRoute], ...target });
   await chromeCall(chrome.action, "setTitle", { title: ICON_TITLES[safeRoute], ...target });
@@ -141,7 +139,13 @@ function refreshAllSafely() {
   });
 }
 
-const smartBeta = setupSmartBeta(chrome);
+const proxyWriter = createProxyWriteCoordinator({
+  readProxy: () => chromeCall(chrome.proxy.settings, "get", { incognito: false }),
+  writeProxy: (value) => chromeCall(chrome.proxy.settings, "set", { scope: "regular", value }),
+  readJournal: async () => (await chrome.storage.session.get("proxyWriteJournal")).proxyWriteJournal ?? null,
+  writeJournal: (value) => chrome.storage.session.set({ proxyWriteJournal: value }),
+  clearJournal: () => chrome.storage.session.remove("proxyWriteJournal")
+});
 
 // A single user action fans out into several events: proxy.settings.onChange,
 // plus two storage writes because the popup persists and then applies. Refreshing
@@ -167,13 +171,19 @@ function refreshNow() {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (sender.id === chrome.runtime.id && message?.type === 'SMART_BETA_REQUEST_START') {
-    // Must invoke synchronously in this listener to retain the click gesture.
-    smartBeta.requestStart(message).then(result => { scheduleRefresh(); try { sendResponse(result); } catch {} }, () => { try { sendResponse({status:'failed'}); } catch {} });
-    return true;
-  }
-  if (sender.id === chrome.runtime.id && ['SMART_BETA_STATUS','SMART_BETA_CURRENT_ROUTE','SMART_BETA_START','SMART_BETA_STOP','SMART_BETA_REAPPLY_NORMAL','SMART_BETA_CLEAR_LEARNING','SMART_BETA_FAILURE_TRIAL_CONSENT','SMART_BETA_COMPARE','SMART_BETA_EVALUATE_WINDOW','SMART_BETA_APPLY_COMPARISON','SMART_BETA_COMPARE_CANCEL','MANUAL_PROXY_WRITE'].includes(message?.type)) {
-    smartBeta.handle(message).then(result => { if (!['SMART_BETA_STATUS','SMART_BETA_CURRENT_ROUTE'].includes(message.type)) scheduleRefresh(); sendResponse(result); }, () => sendResponse({status:'failed'}));
+  if (sender.id === chrome.runtime.id && message?.type === 'MANUAL_PROXY_WRITE') {
+    void (async () => {
+      const candidate = message.settings;
+      if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return {status:'invalid-settings'};
+      try {
+        if (!proxyConfigEquals(buildChromeProxyConfig(candidate), message.value)) return {status:'invalid-settings'};
+      } catch { return {status:'invalid-settings'}; }
+      const saved = structuredClone(candidate);
+      return await proxyWriter.manual(message.value, () => chrome.storage.local.set({ settings: saved }));
+    })().then(
+      (result) => { scheduleRefresh(); sendResponse(result); },
+      () => { scheduleRefresh(); sendResponse({status:'failed'}); }
+    );
     return true;
   }
   if (sender.id !== chrome.runtime.id || message?.type !== "SYNC_ALL_TABS") return;
@@ -204,13 +214,10 @@ chrome.runtime.onInstalled.addListener(refreshNow);
 chrome.runtime.onStartup.addListener(refreshNow);
 
 // Proxy and storage changes arrive in bursts, so they are coalesced.
-chrome.proxy.settings.onChange.addListener(() => { smartBeta.proxyChanged(); scheduleRefresh(60); });
+chrome.proxy.settings.onChange.addListener(() => scheduleRefresh(60));
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName === "local" && changes.settings) { smartBeta.settingsChanged(); scheduleRefresh(60); }
+  if (areaName === "local" && changes.settings) scheduleRefresh(60);
 });
-
-chrome.permissions.onAdded.addListener(() => { smartBeta.permissionsAdded(); refreshNow(); });
-chrome.permissions.onRemoved.addListener(() => { smartBeta.permissionsRemoved(); refreshNow(); });
 
 chrome.tabs.onActivated.addListener(({ tabId }) => {
   void hasTabsPermission()

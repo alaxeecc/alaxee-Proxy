@@ -33,6 +33,35 @@ function trial(lab, time, extra={}) {
   assert.equal(lab.route(host,context,time),'direct');
   assert.equal(lab.observe(sample('direct',extra),context,time+1),true);
 }
+test('a faster upstream interrupts trials and requires a fresh comparison after settling', () => {
+  const lab = createSmartBetaPolicy();
+  baseline(lab);
+  trial(lab, base+10, {durationMs:150});
+  const fast = sample('proxy', {durationMs:120});
+  const second = base+10+INTERVAL_MS;
+  lab.observe(fast, context, second);
+  trial(lab, second, {durationMs:150});
+  const changed = second+INTERVAL_MS;
+  lab.observe(fast, context, changed);
+  assert.equal(lab.startTrial(host, context, changed, fast), false);
+  lab.observe(fast, context, changed+1);
+  assert.equal(lab.startTrial(host, context, changed+INTERVAL_MS, fast), false);
+  const fresh = changed+TRIAL_MS;
+  for (let i=0; i<3; i++) trial(lab, fresh+i*INTERVAL_MS, {durationMs:150});
+  assert.equal(lab.route(host, context, fresh+2*INTERVAL_MS+1), 'proxy');
+});
+
+test('a single fast proxy sample or an unrelated resource does not interrupt learning', () => {
+  for (const extra of [{durationMs:500}, {type:'script'}, {bytes:1024*1024}]) {
+    const lab = createSmartBetaPolicy();
+    baseline(lab);
+    lab.observe(sample('proxy',{durationMs:120}),context,base+3);
+    lab.observe(sample('proxy',{durationMs:120,...extra}),context,base+4);
+    for(let i=0;i<3;i++) trial(lab,base+10+i*INTERVAL_MS,{durationMs:150});
+    assert.equal(lab.route(host,context,base+11+2*INTERVAL_MS),'direct');
+  }
+});
+
 function evaluate(source, target, now) {
   return new Function('Date', `${source}\nreturn FindProxyForURL;`)({now:()=>now})(`https://${target}/`,target);
 }
