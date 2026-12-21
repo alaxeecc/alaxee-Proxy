@@ -109,11 +109,12 @@ test("the view nav has three equal tabs and the modules stay separated", () => {
     assert.ok(!rulesView.includes(marker), `${marker} must not sit inside the rules view`);
     assert.ok(html.slice(html.indexOf('id="moreView"')).includes(marker), `${marker} must sit in the more view`);
   }
-  // Current page is the most frequent task, followed by smart routing, then
-  // the default route and infrequently changed server settings.
+  // Current page is the most frequent task, followed by the default route and
+  // infrequently changed server settings.
   const overview = html.slice(html.indexOf('id="overviewView"'), html.indexOf('id="rulesView"'));
-  const site=overview.indexOf('class="site-panel"'),beta=overview.indexOf('id="smartBetaMount"'),mode=overview.indexOf('class="mode-panel"'),config=overview.indexOf('id="configPanel"');
-  assert.ok(site>=0 && site<beta && beta<mode && mode<config, 'overview must follow task frequency');
+  const site=overview.indexOf('class="site-panel"'),mode=overview.indexOf('class="mode-panel"'),config=overview.indexOf('id="configPanel"');
+  assert.ok(site>=0 && site<mode && mode<config, 'overview must follow task frequency');
+  assert.ok(!overview.includes('id="smartBetaMount"'), 'the removed smart panel must not reappear');
 });
 
 test("hidden elements are actually hidden", () => {
@@ -396,35 +397,12 @@ test("the overview side cell has no fixed-height row to clip it", () => {
   assert.ok(html.indexOf('class="overview-side"') < html.indexOf('id="configPanel"'));
   assert.ok(html.indexOf('id="configPanel"') < html.indexOf('id="bypassPanel"'), "the side cell stacks the two setup cards");
   assert.ok(html.indexOf('id="bypassPanel"') < html.indexOf('id="rulesView"'), "and closes with the overview");
-  assert.ok(html.indexOf('id="smartBetaMount"') < html.indexOf('class="overview-side"'), "the trial panel lives above the side cell, not inside it");
   assert.doesNotMatch(css, /grid-template-rows: auto 52px auto/, "the fixed 52px row must not come back");
   assert.match(css, /html\.full-page #overviewView \.overview-side \{[^}]*grid-area: side/s);
 });
 
-test("full-page layouts prioritize the site and smart routing", () => {
-  assert.match(css, /grid-template-areas: "site site" "smart smart" "mode mode" "side side"/);
-  assert.match(css, /grid-template-areas: "site" "smart" "mode" "side"/);
-  assert.match(css, /html\.full-page #overviewView #smartBetaMount \{[^}]*grid-area: smart/s);
-});
-
-test("the trial panel is a first-class card, not an orphan box", () => {
-  // It is the last row of the same stack as the server and bypass cards, so it has
-  // to carry the same surface, radius and shadow - a bare bordered box reads as an
-  // advertisement stuck on the end of the page.
-  const block = css.match(/\.smart-beta-panel \{[^}]*\}/s)?.[0] ?? "";
-  assert.match(block, /background: var\(--surface\)/);
-  assert.match(block, /border-radius: 16px/);
-  assert.match(block, /box-shadow:/);
-  assert.match(block, /margin: 0 0 10px/, "and keeps the stack's 10px rhythm");
-});
-
-test("trial state is legible without opening anything", () => {
-  // The user's complaint: after enabling it you could not tell it was on. The
-  // collapsed summary now carries a status dot in the route colour, the panel
-  // border lights up while active, and the body status line is a banner rather
-  // than muted microcopy.
-  assert.match(css, /\.smart-beta-summary-state\.is-active \{ color: var\(--route-direct\)/);
-  assert.match(css, /\.smart-beta-summary-state::before/, "the summary state needs its status dot");
-  assert.match(css, /\.smart-beta-panel\.is-active \{ border-color:/);
-  assert.match(css, /#smart-beta-statusline \{[^}]*border-left: 3px solid/s, "the status banner carries a colour rail");
+test("full-page layouts prioritize the site and the default route", () => {
+  assert.match(css, /grid-template-areas: "site site" "mode mode" "side side"/);
+  assert.match(css, /grid-template-areas: "site" "mode" "side"/);
+  assert.doesNotMatch(css, /grid-area: smart/, "the removed smart panel must not keep a grid row");
 });

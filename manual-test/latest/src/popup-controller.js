@@ -1,4 +1,3 @@
-import { mountSmartBetaPanel } from "./smart-beta-ui.js";
 /**
  * State and side effects for the popup and the full settings page.
  *
@@ -26,7 +25,6 @@ import {
   proxyStateForTab,
   reconcileRuleLists,
   requiresProxyEndpoint,
-  smartIconState,
   validateEndpoint,
   validateProxySettings
 } from "./core.js";
@@ -97,7 +95,7 @@ let currentTabUrl = "";
 let currentTab = null;
 let regularProxyState = null;
 let currentPageProxyState = null;
-let smartPageState = null, proxyReadSequence = 0;
+let proxyReadSequence = 0;
 // null means the browser's proxy value is not one this extension wrote - another
 // extension, a policy, or a leftover config. The UI reports that as "unknown".
 let activeMode = null;
@@ -107,9 +105,6 @@ let ruleSearch = "";
 let ruleSort = "recent";
 let ruleGrouped = false;
 let noticeTimer = null;
-
-// The preview shim may deliver the first status synchronously.
-mountSmartBetaPanel(document.getElementById("smartBetaMount"), chrome, () => { void readProxyState(); });
 
 /* ------------------------------------------------------------------ */
 /* Render wrappers                                                     */
@@ -123,7 +118,7 @@ function renderCurrentPage() {
     currentTabUrl,
     currentHostname,
     settings,
-    proxyState: currentPageProxyState, smartPageState
+    proxyState: currentPageProxyState
   });
 }
 
@@ -274,7 +269,6 @@ async function inspectCurrentPage() {
     currentTab = await getCurrentTab();
     currentTabUrl = currentTab?.url ?? "";
     currentHostname = getPageHostname(currentTabUrl);
-    smartPageState=null;
     // Until the matching profile is read, do not reuse the old page's route.
     currentPageProxyState = proxyStateForTab(currentTab, regularProxyState, null);
   } catch {
@@ -302,28 +296,16 @@ async function readProxyState() {
   const sequence=++proxyReadSequence;
   try {
     const result = await chromeCall(chrome.proxy.settings, "get", { incognito: false });
-    const beta = await chromeCall(chrome.runtime, "sendMessage", {type:"SMART_BETA_STATUS"}).catch(() => null);
-    // One source of truth for the state vocabulary (core.smartIconState): the
-    // toolbar icon and the header pill must never disagree about whether the
-    // trial is running.
-    const betaIcon = smartIconState(beta?.status);
-    const betaUncertain = betaIcon !== null;
-    let smartRoute=null;
-    const host=currentHostname, tabId=currentTab?.id;
-    if(beta?.status==='active' && host && currentTab?.incognito===false) {
-      smartRoute=await chromeCall(chrome.runtime,'sendMessage',{type:'SMART_BETA_CURRENT_ROUTE',host}).catch(()=>null);
-    }
     if(sequence!==proxyReadSequence)return null;
     const privateState = currentTab?.incognito === true
       ? await chromeCall(chrome.proxy.settings, "get", { incognito: true }).catch(() => null) : null;
     if(sequence!==proxyReadSequence)return null;
-    smartPageState=beta?.status==='active'?{route:host===currentHostname && tabId===currentTab?.id && currentTab?.incognito===false ? smartRoute?.route : 'unknown',private:currentTab?.incognito===true}:null;
     regularProxyState = result;
-    currentPageProxyState = betaUncertain ? null : proxyStateForTab(currentTab, regularProxyState, privateState);
+    currentPageProxyState = proxyStateForTab(currentTab, regularProxyState, privateState);
     const level = result?.levelOfControl ?? "unknown";
     const current = result?.value ?? {};
-    const label = betaIcon === "smart" ? "智能分流中" : betaUncertain ? "状态未知" : describeProxyMode(current, settings);
-    activeMode = betaUncertain ? null : inferActiveMode(current, settings);
+    const label = describeProxyMode(current, settings);
+    activeMode = inferActiveMode(current, settings);
     renderModes();
     renderCurrentPage();
     renderProxyState(ui, { label, level });
@@ -334,7 +316,6 @@ async function readProxyState() {
     return { level, current };
   } catch (error) {
     if(sequence!==proxyReadSequence)return null;
-    smartPageState = null;
     regularProxyState = null;
     currentPageProxyState = null;
     activeMode = null;
@@ -356,14 +337,6 @@ async function readProxyState() {
  *     or be overwritten
  */
 async function commit(nextSettings, message, action = null) {
-  // Applying a normal rule edit must first leave the independent beta mode.
-  // Otherwise its temporary PAC looks foreign and the edit would only be saved.
-  const beta = await chromeCall(chrome.runtime, "sendMessage", {type:"SMART_BETA_STATUS"});
-  if (["active", "starting", "recovery-required"].includes(beta?.status)) {
-    const stopped = await chromeCall(chrome.runtime, "sendMessage", {type:"SMART_BETA_STOP"});
-    if (stopped?.status !== "off") throw new Error("试用未关闭，请检查代理设置。");
-    await readProxyState();
-  }
   const merged = { ...settings, ...nextSettings };
 
   if (requiresProxyEndpoint(merged) && !isConfigured(merged)) {
@@ -1168,11 +1141,6 @@ function startWatchingOtherSurface() {
     renderCurrentPage();
   });
 }
-
-// PAC decisions can expire without a proxy-settings event. Refresh while the
-// surface is open; each result is guarded against out-of-order tab/status reads.
-const smartRouteRefresh=setInterval(()=>{if(smartPageState)void readProxyState();},5000);
-window.addEventListener('pagehide',()=>clearInterval(smartRouteRefresh),{once:true});
 
 // The service worker coalesces proxy and storage events into one refresh shortly
 // after they arrive. When the popup closes right after an edit, ask for an

@@ -289,5 +289,6 @@ test("unvalidated smart-routing collectors and recovery code are not shipped in 
   assert.deepEqual(packagedManifest.host_permissions ?? [], []);
   assert.ok((packagedManifest.optional_permissions ?? []).includes("webRequest"));
   assert.deepEqual(packagedManifest.optional_host_permissions ?? [], ["<all_urls>"]);
-  for (const file of ["smart-beta-policy.js", "smart-beta-observer.js", "smart-beta-writer.js", "smart-beta-runtime.js", "smart-beta-integration.js"]) assert.ok(files.includes(`src/${file}`));
+  assert.ok(files.includes("src/proxy-write-coordinator.js"));
+  for (const file of ["smart-beta-policy.js", "smart-beta-observer.js", "smart-beta-writer.js", "smart-beta-runtime.js", "smart-beta-integration.js", "smart-beta-ui.js"]) assert.ok(!files.includes(`src/${file}`), `${file} must not ship with the extension`);
 });
